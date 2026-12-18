@@ -150,6 +150,57 @@ async fn typed_with(
 }
 
 #[tokio::test]
+async fn typing_a_whole_field_on_the_visible_display_sets_it_unless_paste_is_asked_for_or_set_is_missing()
+ {
+    use phonedriver_core::device::{Capabilities, TextInput};
+    let whole = json!({"kind": "type", "text": "World", "into": {"ref": "e1"}});
+    let paste = TextInput::Paste("World".into());
+    assert_eq!(
+        typed_with("main", false, whole.clone()).await,
+        [TextInput::SetValue("World".into())]
+    );
+    let chosen = json!({"kind": "type", "text": "World", "into": {"ref": "e1"}, "mode": "paste"});
+    assert_eq!(typed_with("main", false, chosen).await.last(), Some(&paste));
+    assert_eq!(
+        typed_with("main", true, whole.clone()).await.last(),
+        Some(&paste)
+    );
+    let secret =
+        json!({"kind": "type", "text": "hunter2-x", "into": {"ref": "e1"}, "secret": true});
+    assert_eq!(
+        typed_with("main", false, secret).await,
+        [TextInput::SetSecret("hunter2-x".into())]
+    );
+    let fake =
+        Arc::new(FakeDevice::new(vec![field_tree("Hello", false)]).lacking(Capabilities::TEXT_SET));
+    let source = Arc::new(Source {
+        main: fake.clone(),
+        hidden: None,
+        connected: Mutex::new(Vec::new()),
+    });
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        source,
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    d.call("default", "act", json!({"settle": false, "action": whole}))
+        .await
+        .unwrap();
+    let typed: Vec<_> = fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            phonedriver_core::testing::Call::Text(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(typed.last(), Some(&paste), "{typed:?}");
+}
+
+#[tokio::test]
 async fn a_secret_set_on_the_hidden_display_keeps_its_sensitive_mark() {
     use phonedriver_core::device::TextInput;
     let secret =

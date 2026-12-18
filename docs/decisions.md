@@ -12582,3 +12582,24 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Those three reads use `aimed_on` and fall back to `s.last` when no read was made (`self.aimed_on.as_ref().or(s.last.as_ref())`), as the refusal for a text-only element beside them already did.
 
 **Proof.** `daemon::a_secret_for_a_field_that_became_a_web_page_s_is_refused`: a Simulator device whose focused Password field is swapped for one inside a web view after the last reply; `type --secret` into it. Red on `v0.2.5`: the call succeeded (`typed into @e1`, via `set`), the secret reached the device. Green: refused (code -32025) and the secret is in no device call. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5.
+
+## D1315. A whole native field on the visible display is set, not pasted (2026-12-18, amends D921)
+
+**Problem.** `type --into` on a visible display defaulted to paste: empty the field, put the text on the clipboard, paste it, restore the clipboard, then check the field. Only a hidden display set the field's text (D1285), to avoid the system's clipboard toast. A batch step took about 1.6 s.
+
+**Choice.** `type` with `--into` and no `--append` on a native field that offers `set_text` defaults to setting the value on a visible display too, as on a hidden one. An explicit `mode`, a web field, an append, a field with no set capability and a text typed with no field keep their earlier paths; the agent's `set_text` still falls back to select-all and paste where Android refuses it. A `secret` is still set with the sensitive mark, and a secret into a masked field is still never added to what the field holds.
+
+**Proof.** `hidden_display::typing_a_whole_field_on_the_visible_display_sets_it_unless_paste_is_asked_for_or_set_is_missing` failed first (`[SetValue(0 chars), Paste(5 chars)]`) and passes. Live numbers are in `progress.md`.
+
+**Cost.** An app whose field ignores `set_text` and shows nothing after it is retyped by paste only where the existing paste path would have been; an unverified reply still ends the step.
+
+## D1316. Where an Android batch step's time goes (2026-12-18, measurement)
+
+**Problem.** A `batch` step on Android takes about 1.5 s. Which phase to cut next was a guess.
+
+**Finding.** One `qa-signup` run with the full trace (10 batches, 19 steps, 27.7 s, API 37 tablet emulator, guest load under 3): settle 33 %, stabilize 14 %, focus 8 %, render 7.5 %, resolve 7 %, reading the field's value 6 %, the text send itself 5 %; 16 % is outside every phase (call framing between the client and the daemon, bookkeeping between steps). Clipboard work is inside the text send and is under 70 ms a step. The agent changed fields in that run with `set`, not `type`: across the 27 base runs of the nine jobs, `type` appears 7 times as a call, so D1315 is felt where an agent types, not in the signup and shop jobs.
+
+**Choice.** The next speed levers are the settle quiet time and the stabilize reads, not the text path. No code change.
+
+**Cost.** One run; the table is a guide, not a distribution.
+

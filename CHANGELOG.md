@@ -2,6 +2,12 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+### Agents: fewer calls and clearer replies
+
+- `type --into` sets a whole native field's text on a visible Android display instead of pasting it, which spares the clipboard round trip (D1315).
+
 ## 0.2.1
 
 ### Safety and secrets

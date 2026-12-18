@@ -11150,3 +11150,39 @@ Red on v0.2.5 (mini, `--test all -- a_wait_or_a_waiting_assert`): `the next call
 ## 2026-12-18. type judges its field on the screen it aimed at (D1321)
 
 Red on v0.2.5 (mini, `--test all -- a_secret_for_a_field_that_became`): the call succeeded, `typed into @e1`, `via: set`: the secret went into a field that is inside a web view. Green with the fix. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5 (both restored). `verify-approval-guard` not run: no file or function it lists changed (`ends_when_its_client_goes` in actor.rs is not a guard function).
+
+## 2026-12-18. Android `type` sets a whole visible field (D1315), and where a batch step's time goes (D1316)
+
+Builder `droidtype`, phase 1 of the v0.2.5 loop. Branch `v025/droidtype`.
+
+**Where a batch step's time goes.** One base-binary (`afdd5bf3`) `qa-signup` run with `PHONEDRIVER_TRACE_FULL=1` on emulator-5562 (Pixel Tablet, API 37, guest load 0.02 at the start). 10 batches, 19 steps, 27,681 ms, 1,457 ms a step (1,333 without the cold first batch). Phase sums from the trace's `phases`:
+
+| phase | ms a step | share |
+|---|---|---|
+| settle (quiet wait) | 485 | 33.3 % |
+| stabilize (extra tree reads) | 203 | 14.0 % |
+| focus (tap into the field, wait for focus) | 113 | 7.8 % |
+| render | 110 | 7.5 % |
+| resolve (find the target) | 98 | 6.7 % |
+| set_read (read the field's value) | 90 | 6.2 % |
+| text (the device send) | 68 | 4.6 % |
+| input, wipe, nochange, tree | 19, 17, 15, 6 | 3.9 % |
+| outside every phase (IPC, framing, bookkeeping) | 233 | 16.0 % |
+
+The job's own steps were `set` and `tap`, not `type`. Over the 27 base runs `type` is called 7 times in all. A second, traced run of `qa-signup` (d42) used 20 `type` steps in batches at 639 ms a step against 989 and 1,391 ms in the two `set` runs.
+
+**Type default.** `act.rs` Type arm: a visible, native, settable, whole-field `type` defaults to `TypeMode::Set`.
+
+Red on win-pc, old code: `cargo test --locked -p phonedriver --test all -- hidden_display::typing_a_whole` failed with `left: [SetValue(0 chars), Paste(5 chars)] right: [SetValue(5 chars)]`. Green on the mini: `hidden_display` 11 passed, clippy on `phonedriver` clean, and `daemon:: guard:: set:: opened_fields:: pickers:: replay:: app_scope:: cut_values:: mcp::` 907 passed, 0 failed. `verify-secrets`: `secret_property::` 5 passed, `--lib secrets` 10 passed.
+
+Live, `type --into`, old base binary against new, alternating blocks of 10 (3 rounds, 30 samples each), emulator-5562, guest load 1.2 to 4.1 at block edges (the append blocks reached 5.9), the app's own log (`adb logcat -s PUTB`) read after every call:
+
+| field | old median | new median | saved | landed in the log |
+|---|---|---|---|---|
+| testbed Text `plain` | 769 ms | 610 ms | 159 ms | 30 of 30 and 30 of 30 |
+| testbed Compose field | 981 ms | 552 ms | 429 ms | 30 of 30 and 29 of 30 |
+| Contacts `First name` | 968 ms | 561 ms | 407 ms | 30 of 30 and 30 of 30 (reply `verified`, final screen) |
+
+The one Compose miss (new, round 1) was `error: no element has the id "compose_field"` before any text was sent, and two samples after it took 15.1 s and 7.7 s; nothing was typed wrong, and the old binary showed no such stall in 30. Not explained. Append after a whole set (the D921 case), 10 pairs per block, 3 blocks per binary and field: 90 of 90 right with the new binary and 90 of 90 with the old. The Flutter testbed could not be tried: no Flutter SDK or built APK exists on any machine here.
+
+Agent jobs, new binary, base medians in brackets: `qa-signup` 123,033 / 136,286 / 217,934 tokens, 14 / 13 / 29 calls, 50 / 78 / 68 s, 3 of 3 passed (135,006, 15 calls, 51 s; verdict noise). `qa-shop` 64,576 / 61,879 / 63,701 tokens, 6 calls each, 44 / 31 / 34 s, 3 of 3 passed (63,115, 6 calls, 28 s; noise). The three signup runs carried `PHONEDRIVER_TRACE_FULL=1`. Three further first-runs with the new binary came before these (the gate then refused the second run at guest load 3.7 after each): 130,877 tokens and 14 calls, which failed the job's check (`planted bug not reported`), then 150,884 and 148,991 tokens (16 and 17 calls), both passed. They are real runs, left out of the table only because each batch of three was cut short; the model's own variation in this job is wider than any effect of the text path.
