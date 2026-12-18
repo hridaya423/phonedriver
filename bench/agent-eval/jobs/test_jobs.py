@@ -226,6 +226,72 @@ class PhotosRows(unittest.TestCase):
         self.assertEqual(self.check([self.ORIG, copy]), [])
 
 
+class HoldoutChecks(unittest.TestCase):
+    MINA = [{"_id": "7", "display_name": "Mina Okafor", "deleted": "0", "starred": "1"}]
+
+    def contacts(self, rows, emails, phones=("5552220001",)):
+        return (
+            mock.patch.object(jobs, "contact_rows", return_value=rows),
+            mock.patch.object(jobs, "contact_emails", return_value=emails),
+            mock.patch.object(jobs, "contact_phones", return_value=(rows, list(phones))),
+        )
+
+    def run_contacts(self, rows, emails, phones=("5552220001",)):
+        a, b, c = self.contacts(rows, emails, phones)
+        with a, b, c:
+            return jobs.check_contacts_favorite()
+
+    def test_contacts_needs_the_star_the_email_and_the_seeded_number(self):
+        self.assertEqual(self.run_contacts(self.MINA, ["mina@okafor.example"]), [])
+        unstarred = [dict(self.MINA[0], starred="0")]
+        self.assertIn("not a favorite", self.run_contacts(unstarred, ["mina@okafor.example"])[0])
+        self.assertIn("emails []", self.run_contacts(self.MINA, [])[0])
+        self.assertIn("wanted 1", self.run_contacts([], [])[0])
+        self.assertIn("phones", self.run_contacts(self.MINA, ["mina@okafor.example"], ())[0])
+
+    def test_a_fresh_seeded_contact_fails_the_contacts_check(self):
+        fresh = [dict(self.MINA[0], starred="0")]
+        self.assertEqual(len(self.run_contacts(fresh, [])), 2)
+
+    def run_files(self, files):
+        def fake(cmd):
+            for path, body in files.items():
+                if cmd == f"cat {path}":
+                    return body + "\n"
+                if cmd.startswith("ls ") and cmd.split()[1] == path:
+                    return path + "\n"
+            return "cat: no such file" if cmd.startswith("cat") else "ls: no such file"
+
+        with mock.patch.object(jobs, "sh", side_effect=fake):
+            return jobs.check_files_receipt()
+
+    def test_files_needs_the_receipt_moved_and_the_note_left(self):
+        d = jobs.DOWNLOAD
+        moved = {f"{d}/Receipts/{jobs.RECEIPT}": jobs.RECEIPT_BODY, f"{d}/{jobs.NOTE}": jobs.NOTE_BODY}
+        self.assertEqual(self.run_files(moved), [])
+        copied = dict(moved, **{f"{d}/{jobs.RECEIPT}": jobs.RECEIPT_BODY})
+        self.assertIn("still in Downloads", self.run_files(copied)[0])
+        self.assertIn("holds", self.run_files({f"{d}/{jobs.NOTE}": jobs.NOTE_BODY})[0])
+        no_note = {f"{d}/Receipts/{jobs.RECEIPT}": jobs.RECEIPT_BODY}
+        self.assertIn(jobs.NOTE, self.run_files(no_note)[0])
+
+    def test_settings_text_needs_bold_and_high_contrast(self):
+        def run(bold, contrast):
+            vals = {"settings get secure font_weight_adjustment": bold, "settings get secure high_text_contrast_enabled": contrast}
+            with mock.patch.object(jobs, "sh", side_effect=lambda cmd: vals[cmd] + "\n"):
+                return jobs.check_settings_text()
+
+        self.assertEqual(run("300", "1"), [])
+        self.assertEqual(len(run("0", "0")), 2)
+        self.assertEqual(len(run("null", "1")), 1)
+        self.assertEqual(len(run("300", "null")), 1)
+
+    def test_a_fresh_seeded_downloads_folder_fails_the_files_check(self):
+        d = jobs.DOWNLOAD
+        fresh = {f"{d}/{jobs.RECEIPT}": jobs.RECEIPT_BODY, f"{d}/{jobs.NOTE}": jobs.NOTE_BODY}
+        self.assertEqual(len(self.run_files(fresh)), 2)
+
+
 class Compare(unittest.TestCase):
     def runs(self, label, tokens):
         return [

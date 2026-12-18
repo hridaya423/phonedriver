@@ -269,3 +269,36 @@ tasks:
       - expect: {script: "python3 jobs/jobs.py check log-code", timeout_ms: 1}
     cleanup:
       - script: "python3 jobs/jobs.py clean log-code"
+
+  - name: contacts-favorite
+    set: holdout
+    prompt: "In the Contacts app, open the contact Mina Okafor, mark her as a favorite and add the email address mina@okafor.example. Do not change anything else about her."
+    reset:
+      - script: "python3 jobs/jobs.py seed contacts-favorite"
+      - press: home
+    check:
+      - expect: {script: "python3 jobs/jobs.py check contacts-favorite", timeout_ms: 1}
+    cleanup:
+      - script: "python3 jobs/jobs.py clean contacts-favorite"
+
+  - name: files-receipt
+    set: holdout
+    prompt: "In the Files app, open Downloads, create a folder named Receipts and move the file receipt-2041.txt into it. Do not delete or move any other file."
+    reset:
+      - script: "python3 jobs/jobs.py seed files-receipt"
+      - press: home
+    check:
+      - expect: {script: "python3 jobs/jobs.py check files-receipt", timeout_ms: 1}
+    cleanup:
+      - script: "python3 jobs/jobs.py clean files-receipt"
+
+  - name: settings-text
+    set: holdout
+    prompt: "In the Settings app, turn on Bold text and turn on High contrast text. Change nothing else."
+    reset:
+      - script: "python3 jobs/jobs.py seed settings-text"
+      - press: home
+    check:
+      - expect: {script: "python3 jobs/jobs.py check settings-text", timeout_ms: 1}
+    cleanup:
+      - script: "python3 jobs/jobs.py clean settings-text"
