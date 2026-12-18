@@ -11130,3 +11130,7 @@ Red on v0.2.5 (mini, `cargo test --locked -p phonedriver --test all -- a_switch_
 ## 2026-12-18. A waiting assert ends when its client goes away (D1320)
 
 Red on v0.2.5 (mini, `--test all -- a_wait_or_a_waiting_assert`): `the next call waited 29.711833833s behind a assert nobody was listening to`. Green with the fix; the existing wait case still passes in the same test. Same wider run and clippy as D1319. Not run over MCP cancel or on a device.
+
+## 2026-12-18. type judges its field on the screen it aimed at (D1321)
+
+Red on v0.2.5 (mini, `--test all -- a_secret_for_a_field_that_became`): the call succeeded, `typed into @e1`, `via: set`: the secret went into a field that is inside a web view. Green with the fix. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5 (both restored). `verify-approval-guard` not run: no file or function it lists changed (`ends_when_its_client_goes` in actor.rs is not a guard function).

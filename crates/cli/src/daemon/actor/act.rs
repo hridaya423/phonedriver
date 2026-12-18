@@ -2074,8 +2074,9 @@ impl Actor {
                             .as_ref()
                             .filter(|e| !e.role.is_text_entry())
                             .and_then(|e| {
-                                s.last
+                                self.aimed_on
                                     .as_ref()
+                                    .or(s.last.as_ref())
                                     .and_then(|now| text_entry_within(now, e.r#ref))
                             });
                         let r = match inner.and_then(|f| s.resolved_ref(f.r#ref)) {
@@ -2159,7 +2160,11 @@ impl Actor {
                     .is_some_and(|l| l.display == DisplayMode::Hidden);
                 let native = field.as_ref().is_some_and(|f| {
                     f.actions.contains(Actions::EDIT)
-                        && !s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref))
+                        && !self
+                            .aimed_on
+                            .as_ref()
+                            .or(s.last.as_ref())
+                            .is_some_and(|l| l.in_web_view(f.r#ref))
                 });
                 let can_set = device.info().capabilities.contains(Capabilities::TEXT_SET);
                 let can_place = device.info().capabilities.contains(Capabilities::FIELD_SET);
@@ -2194,9 +2199,12 @@ impl Actor {
                     p.secret_field_only,
                     adds_in_place,
                 )?;
-                let web = field
-                    .as_ref()
-                    .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
+                let web = field.as_ref().is_some_and(|f| {
+                    self.aimed_on
+                        .as_ref()
+                        .or(s.last.as_ref())
+                        .is_some_and(|l| l.in_web_view(f.r#ref))
+                });
                 if placed {
                     let Some(f) = &field else {
                         return Err(no_field_for_secret());

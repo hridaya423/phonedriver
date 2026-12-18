@@ -76,6 +76,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
+- **`type` judges its field on the screen it aimed at** (D1321): after the screen changed by itself, a field that had become a web page's was not recognised, and a secret went into it instead of being refused.
 - **A cancelled `assert` that waits for its condition stops** (D1320): it held the device until its timeout, so the next call queued behind it. `wait` and `shell` already stopped (D1223).
 - **A switch, checkbox or radio that repaints after the screen settled is told in its own reply** (D1319): the reply said nothing changed and the flip showed up in the next call. 
 - **A swipe by points reaches an open notification shade or control center on Android** ([#80](https://github.com/hridaya423/phonedriver/issues/80), D1307): with the shade already open, `swipe up --from x,y` to close it was refused with `another app took the screen (System UI); nothing was sent`. A touch given by points now goes into a System UI panel that was over the app when the call began. A call's screen or pill, and a panel that opens during the call, are still refused, and a tap on an app's element under the panel still is.

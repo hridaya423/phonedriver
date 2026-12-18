@@ -7556,6 +7556,51 @@ async fn a_tap_the_pixels_barely_show_still_waits_for_the_web_view_it_opened() {
     assert!(text.contains("Example Domain"), "{text}");
 }
 
+fn password_screen(in_web_view: bool) -> RawTree {
+    let parent = if in_web_view { 1 } else { 0 };
+    let page = if in_web_view {
+        r#"{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,0,360,800],"f":"vVe"},"#
+    } else {
+        ""
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{page}
+        {{"p":{parent},"w":1,"cls":"android.widget.EditText","hint":"Password","b":[0,100,360,160],"f":"vVeFE","a":["tap","set_text"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The screen changed by itself after the last reply: the field the agent names is now a web page's, which can never be
+/// set, so a secret must not be typed into it.
+#[tokio::test(start_paused = true)]
+async fn a_secret_for_a_field_that_became_a_web_page_s_is_refused() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![password_screen(false)])
+            .with_id("sim:AAAA")
+            .setting_fields(),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.set_tree(password_screen(true));
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "hunter2", "secret": true, "into": {"text": "Password"}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| format!("{c:?}").contains("hunter2")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
 fn launch_settings() -> Value {
     act_with(json!({"kind": "launch", "app": "Settings"}))
 }

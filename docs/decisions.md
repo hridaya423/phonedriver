@@ -12574,3 +12574,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** `Call::ends_when_its_client_goes` includes an `assert` whose condition waits (`assert::waits`); the assert's poll loop also stops with `the client went away, so the assert ended` when the flag is set, so an assert inside a batch stops polling as well. An assert that reads once (perf, storage, pixels, no-text) is not cut: it ends after one read.
 
 **Proof.** `daemon::a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` (the existing wait test, now run for both calls). Red on `v0.2.5`: `the next call waited 29.711833833s behind a assert nobody was listening to`; green with the change. Not run on a device or over MCP cancel: it takes the same flag as a closed socket.
+
+## D1321. `type` judges its field on the screen it aimed at (2026-12-18, amends D70)
+
+**Problem.** The `Type` arm read three things from `s.last`, the screen the agent was last shown: whether the named field is inside a web view (twice) and the text field inside a tapped container. The target is resolved on a fresh read (`aimed_on`), so a screen that changed by itself after the last reply was judged on the old one. A field that had become a web page's was not recognised, and a secret skipped the guard that refuses to set one on a web page's field.
+
+**Choice.** Those three reads use `aimed_on` and fall back to `s.last` when no read was made (`self.aimed_on.as_ref().or(s.last.as_ref())`), as the refusal for a text-only element beside them already did.
+
+**Proof.** `daemon::a_secret_for_a_field_that_became_a_web_page_s_is_refused`: a Simulator device whose focused Password field is swapped for one inside a web view after the last reply; `type --secret` into it. Red on `v0.2.5`: the call succeeded (`typed into @e1`, via `set`), the secret reached the device. Green: refused (code -32025) and the secret is in no device call. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5.
