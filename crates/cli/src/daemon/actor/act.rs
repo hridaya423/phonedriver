@@ -342,6 +342,15 @@ impl Actor {
         }
     }
 
+    /// The screen a `type` judges its field on: the one this call's `into` was resolved on, else the one the agent was
+    /// last shown. `aimed_on` stays from an earlier call and is no use to a call that named no field.
+    fn typed_on<'a>(&'a self, s: &'a Session, aimed: bool) -> Option<&'a Rendered> {
+        aimed
+            .then_some(self.aimed_on.as_ref())
+            .flatten()
+            .or(s.last.as_ref())
+    }
+
     /// The field that had focus before a tap on `target`. A target that is no field, tapped before the agent has read
     /// the screen, is judged against the read that found it: otherwise the field that kept focus gets the text.
     fn focus_before(&self, s: &Session, target: Option<&Element>) -> Option<Ref> {
@@ -2041,6 +2050,7 @@ impl Actor {
             } => {
                 let chosen = mode.is_some();
                 let mut brought = String::new();
+                let mut aimed = false;
                 let mut hid_keys = false;
                 let (field, tap_at): (Option<Element>, Option<Point>) = match &into {
                     Some(t) => {
@@ -2070,14 +2080,13 @@ impl Actor {
                             }
                             r => r?,
                         };
+                        aimed = brought.is_empty();
                         let inner = r
                             .element
                             .as_ref()
                             .filter(|e| !e.role.is_text_entry())
                             .and_then(|e| {
-                                self.aimed_on
-                                    .as_ref()
-                                    .or(s.last.as_ref())
+                                self.typed_on(s, aimed)
                                     .and_then(|now| text_entry_within(now, e.r#ref))
                             });
                         let r = match inner.and_then(|f| s.resolved_ref(f.r#ref)) {
@@ -2162,9 +2171,7 @@ impl Actor {
                 let native = field.as_ref().is_some_and(|f| {
                     f.actions.contains(Actions::EDIT)
                         && !self
-                            .aimed_on
-                            .as_ref()
-                            .or(s.last.as_ref())
+                            .typed_on(s, aimed)
                             .is_some_and(|l| l.in_web_view(f.r#ref))
                 });
                 let can_set = device.info().capabilities.contains(Capabilities::TEXT_SET);
@@ -2201,9 +2208,7 @@ impl Actor {
                     adds_in_place,
                 )?;
                 let web = field.as_ref().is_some_and(|f| {
-                    self.aimed_on
-                        .as_ref()
-                        .or(s.last.as_ref())
+                    self.typed_on(s, aimed)
                         .is_some_and(|l| l.in_web_view(f.r#ref))
                 });
                 if placed {

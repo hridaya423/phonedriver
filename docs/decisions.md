@@ -12565,6 +12565,8 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 
 **Proof.** `daemon::a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call`: a switch that flips 900 ms after the tap. Red on `v0.2.5`: the reply's observation text was empty and `changed` false (`settle_ms` 500). Green with the change (mini, 554 passed in `daemon:: assert:: set:: aimed::`). A flip at 500 ms was already told (the settle saw it); at 2 s the reply says `not confirmed ... is still off`, as before.
 
+**Correction.** A reply that is already a whole new screen (a tap that opened one) stays whole: the late state is put into that screen's text, and the reply is not turned into a one-line diff. Row two of the same test: a tap that opens another app's screen, whose switch flips 1.8 s later. Red on 9864113f: `kind` was `diff` with `~ @e1 switch "Alarm" off → on`; green: `full` with the screen.
+
 **Limits.** A flip that comes after the confirm window is still told by the next call. Seen on the fake device only; the window is a constant, not a timing measured on an emulator.
 
 ## D1320. A waiting assert ends when its client goes away (2026-12-18, amends D1223)
@@ -12580,6 +12582,8 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Problem.** The `Type` arm read three things from `s.last`, the screen the agent was last shown: whether the named field is inside a web view (twice) and the text field inside a tapped container. The target is resolved on a fresh read (`aimed_on`), so a screen that changed by itself after the last reply was judged on the old one. A field that had become a web page's was not recognised, and a secret skipped the guard that refuses to set one on a web page's field.
 
 **Choice.** Those three reads use `aimed_on` and fall back to `s.last` when no read was made (`self.aimed_on.as_ref().or(s.last.as_ref())`), as the refusal for a text-only element beside them already did.
+
+**Correction.** `aimed_on` is set only when a call resolves a target and is never cleared, so for a `type` with no `into` it is an earlier call's screen. A secret typed into the focused field of a web page the agent had just opened was judged on the native screen of the call before, and went in. The three reads now use `aimed_on` only when this call's `into` was resolved on it (and not when the field was brought back), else `s.last`. Red on 5e90a367: tap a native Password field, open a web page with one, `type --secret` with no `into`: `typed into @e1`; green: -32025, no secret in a device call.
 
 **Proof.** `daemon::a_secret_for_a_field_that_became_a_web_page_s_is_refused`: a Simulator device whose focused Password field is swapped for one inside a web view after the last reply; `type --secret` into it. Red on `v0.2.5`: the call succeeded (`typed into @e1`, via `set`), the secret reached the device. Green: refused (code -32025) and the secret is in no device call. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5.
 

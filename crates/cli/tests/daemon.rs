@@ -4742,73 +4742,100 @@ fn password_screen(in_web_view: bool) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-/// The screen changed by itself after the last reply: the field the agent names is now a web page's, which can never be
-/// set, so a secret must not be typed into it.
+/// The screen changed by itself after the last reply, or the agent opened a web page after tapping a native screen: the
+/// field a secret goes to is a web page's, which can never be set, so the secret must not be typed into it.
 #[tokio::test(start_paused = true)]
 async fn a_secret_for_a_field_that_became_a_web_page_s_is_refused() {
-    let (source, fake) = FakeSource::of(
-        FakeDevice::new(vec![password_screen(false)])
-            .with_id("sim:AAAA")
-            .setting_fields(),
+    for names_the_field in [true, false] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![password_screen(false)])
+                .with_id("sim:AAAA")
+                .setting_fields(),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let mut action = json!({"kind": "type", "text": "hunter2", "secret": true});
+        if names_the_field {
+            action["into"] = json!({"text": "Password"});
+        } else {
+            ok(&d, "default", "act", tap_text("Password")).await;
+        }
+        fake.set_tree(password_screen(true));
+        if !names_the_field {
+            ok(&d, "default", "snapshot", json!({})).await;
+        }
+        let e = err(&d, "default", "act", json!({ "action": action })).await;
+        assert_eq!(e.code, -32025, "{e:?}");
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| format!("{c:?}").contains("hunter2")),
+            "{:?}",
+            fake.calls()
+        );
+    }
+}
+
+fn other_app_switch(on: bool) -> RawTree {
+    let switch = if on { "vVecC" } else { "vVec" };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.other","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.Switch","text":"Alarm","b":[0,100,360,160],"f":"{switch}","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"Welcome","b":[0,200,360,260],"f":"vVe"}}]}}"#
     );
-    let (d, _home) = daemon(source);
-    ok(&d, "default", "snapshot", json!({})).await;
-    fake.set_tree(password_screen(true));
-    let e = err(
-        &d,
-        "default",
-        "act",
-        json!({"action": {"kind": "type", "text": "hunter2", "secret": true, "into": {"text": "Password"}}}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(
-        !fake
-            .calls()
-            .iter()
-            .any(|c| format!("{c:?}").contains("hunter2")),
-        "{:?}",
-        fake.calls()
-    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
 /// A switch that repaints after the screen settled but inside the confirm window: the reply tells the flip, and the
-/// next call's diff does not tell it again.
+/// next call's diff does not tell it again. A tap that opened a new screen is still answered with that whole screen.
 #[tokio::test(start_paused = true)]
 async fn a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call() {
-    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
-    let (d, _home) = daemon(source);
-    ok(&d, "default", "snapshot", json!({})).await;
-    let later = tokio::spawn({
-        let fake = fake.clone();
-        async move {
-            tokio::time::sleep(Duration::from_millis(900)).await;
-            fake.set_tree(stateful_tree("Home", true, false));
+    for opens_a_screen in [false, true] {
+        let screen = move |on: bool| match opens_a_screen {
+            true => other_app_switch(on),
+            false => stateful_tree("Home", on, false),
+        };
+        let flips_after = if opens_a_screen { 1800 } else { 900 };
+        let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+        if opens_a_screen {
+            fake.on_gesture(|_| Some(vec![other_app_switch(false)]));
         }
-    });
-    let r = ok(&d, "default", "act", tap_text("Alarm")).await;
-    later.await.unwrap();
-    assert!(summary(&r).starts_with("tapped"), "{r}");
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Alarm"),
-        "{r}"
-    );
-    assert!(r.get("nochange").is_none_or(Value::is_null), "{r}");
-    let next = ok(
-        &d,
-        "default",
-        "wait",
-        json!({"condition": {"settled": true}}),
-    )
-    .await;
-    assert!(
-        !next["observation"]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Alarm"),
-        "{next}"
-    );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let later = tokio::spawn({
+            let fake = fake.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(flips_after)).await;
+                fake.set_tree(screen(true));
+            }
+        });
+        let r = ok(&d, "default", "act", tap_text("Alarm")).await;
+        later.await.unwrap();
+        let text = r["observation"]["text"].as_str().unwrap_or_default();
+        assert!(summary(&r).starts_with("tapped"), "{r}");
+        assert!(text.contains("Alarm"), "{r}");
+        assert_eq!(
+            r["observation"]["kind"],
+            if opens_a_screen { "full" } else { "diff" },
+            "{r}"
+        );
+        assert!(!opens_a_screen || text.contains("Welcome"), "{r}");
+        assert!(r.get("nochange").is_none_or(Value::is_null), "{r}");
+        let next = ok(
+            &d,
+            "default",
+            "wait",
+            json!({"condition": {"settled": true}}),
+        )
+        .await;
+        assert!(
+            !next["observation"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Alarm"),
+            "{next}"
+        );
+    }
 }
