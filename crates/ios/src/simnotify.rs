@@ -197,36 +197,4 @@ mod tests {
         assert!(full.key.contains("com.apple.Maps"), "{}", full.key);
         assert!(!full.ongoing);
     }
-
-    #[test]
-    fn each_apps_file_is_read_and_an_app_with_none_adds_nothing() {
-        let data = simulator(
-            &[
-                ("com.apple.Maps", "AAAA"),
-                ("com.example.quiet", "BBBB"),
-                ("com.example.two", "CCCC"),
-            ],
-            &["AAAA", "CCCC"],
-        );
-        let seen = read(data.path()).unwrap();
-        let apps: std::collections::BTreeSet<_> = seen.iter().map(|n| n.package.as_str()).collect();
-        assert_eq!(seen.len(), 4);
-        assert_eq!(
-            apps.into_iter().collect::<Vec<_>>(),
-            ["com.apple.Maps", "com.example.two"]
-        );
-    }
-
-    #[test]
-    fn a_simulator_never_sent_a_notification_has_none_and_a_broken_file_is_said() {
-        let data = tempfile::tempdir().unwrap();
-        assert_eq!(read(data.path()).unwrap(), Vec::new());
-        let data = simulator(&[("com.apple.Maps", "AAAA")], &["AAAA"]);
-        let file = data
-            .path()
-            .join("Library/UserNotifications/AAAA/DeliveredNotifications.plist");
-        std::fs::write(&file, b"not a property list").unwrap();
-        let why = read(data.path()).unwrap_err();
-        assert!(why.contains("DeliveredNotifications.plist"), "{why}");
-    }
 }

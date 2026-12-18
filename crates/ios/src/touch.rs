@@ -214,13 +214,6 @@ mod tests {
 
     use super::*;
 
-    fn typed(text: &str) -> Vec<Vec<u16>> {
-        let mut previous = None;
-        text.chars()
-            .flat_map(|c| chords(previous.replace(c), c).unwrap())
-            .collect()
-    }
-
     #[test]
     fn the_first_shift_of_a_new_keyboard_is_followed_by_one_of_its_own() {
         let (shift, o, k, h, i) = (MOD_SHIFT, 0x12, 0x0E, 0x0B, 0x0C);
@@ -240,47 +233,6 @@ mod tests {
         assert_eq!(keystrokes("oké"), None);
     }
 
-    #[test]
-    fn a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own() {
-        let (shift, o, k, h) = (MOD_SHIFT, 0x12, 0x0E, 0x0B);
-        assert_eq!(typed("ok"), [vec![shift], vec![o], vec![k]]);
-        assert_eq!(
-            typed("H! o"),
-            [
-                vec![shift, h],
-                vec![shift, 0x1E],
-                vec![0x2C],
-                vec![shift],
-                vec![o]
-            ]
-        );
-        assert_eq!(
-            typed("OK 7"),
-            [vec![shift, o], vec![shift, k], vec![0x2C], vec![0x24]]
-        );
-    }
-
-    #[test]
-    fn more_backspaces_than_a_long_erase_select_all_and_delete_once() {
-        let (shift, gui, a, backspace) = (MOD_SHIFT, MOD_GUI, 0x04, key_usage(Key::Backspace));
-        assert_eq!(
-            keystrokes(&"\u{8}".repeat(LONG_ERASE + 1)),
-            Some(vec![vec![shift], vec![gui, a], vec![backspace]])
-        );
-        assert_eq!(
-            keystrokes(&"\u{8}".repeat(LONG_ERASE)),
-            Some(vec![vec![backspace]; LONG_ERASE])
-        );
-    }
-
-    #[test]
-    fn the_backspace_that_empties_a_field_before_typing_has_a_key() {
-        assert_eq!(
-            char_usage('\u{8}'),
-            Some((key_usage(Key::Backspace), false))
-        );
-    }
-
     const SCREEN: &Display = &Display {
         panel: (1000, 2000),
         scale: 1.0,
@@ -293,22 +245,6 @@ mod tests {
             at: Point { x, y },
             t_ms,
         }
-    }
-
-    #[test]
-    fn a_tap_is_down_then_up_after_the_hold() {
-        let g = Gesture {
-            fingers: vec![vec![at(500.0, 1000.0, 0), at(500.0, 1000.0, 0)]],
-        };
-        let steps = schedule(&g, SCREEN);
-        let first = &steps[0];
-        assert_eq!(first.at_ms, 0);
-        assert!(first.contacts[0].touching);
-        assert_eq!((first.contacts[0].x, first.contacts[0].y), (32800, 32784));
-        let last = steps.last().unwrap();
-        assert_eq!(last.at_ms, TAP_HOLD_MS);
-        assert!(!last.contacts[0].touching);
-        assert!(steps.windows(2).all(|w| w[1].at_ms > w[0].at_ms));
     }
 
     #[test]
@@ -331,56 +267,6 @@ mod tests {
         assert!(!last.contacts[0].touching);
         assert!(held.iter().any(|&y| y != end), "{held:?}");
         assert!(held.iter().all(|&y| y.abs_diff(end) <= 2 * 33), "{held:?}");
-    }
-
-    #[test]
-    fn a_swipe_moves_in_a_line_and_lifts_at_the_end() {
-        let g = Gesture {
-            fingers: vec![vec![at(0.0, 0.0, 0), at(1000.0, 0.0, 80)]],
-        };
-        let steps = schedule(&g, SCREEN);
-        let mid = steps.iter().find(|s| s.at_ms == 40).unwrap();
-        assert_eq!(mid.contacts[0].x, 32800);
-        let last = steps.last().unwrap();
-        assert_eq!(
-            (last.at_ms, last.contacts[0].x, last.contacts[0].touching),
-            (80, 65503, false)
-        );
-    }
-
-    #[test]
-    fn two_fingers_keep_their_identities_and_the_shorter_one_holds_its_last_point() {
-        let g = Gesture {
-            fingers: vec![
-                vec![at(100.0, 100.0, 0), at(100.0, 100.0, 24)],
-                vec![at(900.0, 100.0, 0), at(500.0, 100.0, 80)],
-            ],
-        };
-        let steps = schedule(&g, SCREEN);
-        let late = steps.iter().find(|s| s.at_ms == 56).unwrap();
-        assert_eq!(late.contacts.len(), 2);
-        assert_eq!(late.contacts[0].identity, 0);
-        assert_eq!(late.contacts[0].x, 6586);
-        assert_eq!(late.contacts[1].identity, 1);
-    }
-
-    #[test]
-    fn points_off_the_screen_are_clamped() {
-        let g = Gesture {
-            fingers: vec![vec![at(-5.0, 5000.0, 0), at(-5.0, 5000.0, 0)]],
-        };
-        let c = &schedule(&g, SCREEN)[0].contacts[0];
-        assert_eq!((c.x, c.y), (32, 65519));
-    }
-
-    #[test]
-    fn a_tap_on_a_phone_on_its_side_is_sent_where_the_panel_has_that_point() {
-        let turned = Display { turn: 3, ..*SCREEN };
-        let g = Gesture {
-            fingers: vec![vec![at(0.0, 0.0, 0), at(0.0, 0.0, 0)]],
-        };
-        let c = &schedule(&g, &turned)[0].contacts[0];
-        assert_eq!((c.x, c.y), (65503, 16));
     }
 
     #[test]

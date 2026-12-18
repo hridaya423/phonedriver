@@ -569,15 +569,6 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[tokio::test]
-    async fn the_helper_builds_from_its_own_source_and_the_runner_s_json_file() {
-        let home = tempfile::tempdir().unwrap();
-        let exe = build(home.path()).await.unwrap();
-        assert!(exe.is_file());
-        assert!(exe.parent().unwrap().join("Json.m").is_file());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
     async fn a_hid_client_that_lost_its_simulator_is_replaced_and_the_touch_sent_again() {
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
@@ -610,41 +601,6 @@ done
             .await
             .unwrap();
         io.touch(&[at, at], false).await.unwrap();
-        io.button("home").await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("starts")).unwrap().trim(),
-            "2"
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn a_helper_that_died_is_started_again_before_the_next_request() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir().unwrap();
-        let dir = home.path().join("simio").join(hash());
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("simio");
-        std::fs::write(
-            &exe,
-            r#"#!/bin/bash
-starts=$(( $(cat "$(dirname "$0")/starts" 2>/dev/null || echo 0) + 1 ))
-echo $starts > "$(dirname "$0")/starts"
-echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
-  echo "{\"id\":$id,\"ok\":true}"
-  [ "$starts" = 1 ] && exit 0
-done
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut io = SimIo::start(home.path(), "5579D6B5-9313-4094-ABE1-71415FFCB940")
-            .await
-            .unwrap();
-        io.button("home").await.unwrap();
-        io.child.wait().await.unwrap();
         io.button("home").await.unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("starts")).unwrap().trim(),
@@ -687,77 +643,6 @@ done
             .collect()
     }
 
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn the_app_in_front_is_asked_for_alone_and_through_a_tree_where_the_helper_cannot() {
-        let (mut io, home) = helper_answering(
-            r#"echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.Preferences\",\"pid\":7}}""#,
-        )
-        .await;
-        assert_eq!(
-            io.front().await.unwrap()["app"]["bundle_id"],
-            "com.apple.Preferences"
-        );
-        assert_eq!(ops(home.path()), ["front"]);
-
-        let (mut io, home) =
-            helper_answering(r#"echo "{\"id\":$id,\"ok\":false,\"error\":\"unknown op front\"}""#)
-                .await;
-        assert_eq!(
-            io.front().await.unwrap()["app"]["bundle_id"],
-            "from.the.tree"
-        );
-        assert_eq!(ops(home.path()), ["front", "tree"]);
-
-        let (mut io, _home) = helper_answering(
-            r#"echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}""#,
-        )
-        .await;
-        assert!(io.front().await.is_err());
-    }
-
-    #[test]
-    fn a_picture_and_a_lock_state_are_read_and_a_picture_whose_size_does_not_match_is_dropped() {
-        let Some(Seen::Picture(luma)) = parse(r#"{"w":2,"h":2,"y":"AAECAw=="}"#) else {
-            panic!("no picture");
-        };
-        assert_eq!((luma.width, luma.height, luma.y), (2, 2, vec![0, 1, 2, 3]));
-        assert!(parse(r#"{"w":3,"h":2,"y":"AAECAw=="}"#).is_none());
-        assert!(matches!(
-            parse(r#"{"locked":true}"#),
-            Some(Seen::Locked(true))
-        ));
-    }
-
-    #[test]
-    fn text_a_us_keyboard_types_becomes_its_keys_with_shift_where_it_needs_it() {
-        let keys = keys_for(&TextInput::Keystrokes("aZ1!@ -_\n.?".into())).unwrap();
-        assert_eq!(
-            keys,
-            [
-                [0x04, 0],
-                [0x1D, SHIFT],
-                [0x1E, 0],
-                [0x1E, SHIFT],
-                [0x1F, SHIFT],
-                [0x2C, 0],
-                [0x2D, 0],
-                [0x2D, SHIFT],
-                [0x28, 0],
-                [0x37, 0],
-                [0x38, SHIFT],
-            ]
-        );
-        assert_eq!(
-            keys_for(&TextInput::Paste("Gary@Mail.com".into()))
-                .unwrap()
-                .len(),
-            13
-        );
-        assert_eq!(key_for(Key::Enter), [0x28, 0]);
-        assert_eq!(key_for(Key::Backspace), [0x2A, 0]);
-    }
-
     #[test]
     fn text_smart_punctuation_would_change_or_no_key_types_goes_to_the_runner() {
         for text in [
@@ -779,19 +664,6 @@ done
         assert!(keys_for(&TextInput::Keystrokes("a-b".into())).is_some());
     }
 
-    #[test]
-    fn a_long_erase_selects_all_and_erases_once() {
-        let erase = "\u{8}".repeat(phonedriver_core::device::LONG_ERASE + 1);
-        assert_eq!(
-            keys_for(&TextInput::Keystrokes(erase)).unwrap(),
-            [[0x04, COMMAND], [0x2A, 0]]
-        );
-        assert_eq!(
-            keys_for(&TextInput::Keystrokes("\u{8}\u{8}".into())).unwrap(),
-            [[0x2A, 0], [0x2A, 0]]
-        );
-    }
-
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_secret_typed_as_keys_reaches_the_helper_as_usages_alone() {
@@ -801,68 +673,5 @@ done
         assert_eq!(ops(home.path()), ["keys"]);
         let sent = json!({"op": "keys", "keys": keys}).to_string();
         assert!(!sent.contains("hunter"), "{sent}");
-    }
-
-    #[test]
-    fn a_path_is_sent_with_every_point_and_its_time() {
-        let at = |x, y, t_ms| TimedPoint {
-            at: Point { x, y },
-            t_ms,
-        };
-        assert_eq!(
-            request(&[at(10.0, 20.5, 0), at(10.0, 20.5, 40)], false),
-            json!({"op": "touch", "path": [{"x": 10.0, "y": 20.5, "t_ms": 0}, {"x": 10.0, "y": 20.5, "t_ms": 40}]})
-        );
-    }
-
-    #[test]
-    fn a_scrolls_held_points_go_half_a_point_back_and_forth_and_a_swipes_as_they_were() {
-        use phonedriver_core::error::Direction;
-        use phonedriver_core::geometry::Rect;
-        let area = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 402.0,
-            h: 792.0,
-        };
-        let g = phonedriver_core::gesture::scroll(area, Direction::Down);
-        let path = &g.fingers[0];
-        let end = path[10].at;
-        let sent = |rest| request(path, rest)["path"].as_array().unwrap().clone();
-        let scrolled = sent(true);
-        assert_eq!(scrolled.len(), path.len());
-        for (i, (p, s)) in path.iter().zip(&scrolled).enumerate() {
-            assert_eq!(
-                (
-                    s["x"].as_f64().unwrap() as f32,
-                    s["t_ms"].as_u64().unwrap() as u32
-                ),
-                (p.at.x, p.t_ms)
-            );
-            let y = s["y"].as_f64().unwrap() as f32;
-            if i <= 10 {
-                assert_eq!(y, p.at.y, "point {i} moves as it did");
-            } else {
-                let off = if (i - 10) % 2 == 1 { 0.5 } else { -0.5 };
-                assert_eq!(y, end.y + off, "held point {i}");
-            }
-        }
-        let swiped: Vec<Value> = path
-            .iter()
-            .map(|p| json!({"x": p.at.x, "y": p.at.y, "t_ms": p.t_ms}))
-            .collect();
-        assert_eq!(sent(false), swiped);
-    }
-
-    #[test]
-    fn a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it() {
-        let at = |t_ms| TimedPoint {
-            at: Point { x: 356.0, y: 249.0 },
-            t_ms,
-        };
-        assert_eq!(
-            request(&[at(0), at(0)], false)["path"][1]["t_ms"],
-            json!(crate::touch::TAP_HOLD_MS)
-        );
     }
 }

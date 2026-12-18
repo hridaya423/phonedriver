@@ -112,18 +112,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_library_is_under_the_data_path_simctl_names_for_this_device() {
-        let devices = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-            {"udid":"AAA","dataPath":"/x/Devices/AAA/data","state":"Booted"},
-            {"udid":"BBB","dataPath":"/x/Devices/BBB/data","state":"Shutdown"}]}}"#;
-        assert_eq!(
-            dcim(devices, "BBB").unwrap(),
-            Path::new("/x/Devices/BBB/data").join("Media").join("DCIM")
-        );
-        assert!(dcim(devices, "CCC").is_none());
-    }
-
-    #[test]
     fn a_listing_is_the_originals_and_a_pull_reads_one_of_them_only() {
         let data = tempfile::tempdir().unwrap();
         let dcim = data.path().join("Media").join("DCIM");

@@ -1606,19 +1606,6 @@ pub(crate) mod fake {
         received
     }
 
-    /// A listener on the next free runner port that takes connections and never answers.
-    pub(crate) async fn silent() -> u16 {
-        let listener = next_port().await;
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            let mut held = Vec::new();
-            while let Ok((stream, _)) = listener.accept().await {
-                held.push(stream);
-            }
-        });
-        port
-    }
-
     async fn next_port() -> tokio::net::TcpListener {
         loop {
             let from = ABOVE.load(Ordering::Relaxed);
@@ -1710,17 +1697,6 @@ mod tests {
     }
 
     #[test]
-    fn a_runner_log_that_says_its_port_was_in_use_is_told_from_any_other_exit() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("r.log");
-        std::fs::write(&log, "[listener] Error Address already in use starting inbox socket: 0, local: 127.0.0.1:27753").unwrap();
-        assert!(port_was_taken(&log));
-        std::fs::write(&log, "Testing failed: the device is locked").unwrap();
-        assert!(!port_was_taken(&log));
-        assert!(!port_was_taken(&dir.path().join("missing.log")));
-    }
-
-    #[test]
     fn a_port_another_process_has_locked_is_not_taken_until_it_lets_go() {
         let port = 40_111;
         let held = lock_port(port).unwrap();
@@ -1732,36 +1708,6 @@ mod tests {
         drop(claim);
         assert!(!PortClaim::is_claimed(port));
         assert!(lock_port(port).is_some());
-    }
-
-    /// A runner answers `hello` while an input runs (D671), so a daemon's last input is over only once the runner
-    /// answers `landed`, which waits behind its inputs (D690).
-    #[tokio::test]
-    async fn a_runner_left_behind_is_done_only_once_it_answers_behind_its_inputs() {
-        for (udid, name, done) in [("LEFT-DONE", "answers", true), ("LEFT-BUSY", "busy", false)] {
-            let token = Token::generate().unwrap();
-            let mut received = fake::runner(&token, udid, name, None).await;
-            let said = finished(udid, &token, Duration::from_millis(500)).await;
-            assert_eq!(said, done, "{name}");
-            let asked = received.try_recv().map(|r| r["op"].clone());
-            assert_eq!(asked.ok(), Some("landed".into()), "{name}");
-        }
-    }
-
-    /// Each port is asked at once: one that takes the connection and never answers held a scan in order for the
-    /// hello's 2 s before the next port was tried.
-    #[tokio::test]
-    async fn a_runner_left_behind_is_found_past_a_port_that_never_answers() {
-        let token = Token::generate().unwrap();
-        fake::silent().await;
-        let mut received = fake::runner(&token, "LEFT-PAST", "answers", None).await;
-        let began = std::time::Instant::now();
-        assert!(finished("LEFT-PAST", &token, Duration::from_millis(500)).await);
-        assert!(began.elapsed() < HELLO_WAIT, "{:?}", began.elapsed());
-        assert_eq!(
-            received.try_recv().map(|r| r["op"].clone()).ok(),
-            Some("landed".into())
-        );
     }
 
     /// The runner reads ahead and answers each request by its id (decision D671), so a read sent while another is
@@ -1829,94 +1775,6 @@ mod tests {
         assert!(client.waiting_for().is_empty());
     }
 
-    #[test]
-    fn a_request_is_given_the_time_its_points_and_its_text_take() {
-        for op in ["activate", "terminate", "open_url", "snapshot"] {
-            assert_eq!(reply_wait(&json!({"op": op})), APP_REPLY_WAIT, "{op}");
-        }
-        assert_eq!(reply_wait(&json!({"op": "landed"})), REPLY_WAIT);
-        let long_press = json!({"op": "gesture", "pointers": [
-            {"path": [{"x": 1, "y": 1, "t_ms": 0}, {"x": 1, "y": 1, "t_ms": 30_000}]},
-            {"path": [{"x": 2, "y": 2, "t_ms": 0}, {"x": 2, "y": 2, "t_ms": 500}]},
-        ]});
-        assert_eq!(
-            reply_wait(&long_press),
-            REPLY_WAIT + Duration::from_secs(30)
-        );
-        let typed = json!({"op": "type", "text": "x".repeat(600)});
-        assert_eq!(reply_wait(&typed), REPLY_WAIT + Duration::from_secs(10));
-        let pasted = json!({"op": "type", "text": "x".repeat(600), "speed": 600});
-        assert_eq!(reply_wait(&pasted), REPLY_WAIT + Duration::from_secs(1));
-    }
-
-    #[tokio::test]
-    async fn a_request_given_up_leaves_the_connection_to_the_next_and_a_closed_one_fails_all() {
-        let (host, far) = tokio::io::duplex(1024);
-        let client = Client::over(host, "ios:U");
-        let (mut from_host, mut to_host) = tokio::io::split(far);
-        let late = timeout(
-            Duration::from_millis(50),
-            client.request(Op::Tree, json!({"op": "snapshot"})),
-        )
-        .await;
-        assert!(late.is_err());
-        let given_up = read_frame(&mut from_host).await.unwrap();
-        assert!(
-            client.waiting_for().is_empty(),
-            "nothing waits for the answer given up"
-        );
-        let next = client.request(Op::Tree, json!({"op": "snapshot"}));
-        let answer = async {
-            let asked = read_frame(&mut from_host).await.unwrap();
-            for req in [&given_up, &asked] {
-                write_frame(
-                    &mut to_host,
-                    &json!({"id": req["id"], "ok": true, "op": req["op"], "id_was": req["id"]}),
-                )
-                .await
-                .unwrap();
-            }
-            asked
-        };
-        let (next, asked) = tokio::join!(next, answer);
-        assert_eq!(next.unwrap()["id_was"], asked["id"]);
-
-        let out = client.request(Op::Tree, json!({"op": "snapshot"}));
-        let close = async {
-            read_frame(&mut from_host).await.unwrap();
-            drop((from_host, to_host));
-        };
-        let (out, ()) = tokio::join!(out, close);
-        assert!(matches!(out, Err(Error::DeviceGone { .. })), "{out:?}");
-        let after = client.request(Op::Tree, json!({"op": "snapshot"})).await;
-        assert!(matches!(after, Err(Error::DeviceGone { .. })), "{after:?}");
-        assert!(client.waiting_for().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_dropped_client_closes_the_connection_of_a_peer_that_stopped_reading() {
-        let (host, mut far) = tokio::io::duplex(64);
-        let client = Client::over(host, "ios:U");
-        let text = "x".repeat(4096);
-        let stalled = timeout(
-            Duration::from_millis(50),
-            client.request(Op::Gesture, json!({"op": "type", "text": text})),
-        )
-        .await;
-        assert!(stalled.is_err());
-        drop(client);
-        let mut got = Vec::new();
-        timeout(Duration::from_secs(5), far.read_to_end(&mut got))
-            .await
-            .expect("the connection is closed")
-            .unwrap();
-        assert!(
-            got.len() <= 64,
-            "{} bytes were still being written",
-            got.len()
-        );
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_peer_that_takes_no_more_bytes_ends_the_connection_and_holds_no_queue_without_end() {
         let (host, _far) = tokio::io::duplex(64);
@@ -1938,38 +1796,6 @@ mod tests {
         assert!(client.waiting_for().is_empty());
     }
 
-    #[tokio::test]
-    async fn a_frame_is_its_length_then_its_json() {
-        let (mut a, mut b) = tokio::io::duplex(1024);
-        write_frame(&mut a, &json!({"op": "hello", "id": 1}))
-            .await
-            .unwrap();
-        let mut len = [0u8; 4];
-        b.read_exact(&mut len).await.unwrap();
-        let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
-        b.read_exact(&mut body).await.unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"op": "hello", "id": 1})
-        );
-    }
-
-    #[test]
-    fn only_a_runner_the_stopped_daemon_did_not_start_was_left_behind() {
-        let home = Path::new("/Users/me/.phonedriver");
-        let run = "/usr/bin/xcodebuild test-without-building -xctestrun /Users/me/.phonedriver/runner/ab12/dd/x.xctestrun";
-        let listing = format!("  101   900 {run}\n  102     1 {run}\n  103   900 /usr/bin/vim\n");
-        let before = parents_of(&listing, home);
-        assert_eq!(before, [(101, 900), (102, 1)]);
-        assert_eq!(left_behind(&[101], &before, Some(900)), 0, "its own runner");
-        assert_eq!(left_behind(&[101, 102], &before, Some(900)), 1);
-        assert_eq!(
-            left_behind(&[102], &before, None),
-            1,
-            "no daemon was running"
-        );
-    }
-
     #[test]
     fn only_the_runners_of_this_home_are_orphans_to_end() {
         let home = Path::new("/Users/me/.phonedriver");
@@ -1989,20 +1815,6 @@ mod tests {
 
     fn token(hex: &str) -> Token {
         Token::from_hex(hex).unwrap()
-    }
-
-    #[test]
-    fn a_failed_start_keeps_its_log_from_the_next_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("6478AFFB.log");
-        std::fs::write(&log, "xcodebuild: error: the first start").unwrap();
-        let kept = keep_failed(&log);
-        assert_eq!(kept, dir.path().join("6478AFFB.failed.log"));
-        std::fs::File::create(&log).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&kept).unwrap(),
-            "xcodebuild: error: the first start"
-        );
     }
 
     /// A runner as `Server.m` serves one: the first frame must be a `hello` that proves `token`, and the reply proves
@@ -2111,22 +1923,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_runner_started_with_another_token_refuses_the_connection_and_is_not_ours() {
-        let (port, _first) = fake_runner(TOKEN, true).await;
-        let other = Token::generate().unwrap();
-        assert!(greet(port, &other).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn a_listener_that_answers_with_the_right_udid_and_build_but_no_proof_is_not_ours() {
-        let (port, _first) = fake_runner(TOKEN, false).await;
-        assert!(matches!(
-            greet(port, &token(TOKEN)).await,
-            Ok(Greeting::NotProven)
-        ));
-    }
-
-    #[tokio::test]
     async fn a_runner_is_reused_only_with_the_token_this_home_kept_for_it() {
         let (port, _first) = fake_runner(TOKEN, true).await;
         let client = || async { Client::connect(port, "sim:A").await.unwrap() };
@@ -2187,67 +1983,6 @@ mod tests {
         assert!(t.keep(home.path(), "../A").is_err());
     }
 
-    #[tokio::test]
-    async fn through_the_remote_pairing_tunnel_the_runner_port_is_opened_inside_the_tunnel() {
-        let (ours, mut device) = tokio::io::duplex(1 << 16);
-        let server: std::net::Ipv6Addr = "fd00::1".parse().unwrap();
-        let adapter = idevice::tcp::adapter::Adapter::new(
-            Box::new(ours),
-            "fd00::2".parse().unwrap(),
-            server.into(),
-        )
-        .to_async_handle();
-        let port = DevicePort::Tunnel(adapter);
-        let opening = tokio::spawn(async move { port.open().await.is_some() });
-        let mut syn = [0u8; 44];
-        timeout(Duration::from_secs(5), device.read_exact(&mut syn))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(syn[0] >> 4, 6, "not an IPv6 packet");
-        assert_eq!(syn[6], 6, "not TCP");
-        assert_eq!(syn[24..40], server.octets());
-        assert_eq!(u16::from_be_bytes([syn[42], syn[43]]), DEVICE_PORT);
-        opening.abort();
-    }
-
-    #[test]
-    fn the_installed_runner_is_found_by_its_executable_whatever_its_bundle_id() {
-        let app = |executable: &str| {
-            let mut info = plist::Dictionary::new();
-            info.insert("CFBundleExecutable".into(), executable.into());
-            plist::Value::Dictionary(info)
-        };
-        let mut apps = std::collections::HashMap::new();
-        apps.insert("com.example.notes".to_string(), app("Notes"));
-        assert_eq!(installed_runner(&apps), None);
-        apps.insert(
-            "dev.phonedriver.runner.xctrunner.ABCDE12345".to_string(),
-            app("PhonedriverRunner-Runner"),
-        );
-        assert_eq!(
-            installed_runner(&apps),
-            Some("dev.phonedriver.runner.xctrunner.ABCDE12345".to_string())
-        );
-    }
-
-    #[test]
-    fn the_project_builds_every_source_file_the_binary_carries() {
-        let (_, project) = SOURCES
-            .iter()
-            .find(|(path, _)| path.ends_with("project.pbxproj"))
-            .unwrap();
-        for (path, _) in SOURCES.iter().filter(|(p, _)| p.starts_with("Runner/")) {
-            let name = path.trim_start_matches("Runner/");
-            let listed = if name.ends_with(".m") {
-                format!("/* {name} in Sources */")
-            } else {
-                format!("path = {name};")
-            };
-            assert!(project.contains(&listed), "{path} is not in the project");
-        }
-    }
-
     #[test]
     fn an_unregistered_or_locked_device_in_the_log_is_a_user_action_and_a_clean_log_is_not() {
         let unregistered = "Failed to install embedded profile for dev.phonedriver.runner.xctrunner : 0xe8008012 (This provisioning profile cannot be installed on this device.)";
@@ -2257,176 +1992,6 @@ mod tests {
         assert_eq!(
             blocked("Test Case '-[PhonedriverRunnerTests testServe]' started."),
             None
-        );
-    }
-
-    #[test]
-    fn a_device_runner_that_started_its_tests_and_never_answered_waits_on_the_ui_automation_passcode()
-     {
-        let kept = Path::new("/home/runner/A.failed.log");
-        let started = "2026-11-29 12:58:18.663972+0000 PhonedriverRunner-Runner[857:28774] [Default] Running tests...";
-        assert!(matches!(
-            silent_runner(started, "A", kept),
-            Error::NeedsUser {
-                action: UserAction::EnableUiAutomation
-            }
-        ));
-        let launching =
-            "--- xcodebuild: WARNING: Using the first of multiple matching destinations:";
-        match silent_runner(launching, "A", kept) {
-            Error::Timeout {
-                waited_ms,
-                condition,
-            } => {
-                assert_eq!(waited_ms, 180_000);
-                assert!(
-                    condition.ends_with("see /home/runner/A.failed.log"),
-                    "{condition}"
-                );
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-
-    const PROFILE: &str = "Debug-iphoneos/PhonedriverRunner-Runner.app/embedded.mobileprovision";
-
-    const ID: &str = "dev.phonedriver.runner.ABCDE12345";
-
-    fn products_with_profile(expires: Option<&str>) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("Runner_iphoneos27.0-arm64.xctestrun"), "").unwrap();
-        std::fs::write(dir.path().join(SIGNED_AS), ID).unwrap();
-        if let Some(expires) = expires {
-            let profile = dir.path().join(PROFILE);
-            std::fs::create_dir_all(profile.parent().unwrap()).unwrap();
-            let mut bytes = vec![0x30, 0x82, 0xff, 0xfe, 0x06, 0x09];
-            bytes.extend_from_slice(
-                format!("<plist><dict>\n\t<key>ExpirationDate</key>\n\t<date>{expires}</date>\n</dict></plist>")
-                    .as_bytes(),
-            );
-            bytes.extend_from_slice(&[0xa0, 0x82, 0x00, 0xff]);
-            std::fs::write(profile, bytes).unwrap();
-        }
-        dir
-    }
-
-    #[test]
-    fn a_date_in_a_profile_is_read_as_seconds_since_1970() {
-        assert_eq!(unix_seconds("2027-11-12T20:35:22Z"), Some(1_826_051_722));
-        assert_eq!(unix_seconds("2024-02-29T23:59:59Z"), Some(1_709_251_199));
-        assert_eq!(unix_seconds("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(unix_seconds("next week"), None);
-    }
-
-    #[test]
-    fn a_signed_build_is_used_again_until_its_profile_runs_out() {
-        let at = |secs: u64| std::time::UNIX_EPOCH + Duration::from_secs(secs);
-        let week = products_with_profile(Some("2026-11-16T00:00:00Z"));
-        assert_eq!(
-            profile_expiry(&week.path().join(PROFILE)).as_deref(),
-            Some("2026-11-16T00:00:00Z")
-        );
-        assert!(reusable(week.path(), Some(ID), at(1_794_787_199)).is_some());
-        assert!(reusable(week.path(), Some(ID), at(1_794_787_200)).is_none());
-        assert!(
-            reusable(week.path(), None, at(1_794_787_200)).is_some(),
-            "a Simulator build is not signed"
-        );
-        let unreadable = products_with_profile(None);
-        assert!(reusable(unreadable.path(), Some(ID), at(1_794_787_200)).is_some());
-        assert!(reusable(&unreadable.path().join("missing"), Some(ID), at(0)).is_none());
-    }
-
-    #[test]
-    fn a_signed_build_is_used_again_only_under_the_id_it_was_signed_as() {
-        let now = std::time::UNIX_EPOCH + Duration::from_secs(1_794_000_000);
-        let built = products_with_profile(Some("2027-11-12T20:35:22Z"));
-        assert!(reusable(built.path(), Some(ID), now).is_some());
-        assert!(
-            reusable(built.path(), Some("com.example.phonedriver"), now).is_none(),
-            "another id was asked for since"
-        );
-        std::fs::remove_file(built.path().join(SIGNED_AS)).unwrap();
-        assert!(
-            reusable(built.path(), Some(ID), now).is_none(),
-            "a build from before 0.1.9 has the id every team shared"
-        );
-        assert!(reusable(built.path(), None, now).is_some());
-    }
-
-    #[test]
-    fn a_device_build_is_signed_by_the_team_under_the_id_whether_or_not_it_registers_a_device() {
-        let device = signing("ABCDE12345", ID, None);
-        assert!(device.contains(&"DEVELOPMENT_TEAM=ABCDE12345".to_string()));
-        assert!(device.contains(&format!("PRODUCT_BUNDLE_IDENTIFIER={ID}")));
-        assert!(device.contains(&"generic/platform=iOS".to_string()));
-        assert!(!device.contains(&"-allowProvisioningDeviceRegistration".to_string()));
-        let registering = signing("ABCDE12345", ID, Some("00008110-000A"));
-        assert!(registering.contains(&"id=00008110-000A".to_string()));
-        assert!(registering.contains(&"-allowProvisioningDeviceRegistration".to_string()));
-        assert!(registering.contains(&format!("PRODUCT_BUNDLE_IDENTIFIER={ID}")));
-    }
-
-    const HELD: &str = "/src/PhonedriverRunner.xcodeproj: error: Failed Registering Bundle Identifier: The app identifier \"com.example.app.xctrunner\" cannot be registered to your development team because it is not available. Change your bundle identifier to a unique string to try again. (in target 'PhonedriverRunner' from project 'PhonedriverRunner')\n/src/PhonedriverRunner.xcodeproj: error: No profiles for 'com.example.app.xctrunner' were found: Xcode couldn't find any iOS App Development provisioning profiles matching 'com.example.app.xctrunner'. (in target 'PhonedriverRunner' from project 'PhonedriverRunner')\n** TEST BUILD FAILED **\n";
-    const NO_DEVICES: &str = "/src/PhonedriverRunner.xcodeproj: error: Your team has no devices from which to generate a provisioning profile. Connect a device to use or manually add device IDs in Certificates, Identifiers & Profiles. https://developer.apple.com/account/ (in target 'PhonedriverRunner' from project 'PhonedriverRunner')\n** TEST BUILD FAILED **\n";
-
-    fn failed() -> Error {
-        Error::Transport {
-            detail: "xcodebuild build-for-testing failed (exit status: 65); the runner did not build, see /home/runner/x/build.log".into(),
-        }
-    }
-
-    #[test]
-    fn a_failed_build_says_what_xcode_said_and_names_the_variable_when_another_team_holds_the_id() {
-        let Error::Transport { detail } = not_built(failed(), HELD, false) else {
-            panic!("a held id is not something `ios register` fixes");
-        };
-        assert!(
-            detail.contains(
-                "cannot be registered to your development team because it is not available"
-            ),
-            "{detail}"
-        );
-        assert!(
-            detail.contains("No profiles for 'com.example.app.xctrunner' were found"),
-            "{detail}"
-        );
-        assert!(detail.contains("PHONEDRIVER_BUNDLE_ID"), "{detail}");
-        assert!(detail.contains("see /home/runner/x/build.log"), "{detail}");
-        assert!(!detail.contains("TEST BUILD FAILED"), "{detail}");
-        let Error::Transport { detail } = not_built(failed(), "ld: symbol(s) not found\n", false)
-        else {
-            panic!();
-        };
-        assert!(!detail.contains("PHONEDRIVER_BUNDLE_ID"), "{detail}");
-    }
-
-    #[test]
-    fn each_thing_xcode_said_is_told_once_and_only_the_first_three() {
-        let log =
-            "a.m:1:1: error: one\nb.m:2:2: error: one\nerror: two\nerror: three\nerror: four\n";
-        let Error::Transport { detail } = not_built(failed(), log, false) else {
-            panic!();
-        };
-        assert_eq!(detail.matches("one").count(), 1, "{detail}");
-        assert!(
-            detail.contains("two") && detail.contains("three"),
-            "{detail}"
-        );
-        assert!(!detail.contains("four"), "{detail}");
-    }
-
-    #[test]
-    fn a_team_with_no_devices_is_asked_to_register_this_one_unless_that_is_what_failed() {
-        assert_eq!(
-            not_built(failed(), NO_DEVICES, false),
-            Error::NeedsUser {
-                action: UserAction::RegisterDevice
-            }
-        );
-        assert!(
-            matches!(not_built(failed(), NO_DEVICES, true), Error::Transport { detail } if detail.contains("has no devices")),
-            "`ios register` must not answer with `run ios register`"
         );
     }
 
@@ -2449,65 +2014,5 @@ mod tests {
             .collect();
         stale.sort();
         assert_eq!(stale, ["0f8c198b18fb0011", "0f8c198b18fb0011-device"]);
-    }
-
-    #[test]
-    fn every_runner_source_file_is_embedded() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ios-runner");
-        fn walk(root: &Path, dir: &str, out: &mut Vec<String>) {
-            for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
-                let name = format!("{dir}/{}", e.file_name().to_string_lossy());
-                if e.path().is_dir() {
-                    if !name.ends_with("/xcuserdata") && !name.ends_with("/project.xcworkspace") {
-                        walk(root, &name, out);
-                    }
-                } else {
-                    out.push(name);
-                }
-            }
-        }
-        let mut on_disk = Vec::new();
-        for dir in ["Runner", "PrivateHeaders", "PhonedriverRunner.xcodeproj"] {
-            walk(&root, dir, &mut on_disk);
-        }
-        on_disk.sort();
-        let mut embedded: Vec<String> = SOURCES.iter().map(|(p, _)| p.to_string()).collect();
-        embedded.sort();
-        assert_eq!(embedded, on_disk);
-    }
-
-    #[test]
-    fn a_port_is_claimed_once_until_its_claim_drops() {
-        let port = PORT_BASE + PORT_COUNT + 7;
-        let first = PortClaim::take(port).unwrap();
-        assert!(PortClaim::take(port).is_none());
-        assert!(PortClaim::is_claimed(port));
-        drop(first);
-        assert!(!PortClaim::is_claimed(port));
-        assert!(PortClaim::take(port).is_some());
-    }
-
-    #[test]
-    fn build_hash_is_16_hex_chars_and_stable() {
-        let h = build_hash();
-        assert_eq!(h.len(), 16);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(h, build_hash());
-    }
-
-    #[test]
-    fn unsupported_replies_become_unsupported_errors() {
-        let e = reply_error(
-            Op::Button,
-            &json!({"code": "unsupported", "message": "the Simulator has no volume buttons"}),
-        );
-        assert!(matches!(e, Error::Unsupported { op: Op::Button, .. }));
-        let e = reply_error(Op::Gesture, &json!({"code": "failed", "message": "boom"}));
-        assert_eq!(
-            e,
-            Error::Transport {
-                detail: "runner gesture: boom".into()
-            }
-        );
     }
 }

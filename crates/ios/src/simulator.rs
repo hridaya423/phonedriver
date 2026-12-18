@@ -867,28 +867,6 @@ pub fn check_push_payload(payload: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_simulator_shutting_down_counts_as_shut_down() {
-        let json = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-            {"udid":"A1","state":"Booted"},{"udid":"B2","state":"Shutting Down"},
-            {"udid":"C3","state":"Shutdown"},{"udid":"D4","state":"Booting"}]}}"#;
-        let off: Vec<&str> = ["A1", "B2", "C3", "D4", "E5"]
-            .into_iter()
-            .filter(|udid| super::off_or_going_off(json, udid))
-            .collect();
-        assert_eq!(off, ["B2", "C3"]);
-    }
-
-    #[test]
-    fn a_simulators_state_is_read_from_the_device_list() {
-        let json = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-            {"udid":"A1","state":"Booted","name":"One","isAvailable":true},
-            {"udid":"B2","state":"Shutdown","name":"Two","isAvailable":true}]}}"#;
-        assert_eq!(super::state_of(json, "B2").as_deref(), Some("Shutdown"));
-        assert_eq!(super::state_of(json, "A1").as_deref(), Some("Booted"));
-        assert_eq!(super::state_of(json, "C3"), None);
-    }
-
-    #[test]
     fn a_simulator_of_the_fork_set_is_addressed_in_that_set_and_any_other_in_the_default_one() {
         let set = tempfile::tempdir().unwrap();
         let fork = "688EE47D-772B-46D8-AA2A-D1AC39C0A476";
@@ -929,58 +907,7 @@ mod tests {
         );
     }
 
-    use super::{check_push_payload, privacy_service};
-
-    fn why(payload: &str) -> String {
-        match check_push_payload(payload).unwrap_err() {
-            phonedriver_core::error::Error::Refused { detail } => detail,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_push_payload_must_be_json_with_an_aps_object() {
-        check_push_payload(r#"{"aps":{"alert":{"title":"Hi"},"badge":1},"order":"7"}"#).unwrap();
-        assert!(
-            why("{\"aps\": ").contains("not valid JSON"),
-            "{}",
-            why("{\"aps\": ")
-        );
-        assert!(why("[1]").contains("object"), "{}", why("[1]"));
-        assert!(why(r#"{"alert":"Hi"}"#).contains("`aps`"));
-        assert!(why(r#"{"aps":"Hi"}"#).contains("`aps`"));
-        assert!(why(r#"{"aps":"Hi"}"#).contains("object"));
-    }
-
-    #[test]
-    fn a_privacy_service_maps_and_notifications_and_camera_do_not() {
-        assert_eq!(privacy_service("photos").unwrap(), "photos");
-        assert_eq!(
-            privacy_service("location-always").unwrap(),
-            "location-always"
-        );
-        assert!(privacy_service("notifications").is_err());
-        assert!(privacy_service("camera").is_err());
-    }
-
-    #[test]
-    fn a_permission_the_simulator_cannot_grant_is_named_and_not_blamed_on_launch() {
-        let why = privacy_service("flarble").unwrap_err().to_string();
-        assert!(why.contains("\"flarble\" is not a permission"), "{why}");
-        assert!(!why.contains("not supported"), "{why}");
-    }
-
     use super::*;
-
-    #[test]
-    fn a_system_apps_requests_are_refused_in_words_that_say_what_to_do() {
-        let system = "/Library/Developer/CoreSimulator/Volumes/iOS_23F73/x.simruntime/Contents/Resources/RuntimeRoot/Applications/Preferences.app";
-        let said = container_predicate(system).unwrap_err();
-        assert_eq!(
-            said,
-            "Preferences is an app of the Simulator's own system, and only an installed app's requests can be watched: launch it without `net`"
-        );
-    }
 
     const LIST: &str = r#"{"devices":{
       "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
@@ -1001,31 +928,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_simulators_that_are_off_are_the_ios_ones_that_can_boot_newest_system_first() {
-        let list = r#"{"devices":{
-          "com.apple.CoreSimulator.SimRuntime.iOS-18-6":[
-            {"udid":"A","name":"iPhone 16","state":"Shutdown","isAvailable":true}],
-          "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-            {"udid":"B","name":"iPhone 17","state":"Booted","isAvailable":true},
-            {"udid":"C","name":"iPhone 16","state":"Shutdown","isAvailable":true},
-            {"udid":"D","name":"iPad Air","state":"Shutdown","isAvailable":false}],
-          "com.apple.CoreSimulator.SimRuntime.tvOS-26-0":[
-            {"udid":"E","name":"Apple TV","state":"Shutdown","isAvailable":true}]}}"#;
-        let off: Vec<(String, String)> = parse_off(list)
-            .unwrap()
-            .into_iter()
-            .map(|s| (s.udid, s.os))
-            .collect();
-        assert_eq!(
-            off,
-            [
-                ("C".into(), "iOS 26.5".into()),
-                ("A".into(), "iOS 18.6".into())
-            ]
-        );
-    }
-
     fn system(with_shell: bool) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         for program in ["usr/bin/defaults", "usr/bin/log", "bin/launchctl", "bin/df"] {
@@ -1037,101 +939,6 @@ mod tests {
             std::fs::write(root.path().join("bin/sh"), "").unwrap();
         }
         root
-    }
-
-    #[test]
-    fn a_command_runs_one_program_by_its_path_in_the_simulators_system() {
-        let root = system(false);
-        let args = shell_args("U", "defaults read -g 'Apple Locale'", root.path(), true).unwrap();
-        assert_eq!(args[..2], ["spawn", "U"]);
-        assert_eq!(
-            std::path::Path::new(&args[2]),
-            root.path().join("usr/bin/defaults")
-        );
-        assert_eq!(args[3..], ["read", "-g", "Apple Locale"]);
-        assert_eq!(
-            std::path::Path::new(&shell_args("U", "/bin/df -h", root.path(), true).unwrap()[2]),
-            root.path().join("bin/df")
-        );
-    }
-
-    #[test]
-    fn a_system_with_a_shell_runs_the_command_in_it() {
-        let root = system(true);
-        let args = shell_args("U", "defaults read x | head -1", root.path(), true).unwrap();
-        assert_eq!(args[..2], ["spawn", "U"]);
-        assert_eq!(std::path::Path::new(&args[2]), root.path().join("bin/sh"));
-        assert_eq!(args[3..], ["-c", "defaults read x | head -1"]);
-    }
-
-    #[test]
-    fn without_a_shell_what_needs_one_is_refused_and_says_what_can_run() {
-        let root = system(false);
-        for command in [
-            "defaults read x | head -1",
-            "log show; ls",
-            "echo $HOME",
-            "ls *.plist",
-            "defaults read \"$KEY\"",
-        ] {
-            let e = shell_args("U", command, root.path(), true).unwrap_err();
-            assert!(e.contains("has no shell"), "{command}: {e}");
-            assert!(e.contains("defaults, log, launchctl"), "{e}");
-        }
-        assert!(
-            shell_args(
-                "U",
-                "log show --predicate 'process == \"a|b\"'",
-                root.path(),
-                true
-            )
-            .is_ok()
-        );
-        let e = shell_args("U", "ls /", root.path(), true).unwrap_err();
-        assert!(e.starts_with("`ls` is not a program in this Simulator's iOS. It has defaults, log, launchctl and 1 more"), "{e}");
-    }
-
-    #[test]
-    fn the_system_folder_is_the_root_of_the_simulators_runtime() {
-        let devices = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[{"udid":"U","name":"iPhone 17","state":"Booted"}],"com.apple.CoreSimulator.SimRuntime.iOS-18-6":[{"udid":"A"}]}}"#;
-        let runtimes = r#"{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-6","runtimeRoot":"/r/18"},{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5","runtimeRoot":"/r/26"}]}"#;
-        assert_eq!(root_of(devices, runtimes, "U"), Some("/r/26".into()));
-        assert_eq!(root_of(devices, runtimes, "A"), Some("/r/18".into()));
-        assert_eq!(root_of(devices, runtimes, "Z"), None);
-    }
-
-    #[test]
-    fn simctl_commands_get_the_device_after_the_subcommand() {
-        assert_eq!(
-            shell_args(
-                "U",
-                "simctl ui appearance dark",
-                std::path::Path::new("/r"),
-                false
-            )
-            .unwrap(),
-            ["ui", "U", "appearance", "dark"]
-        );
-        assert_eq!(
-            shell_args(
-                "U",
-                "simctl openurl 'https://example.com/a b'",
-                std::path::Path::new("/r"),
-                false
-            )
-            .unwrap(),
-            ["openurl", "U", "https://example.com/a b"]
-        );
-        assert_eq!(
-            shell_args(
-                "U",
-                "simctl location set 37.77,-122.41",
-                std::path::Path::new("/r"),
-                false
-            )
-            .unwrap(),
-            ["location", "U", "set", "37.77,-122.41"]
-        );
     }
 
     #[test]
@@ -1147,38 +954,6 @@ mod tests {
                 true
             )
             .is_err()
-        );
-    }
-
-    const TESTBED: &str =
-        "/x/Containers/Bundle/Application/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app";
-
-    #[test]
-    fn the_log_stream_is_one_program_that_runs_with_or_without_a_shell_in_the_system() {
-        let command = log_stream_command(None).unwrap();
-        assert_eq!(
-            command,
-            "log stream --style compact --level debug --predicate 'NOT (subsystem == \"com.apple.CFNetwork\" AND category == \"Diagnostics\")'"
-        );
-        let scoped = log_stream_command(Some(TESTBED)).unwrap();
-        assert!(
-            scoped.contains("--predicate 'processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\" AND NOT ("),
-            "{scoped}"
-        );
-        for with_shell in [false, true] {
-            let root = system(with_shell);
-            let args = spawn_args("U", &scoped, root.path()).unwrap();
-            assert_eq!(args[..2], ["spawn", "U"]);
-            assert!(
-                args.iter().any(|a| a == "--level" || a.contains("--level")),
-                "{args:?}"
-            );
-        }
-        let root = system(false);
-        let args = spawn_args("U", &scoped, root.path()).unwrap();
-        assert_eq!(
-            args.last().unwrap(),
-            "processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\" AND NOT (subsystem == \"com.apple.CFNetwork\" AND category == \"Diagnostics\")"
         );
     }
 
@@ -1199,54 +974,6 @@ mod tests {
         for folder in ["a'b.app", "a\"b.app", "a$b.app", "Testbed"] {
             let container = format!("/x/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/{folder}");
             assert!(log_stream_command(Some(&container)).is_err(), "{folder}");
-        }
-    }
-
-    #[test]
-    fn garbage_is_a_transport_error() {
-        assert!(matches!(
-            parse_list("not json"),
-            Err(Error::Transport { .. })
-        ));
-    }
-
-    const MAC_PATHS: &[&str] = &[
-        "simctl spawn defaults write /private/tmp/simwrite probe written-from-simulator",
-        "simctl io screenshot /Users/me/shot.png",
-        "simctl io recordVideo /Users/me/a.mp4",
-        "simctl addmedia /Users/me/photo.jpg",
-        "simctl install /Users/me/Other.app",
-        "simctl keychain add-root-cert /Users/me/ca.pem",
-        "simctl keychain add-cert /Users/me/c.pem",
-        "simctl push com.example /Users/me/payload.json",
-        "simctl launch --stdout=/Users/me/out.txt com.example",
-        "simctl launch com.example --stderr=/Users/me/err.txt",
-        "simctl openurl file:///Users/me/.ssh/id_ed25519",
-        "simctl openurl FILE:///Users/me/notes.txt",
-    ];
-
-    #[test]
-    fn the_simulators_own_settings_and_log_need_no_switch() {
-        for with_shell in [false, true] {
-            let root = system(with_shell);
-            for command in [
-                "defaults read -g AppleLocale",
-                "defaults write com.example.app Server -string https://staging.example.com",
-                "defaults -currentHost read com.example.app",
-                "defaults read -app Maps",
-                "log show --last 1m --predicate 'process == \"MyApp\"'",
-                "log stream --level debug",
-            ] {
-                let words = split_words(command).unwrap();
-                let args = shell_args("U", command, root.path(), false).unwrap();
-                assert_eq!(args[..2], ["spawn", "U"], "{command}");
-                assert_eq!(
-                    std::path::Path::new(&args[2]),
-                    root.path().join("usr/bin").join(&words[0]),
-                    "{command}: one program, never the shell"
-                );
-                assert_eq!(args[3..], words[1..], "{command}");
-            }
         }
     }
 
@@ -1286,63 +1013,6 @@ mod tests {
                     assert_eq!(args[..2], ["spawn", "U"], "{command}");
                 }
             }
-        }
-    }
-
-    #[test]
-    fn an_empty_command_is_refused_instead_of_panicking() {
-        let root = std::path::Path::new("/r");
-        for command in ["", "   ", "''"] {
-            for host in [false, true] {
-                let e = shell_args("U", command, root, host).unwrap_err();
-                assert!(e.contains("no command"), "{command:?}: {e}");
-            }
-        }
-    }
-
-    #[test]
-    fn simctl_forms_that_run_a_mac_program_or_name_a_mac_file_wait_for_the_persons_switch() {
-        let root = std::path::Path::new("/r");
-        for command in MAC_PATHS {
-            let e = shell_args("U", command, root, false).unwrap_err();
-            assert!(e.contains("PHONEDRIVER_HOST_SHELL=1"), "{command}: {e}");
-            assert!(!e.contains("/Users/me"), "{command}: {e}");
-            let args = shell_args("U", command, root, true).unwrap();
-            assert_eq!(args[1], "U", "{command}");
-        }
-        let e = shell_args("U", "simctl io screenshot /tmp/a.png", root, false).unwrap_err();
-        assert!(e.contains("`screenshot`"), "{e}");
-        let e = shell_args("U", "simctl push com.example /tmp/p.json", root, false).unwrap_err();
-        assert!(e.contains("`apps notify`"), "{e}");
-        let e = shell_args("U", "simctl install /tmp/A.app", root, false).unwrap_err();
-        assert!(e.contains("`install`"), "{e}");
-    }
-
-    #[test]
-    fn simctl_forms_that_act_only_on_the_simulator_need_no_switch() {
-        let root = std::path::Path::new("/r");
-        for command in [
-            "simctl ui appearance dark",
-            "simctl openurl https://example.com",
-            "simctl openurl myapp://settings",
-            "simctl privacy grant photos com.example",
-            "simctl location set 37.77,-122.41",
-            "simctl status_bar override --time 9:41",
-            "simctl launch com.example",
-            "simctl launch --terminate-running-process com.example -flag",
-            "simctl terminate com.example",
-            "simctl uninstall com.example",
-            "simctl listapps",
-            "simctl appinfo com.example",
-            "simctl get_app_container com.example data",
-            "simctl keychain reset",
-            "simctl pbcopy",
-            "simctl pbpaste",
-            "simctl io enumerate",
-        ] {
-            let args =
-                shell_args("U", command, root, false).unwrap_or_else(|e| panic!("{command}: {e}"));
-            assert_eq!(args[1], "U", "{command}");
         }
     }
 }

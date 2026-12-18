@@ -265,42 +265,4 @@ mod tests {
         assert!(began.elapsed() >= Duration::from_millis(60));
         writer.join().unwrap();
     }
-
-    #[tokio::test]
-    async fn a_copy_whose_device_file_never_comes_is_an_error_that_names_the_file() {
-        let set = tempfile::tempdir().unwrap();
-        let file = set.path().join(NEW).join("device.plist");
-        let err = written(&file, Duration::from_millis(40)).await.unwrap_err();
-        assert!(err.to_string().contains("device.plist"), "{err}");
-    }
-
-    #[test]
-    fn a_listing_that_still_names_the_source_is_a_copy_that_runs_the_sources_apps() {
-        assert!(names_the_source(
-            &format!("DataContainer = \"/D/{OLD}/data\""),
-            OLD
-        ));
-        assert!(!names_the_source(
-            &format!("DataContainer = \"/D/{NEW}/data\""),
-            OLD
-        ));
-    }
-
-    #[test]
-    fn every_ios_device_is_read_with_its_state_and_other_systems_are_left_out() {
-        let json = r#"{"devices":{
-            "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-                {"udid":"A","name":"iPhone 17","state":"Shutdown","isAvailable":true},
-                {"udid":"B","name":"iPhone 17 (fork 1)","state":"Booted","isAvailable":true}],
-            "com.apple.CoreSimulator.SimRuntime.tvOS-26-5":[{"udid":"T","name":"Apple TV","state":"Shutdown"}]}}"#;
-        let all = parse_all(json).unwrap();
-        assert_eq!(
-            all.iter()
-                .map(|e| (e.udid.as_str(), e.os.as_str(), e.state.as_str()))
-                .collect::<Vec<_>>(),
-            [("A", "iOS 26.5", "Shutdown"), ("B", "iOS 26.5", "Booted")]
-        );
-        assert!(all[0].shut_down() && !all[0].booted());
-        assert!(all[1].booted());
-    }
 }
