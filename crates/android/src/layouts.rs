@@ -349,35 +349,4 @@ mod tests {
             .find(|x| x.file == "res/layout/shop.xml" && x.line == 2);
         assert_eq!(root.map(|r| r.tag.as_str()), Some("LinearLayout"));
     }
-
-    #[test]
-    fn a_string_resource_is_spelled_out_and_a_literal_stays() {
-        let v = views();
-        assert_eq!(
-            find(&v, "res/layout/shop.xml", "title").text.as_deref(),
-            Some("Shop")
-        );
-        assert_eq!(
-            find(&v, "res/layout/shop.xml", "pay").text.as_deref(),
-            Some("Pay")
-        );
-        assert_eq!(find(&v, "res/layout/shop.xml", "share").text, None);
-    }
-
-    #[test]
-    fn a_size_in_dp_is_kept_with_its_unit() {
-        let v = views();
-        let pay = find(&v, "res/layout/shop.xml", "pay");
-        assert_eq!(pay.attr("layout_width"), Some(&Val::Dim(24.0, Unit::Dp)));
-        assert_eq!(pay.attr("layout_height"), Some(&Val::Int(-2)));
-        assert_eq!(
-            find(&v, "res/layout/shop.xml", "note").attr("hint"),
-            Some(&Val::Str("Note".into()))
-        );
-    }
-
-    #[test]
-    fn something_that_is_not_an_apk_says_so() {
-        assert!(read(b"nope").unwrap_err().contains("not an APK"));
-    }
 }

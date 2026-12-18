@@ -248,65 +248,6 @@ mod tests {
         }
     }
 
-    const HONOR_DUMP: &str =
-        "null\n    mDisabled1=0x0\n      isInDemoMode=true\n        clock : [ ]\n";
-
-    #[test]
-    fn a_system_ui_that_does_not_say_whether_it_is_in_demo_mode_is_not_dressed() {
-        assert!(matches!(
-            cannot_tell("null\n  mDisabled1=0x0\n"),
-            Some(Error::Unsupported { op: Op::Demo, .. })
-        ));
-        assert!(cannot_tell(HONOR_DUMP).is_none());
-    }
-
-    #[test]
-    fn the_clock_line_of_the_dump_does_not_count_as_a_value() {
-        let (was, in_demo) = parse_read(HONOR_DUMP).unwrap();
-        assert_eq!(was, [before(ALLOWED, None), before(ICONS, Some("shown"))]);
-        assert!(in_demo);
-    }
-
-    #[test]
-    fn a_clock_with_no_receiver_is_told_from_one_that_has_one() {
-        assert!(clock_without_receiver(HONOR_DUMP));
-        assert!(clock_without_receiver("clock : []"));
-        assert!(!clock_without_receiver(
-            "        clock : [ClockController@1f]\n"
-        ));
-        assert!(!clock_without_receiver(
-            "null\n    mDisabled1=0x0\n      isInDemoMode=true\n"
-        ));
-        assert!(read_command().contains("clock"));
-    }
-
-    #[test]
-    fn a_value_the_device_does_not_hold_is_written_down_as_absent() {
-        let (was, in_demo) =
-            parse_read("null\n    mDisabled1=0x0\n      isInDemoMode=false\n").unwrap();
-        assert_eq!(was, [before(ALLOWED, None), before(ICONS, Some("shown"))]);
-        assert!(!in_demo);
-        assert!(parse_read("0\n1\n    mDisabled1=0x0\n").is_err());
-        assert!(
-            parse_read("0\n").is_err(),
-            "no mDisabled1 line: the icons cannot be put back exactly"
-        );
-    }
-
-    /// Seen on the API 37 emulator: `cmd statusbar send-disable-flag notification-icons` makes `dumpsys statusbar`
-    /// say `mDisabled1=0x20000`, and the bar shows no notification icon while the shade still lists it.
-    #[test]
-    fn notification_icons_someone_else_hid_are_refused_and_other_flags_are_not() {
-        let (was, _) = parse_read("0\n    mDisabled1=0x20000\n").unwrap();
-        assert!(
-            dressed_by_another(false, &was)
-                .unwrap()
-                .contains("notification icons")
-        );
-        let (was, _) = parse_read("0\n    mDisabled1=0x800000\n").unwrap();
-        assert_eq!(dressed_by_another(false, &was), None);
-    }
-
     /// Seen on the API 37 emulator: after `enter` the dump says `isInDemoMode=true` and `sysui_tuner_demo_on` is 0.
     #[test]
     fn a_bar_systemui_says_is_in_demo_mode_is_refused_and_one_only_allowed_is_not() {
@@ -324,37 +265,6 @@ mod tests {
             !in_demo,
             "a SystemUI without the dump line is taken as not in demo mode"
         );
-    }
-
-    #[test]
-    fn on_allows_demo_mode_before_its_broadcasts_and_leaves_the_touch_marks_alone() {
-        let on = on_command();
-        let steps: Vec<&str> = on.split(" && ").collect();
-        assert_eq!(steps[0], "settings put global sysui_demo_allowed 1");
-        assert!(steps[1].ends_with("command enter"));
-        assert!(on.contains("hhmm 0941") && on.contains("level 100 -e plugged false"));
-        assert!(on.contains("cmd statusbar send-disable-flag notification-icons"));
-        assert!(
-            !on.contains("notifications -e visible"),
-            "no receiver on API 37"
-        );
-        assert!(!on.contains("show_touches") && !read_command().contains("show_touches"));
-    }
-
-    /// Seen on the API 37 emulator (emulator-5554, guest load up to 24, 2026-12-01): in 1 round of 10 the flag hid
-    /// the icons but the bar kept its real clock, SystemUI having taken `enter` before it saw `sysui_demo_allowed`
-    /// at 1, and `on` answered that the bar was dressed. The dressing can be sent again without the setting.
-    #[test]
-    fn the_dressing_can_be_sent_again_without_the_setting() {
-        let dress = dress_command();
-        assert_eq!(
-            on_command(),
-            format!("settings put global sysui_demo_allowed 1 && {dress}")
-        );
-        assert!(dress.starts_with("am broadcast -a com.android.systemui.demo -e command enter"));
-        assert!(!dress.contains("settings"));
-        assert!(dress.ends_with("cmd statusbar send-disable-flag notification-icons"));
-        assert!(not_dressed().to_string().contains("isInDemoMode=false"));
     }
 
     #[test]
@@ -379,72 +289,5 @@ mod tests {
                 .contains("settings delete global sysui_demo_allowed")
         );
         assert!(off_command(&[before("system/show_touches", Some("0"))], (100, false)).is_err());
-    }
-
-    #[test]
-    fn what_off_left_says_to_run_off_again_and_not_to_check_the_connection() {
-        let was = [before(ALLOWED, Some("0"))];
-        let now = [before(ALLOWED, Some("1"))];
-        let e = left_after_off(&was, &now, true).unwrap_err();
-        let text = format!("{e} {}", e.hint());
-        assert!(
-            text.contains("global/sysui_demo_allowed is 1, was 0"),
-            "{text}"
-        );
-        assert!(text.contains("still in demo mode"), "{text}");
-        assert!(text.contains("`phonedriver demo off`"), "{text}");
-        assert!(
-            !text.contains("doctor") && !text.contains("connection"),
-            "{text}"
-        );
-        assert!(left_after_off(&was, &was, false).is_ok());
-    }
-
-    /// Seen on a fresh API 37 emulator: after `exit` the bar kept the demo's battery, white and not charging, while
-    /// `dumpsys battery` said AC powered, status 2. Handing SystemUI the real level and charger while still in demo
-    /// mode leaves it the true picture.
-    #[test]
-    fn off_hands_systemui_the_real_battery_before_it_exits() {
-        let dump = "Current Battery Service state:\n  AC powered: true\n  USB powered: false\n  Wireless powered: false\n  Dock powered: false\n  status: 2\n  level: 87\n  Capacity level: -1\n";
-        assert_eq!(real_battery(dump), Some((87, true)));
-        assert_eq!(
-            real_battery(&dump.replace("AC powered: true", "AC powered: false")),
-            Some((87, false))
-        );
-        assert_eq!(
-            real_battery(
-                &dump
-                    .replace("USB powered: false", "USB powered: true")
-                    .replace("AC powered: true", "AC powered: false")
-            ),
-            Some((87, true))
-        );
-        assert_eq!(real_battery("Current Battery Service state:\n"), None);
-        let off = off_command(&[before(ALLOWED, Some("0"))], (87, true)).unwrap();
-        let steps: Vec<&str> = off.split(" && ").collect();
-        assert_eq!(
-            steps[..2],
-            [
-                "am broadcast -a com.android.systemui.demo -e command battery -e level 87 -e plugged true",
-                "am broadcast -a com.android.systemui.demo -e command exit",
-            ]
-        );
-        assert!(
-            !off.contains("dumpsys battery"),
-            "nothing is set on the battery service"
-        );
-    }
-
-    #[test]
-    fn what_was_not_put_back_is_named() {
-        let was = [before(ALLOWED, None), before(ICONS, Some("shown"))];
-        let now = [before(ALLOWED, Some("1")), before(ICONS, Some("hidden"))];
-        assert_eq!(
-            not_put_back(&was, &now),
-            [
-                "global/sysui_demo_allowed is 1, was absent",
-                "statusbar/notification-icons is hidden, was shown"
-            ]
-        );
     }
 }

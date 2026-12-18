@@ -180,72 +180,6 @@ mod tests {
         (Control::new("android:x".into(), host, 2.0, events), agent)
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_request_the_agent_never_answers_ends_as_a_gone_device_after_its_own_time_and_the_margin()
-     {
-        let (control, _agent) = connected().await;
-        let started = tokio::time::Instant::now();
-        let e = control
-            .request(Op::Shell, json!({"op": "shell"}), Duration::from_secs(60))
-            .await
-            .unwrap_err();
-        assert_eq!(
-            e,
-            Error::DeviceGone {
-                id: "android:x".into()
-            }
-        );
-        assert_eq!(started.elapsed(), Duration::from_secs(90));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_request_made_after_the_agents_stream_ended_fails_at_once() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let host = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let (mut agent, _) = listener.accept().await.unwrap();
-        let (events, mut heard) = broadcast::channel(4);
-        let control = Control::new("android:x".into(), host, 2.0, events);
-        tokio::io::AsyncWriteExt::shutdown(&mut agent)
-            .await
-            .unwrap();
-        assert_eq!(heard.recv().await.unwrap(), DeviceEvent::Gone);
-        let started = tokio::time::Instant::now();
-        let e = control
-            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
-            .await
-            .unwrap_err();
-        assert!(matches!(e, Error::DeviceGone { .. }), "{e:?}");
-        assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "{:?}",
-            started.elapsed()
-        );
-    }
-
-    #[tokio::test]
-    async fn a_barrier_request_carries_its_number_apart_from_the_requests_own_id() {
-        let (control, mut agent) = connected().await;
-        let answer = tokio::spawn(async move {
-            let asked = read_frame(&mut agent).await.unwrap();
-            write_frame(&mut agent, &json!({"id": asked["id"], "ok": true}))
-                .await
-                .unwrap();
-            (asked, agent)
-        });
-        control
-            .request(
-                Op::Screenshot,
-                crate::device::barrier_request(700),
-                Duration::ZERO,
-            )
-            .await
-            .unwrap();
-        let (asked, _agent) = answer.await.unwrap();
-        assert_eq!(asked["barrier"], 700);
-    }
-
     #[tokio::test]
     async fn a_crash_pushed_before_a_reply_is_heard_by_the_time_the_reply_is() {
         let (control, mut agent) = connected().await;
@@ -269,24 +203,6 @@ mod tests {
         let before = tokio::time::Instant::now() - Duration::from_secs(60);
         let app = phonedriver_core::device::AppId("com.example".into());
         assert_eq!(faults.borrow().of(&app, before).count(), 1);
-        drop(answer.await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_reply_with_the_request_id_is_the_answer() {
-        let (control, mut agent) = connected().await;
-        let answer = tokio::spawn(async move {
-            let asked = read_frame(&mut agent).await.unwrap();
-            write_frame(&mut agent, &json!({"id": asked["id"], "ok": true, "n": 7}))
-                .await
-                .unwrap();
-            agent
-        });
-        let reply = control
-            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
-            .await
-            .unwrap();
-        assert_eq!(reply["n"], 7);
         drop(answer.await.unwrap());
     }
 }

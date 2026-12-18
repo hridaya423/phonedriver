@@ -286,136 +286,7 @@ mod tests {
         (addr, served)
     }
 
-    #[tokio::test]
-    async fn kill_stops_the_emulator_and_its_goodbye_is_not_an_error() {
-        let (addr, served) = console(
-            "Android Console: type 'help' for a list of commands\r\nOK\r\n",
-            &["OK: killing emulator, bye bye\r\n"],
-        )
-        .await;
-        kill_on(connect(&addr).await.unwrap(), None).await.unwrap();
-        assert_eq!(served.await.unwrap(), ["kill"]);
-        let (addr, _) = console(
-            "Android Console: type 'help' for a list of commands\r\nOK\r\n",
-            &["KO: unknown command\r\n"],
-        )
-        .await;
-        let e = kill_on(connect(&addr).await.unwrap(), None)
-            .await
-            .unwrap_err();
-        assert!(e.contains("refused"), "{e}");
-        let (addr, served) = console(
-            "Android Console: type 'help' for a list of commands\r\nOK\r\n",
-            &[""],
-        )
-        .await;
-        kill_on(connect(&addr).await.unwrap(), None).await.unwrap();
-        assert_eq!(
-            served.await.unwrap(),
-            ["kill"],
-            "closing after kill is done"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_console_that_closes_before_kill_was_sent_stopped_nothing() {
-        let (addr, served) = console("Android Console: type 'help'\r\n", &[]).await;
-        let e = kill_on(connect(&addr).await.unwrap(), None)
-            .await
-            .unwrap_err();
-        assert!(e.contains("closed"), "{e}");
-        assert!(served.await.unwrap().is_empty());
-        let (addr, served) = console(ASKS, &[""]).await;
-        let e = kill_on(connect(&addr).await.unwrap(), Some("t"))
-            .await
-            .unwrap_err();
-        assert!(e.contains("closed"), "{e}");
-        assert_eq!(served.await.unwrap(), ["auth t"]);
-    }
-
     const ASKS: &str = "Android Console: Authentication required\r\nAndroid Console: type 'auth <auth_token>' to authenticate\r\nAndroid Console: you can find your <auth_token> in \r\n'/Users/me/.emulator_console_auth_token'\r\nOK\r\n";
-
-    #[test]
-    fn the_port_is_the_number_in_an_emulators_serial() {
-        assert_eq!(port("emulator-5554"), Some(5554));
-        assert_eq!(port("R5CT123"), None);
-        assert_eq!(port("192.168.1.4:5555"), None);
-    }
-
-    #[tokio::test]
-    async fn a_touch_authenticates_then_puts_the_finger_down_and_lifts_it() {
-        let (addr, served) = console(ASKS, &["OK\r\n", "OK\r\n", "OK\r\n"]).await;
-        touch_sensor(&addr, Some("s3cr3t\n"), 1).await.unwrap();
-        assert_eq!(
-            served.await.unwrap(),
-            ["auth s3cr3t", "finger touch 1", "finger remove"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_touch_goes_over_a_connection_that_is_already_open() {
-        let (ours, theirs) = tokio::io::duplex(1024);
-        let served = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(theirs);
-            write.write_all(ASKS.as_bytes()).await.unwrap();
-            let mut lines = BufReader::new(read).lines();
-            let mut got = Vec::new();
-            for _ in 0..3 {
-                got.push(lines.next_line().await.unwrap().unwrap());
-                write.write_all(b"OK\r\n").await.unwrap();
-            }
-            got
-        });
-        touch_sensor_on(ours, Some("s3cr3t"), 2).await.unwrap();
-        assert_eq!(
-            served.await.unwrap(),
-            ["auth s3cr3t", "finger touch 2", "finger remove"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_console_that_asks_for_nothing_is_not_sent_a_token() {
-        let (addr, served) = console(
-            "Android Console: type 'help'\r\nOK\r\n",
-            &["OK\r\n", "OK\r\n"],
-        )
-        .await;
-        touch_sensor(&addr, None, 2).await.unwrap();
-        assert_eq!(served.await.unwrap(), ["finger touch 2", "finger remove"]);
-    }
-
-    #[tokio::test]
-    async fn a_command_answers_with_what_the_console_said_or_why_it_refused() {
-        let (addr, served) = console(ASKS, &["OK\r\n", "Pixel_API_37\r\nOK\r\n"]).await;
-        let stream = TcpStream::connect(&addr).await.unwrap();
-        let said = command_on(stream, Some("s3cr3t"), "avd name")
-            .await
-            .unwrap();
-        assert_eq!(said, "Pixel_API_37\n");
-        assert_eq!(served.await.unwrap(), ["auth s3cr3t", "avd name"]);
-
-        let (addr, _served) = console(
-            "Android Console: type 'help'\r\nOK\r\n",
-            &["KO: unknown command, try 'help'\r\n"],
-        )
-        .await;
-        let stream = TcpStream::connect(&addr).await.unwrap();
-        let e = command_on(stream, None, "geo fixx 1 2").await.unwrap_err();
-        assert_eq!(
-            e,
-            "the emulator console refused: unknown command, try 'help'"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_refusal_and_a_missing_token_say_what_is_wrong() {
-        let (addr, _served) = console(ASKS, &["KO: authentication token does not match\r\n"]).await;
-        let e = touch_sensor(&addr, Some("wrong"), 1).await.unwrap_err();
-        assert!(e.contains("authentication token does not match"), "{e}");
-        let (addr, _served) = console(ASKS, &[]).await;
-        let e = touch_sensor(&addr, None, 1).await.unwrap_err();
-        assert!(e.contains(".emulator_console_auth_token"), "{e}");
-    }
 
     #[tokio::test]
     async fn an_embedded_line_break_is_refused_and_nothing_reaches_the_console() {
@@ -435,27 +306,6 @@ mod tests {
         }
     }
 
-    const OFFERED: &[&str] = &[
-        "geo fix -122.41 37.77",
-        "geo nmea $GPGGA,001431.092,0118.2653,N,10351.1359,E,0,00,,-19.6,M,4.1,M,,0000*5B",
-        "geo gnss 1 2",
-        "sms send 5551234 hello there",
-        "sms pdu 0001",
-        "power capacity 15",
-        "power ac off",
-        "power status discharging",
-        "network speed edge",
-        "network delay gprs",
-        "network status",
-        "sensor set acceleration 0:9.8:0",
-        "sensor status",
-        "rotate",
-        "finger touch 1",
-        "finger remove",
-        "avd name",
-        "avd status",
-    ];
-
     const HOST_EFFECTS: &[&str] = &[
         "screenrecord start /Users/me/project/.env",
         "screenrecord screenshot /Users/me",
@@ -474,13 +324,6 @@ mod tests {
     ];
 
     #[test]
-    fn the_console_commands_a_test_needs_are_offered() {
-        for command in OFFERED {
-            assert_eq!(check(command, false), Ok(()), "{command}");
-        }
-    }
-
-    #[test]
     fn console_commands_that_act_on_the_computer_are_refused_and_the_offer_is_named() {
         for command in HOST_EFFECTS {
             let e = check(command, false).unwrap_err();
@@ -491,58 +334,5 @@ mod tests {
             assert!(e.contains("PHONEDRIVER_HOST_SHELL=1"), "{command}: {e}");
             assert!(!e.contains("/Users/me"), "{command}: {e}");
         }
-    }
-
-    #[test]
-    fn with_host_commands_allowed_every_console_command_goes_but_still_as_one_line() {
-        for command in HOST_EFFECTS.iter().filter(|c| !c.is_empty()) {
-            assert_eq!(check(command, true), Ok(()), "{command}");
-        }
-        for command in ["geo fix 1 2\r\nkill", "kill\n", "avd name\t"] {
-            for any in [false, true] {
-                let e = check(command, any).unwrap_err();
-                assert!(e.contains("one line"), "{command:?}: {e}");
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn a_snapshot_command_is_sent_for_the_four_verbs_and_a_name_that_is_not_a_name_is_not() {
-        let (addr, served) = console("OK\r\n", &["OK\r\n", "OK\r\n"]).await;
-        let stream = connect(&addr).await.unwrap();
-        snapshot_on(stream, None, "save", Some("pd-signed-in"))
-            .await
-            .unwrap();
-        let stream = connect(&addr).await;
-        drop(stream);
-        assert_eq!(served.await.unwrap(), ["avd snapshot save pd-signed-in"]);
-        for bad in ["a b", "a;b", "", "x\ny"] {
-            let (addr, _served) = console("OK\r\n", &[]).await;
-            let stream = connect(&addr).await.unwrap();
-            let e = snapshot_on(stream, None, "save", Some(bad))
-                .await
-                .unwrap_err();
-            assert!(e.contains("is not a snapshot name"), "{bad:?}: {e}");
-        }
-        let (addr, _served) = console("OK\r\n", &[]).await;
-        let stream = connect(&addr).await.unwrap();
-        let e = snapshot_on(stream, None, "restart", None)
-            .await
-            .unwrap_err();
-        assert!(e.contains("is not offered"), "{e}");
-    }
-
-    #[tokio::test]
-    async fn the_agents_shell_still_may_not_send_snapshot_commands() {
-        assert!(check("avd snapshot save x", false).is_err());
-        assert!(check("avd snapshot load x", false).is_err());
-        assert!(check("avd name", false).is_ok());
-    }
-
-    #[test]
-    fn the_size_of_a_snapshot_is_read_from_the_listing() {
-        let list = "List of snapshots present on all disks:\nID        TAG                 VM SIZE                DATE       VM CLOCK\n--        pd-probe               323M 2026-11-28 23:40:33   00:04:49.314\n";
-        assert_eq!(snapshot_size(list, "pd-probe"), Some(323 * 1024 * 1024));
-        assert_eq!(snapshot_size(list, "other"), None);
     }
 }

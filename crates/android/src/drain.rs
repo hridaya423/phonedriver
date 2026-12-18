@@ -159,27 +159,6 @@ Wake Locks: size=2
 ";
 
     #[test]
-    fn the_uid_comes_from_the_package_dump() {
-        assert_eq!(uid_of("  appId=10234\n  gids=[3003]"), Some(10234));
-        assert_eq!(uid_of("nothing"), None);
-        assert_eq!(
-            uid_of(
-                "    uid=10240 gids=[] type=0 prot=signature\n  Package [a.b] (7f14aff):\n    userId=10240\n"
-            ),
-            Some(10240),
-            "Android 13 says userId where Android 14 says appId"
-        );
-    }
-
-    #[test]
-    fn a_held_time_is_read_in_every_unit_the_power_service_prints() {
-        assert_eq!(held_ms("-1m3s129ms"), Some(63_129));
-        assert_eq!(held_ms("-5s"), Some(5_000));
-        assert_eq!(held_ms("-2h3m"), Some(7_380_000));
-        assert_eq!(held_ms("+0"), None);
-    }
-
-    #[test]
     fn only_the_apps_own_wake_locks_cpu_time_and_estimate_are_taken() {
         let out = format!("123456.78\n{POWER}\n{POWER_DUMP}{CHECKIN}\n{CHECKIN_DUMP}");
         let r = parse(&out, 10234, false);

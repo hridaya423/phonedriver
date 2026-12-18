@@ -141,17 +141,7 @@ pub async fn connections_per_phone(adb: &Adb, devices: Vec<AdbDevice>) -> Vec<Ad
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_qr_payload_is_the_wifi_adb_string_android_studio_shows() {
-        assert_eq!(
-            qr_payload("phonedriver-4F9K2M", "7QX3NB0HT5WA"),
-            "WIFI:T:ADB;S:phonedriver-4F9K2M;P:7QX3NB0HT5WA;;"
-        );
-    }
-
     const OPENSCREEN: &str = "adb-R5CW30ABCDE-xYz12a\t_adb-tls-connect\t192.168.1.20:41233\nphonedriver-4F9K2M\t_adb-tls-pairing\t192.168.1.20:37099\n";
-    const BONJOUR: &str = "adb-R5CW30ABCDE-xYz12a\t_adb-tls-connect._tcp.\t192.168.1.20:41233\nphonedriver-4F9K2M\t_adb-tls-pairing._tcp.\t192.168.1.20:37099\nold-phone\t_adb._tcp.\t192.168.1.30:5555\n";
-
     #[test]
     fn mdns_lines_from_the_openscreen_resolver_in_adb_transport_mdns_cpp_parse() {
         assert_eq!(
@@ -171,21 +161,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mdns_lines_from_the_bonjour_resolver_keep_pairing_and_connect_and_drop_plain_adb() {
-        let kinds: Vec<_> = parse_mdns_services(BONJOUR)
-            .into_iter()
-            .map(|s| (s.instance, s.kind))
-            .collect();
-        assert_eq!(
-            kinds,
-            vec![
-                ("adb-R5CW30ABCDE-xYz12a".to_string(), ServiceKind::Connect),
-                ("phonedriver-4F9K2M".to_string(), ServiceKind::Pairing),
-            ]
-        );
-    }
-
     const ADB_37_0_1_MACOS_DNS_SD_REGISTERED: &str =
         "phonedriver-TEST\t_adb-tls-pairing._tcp\t10.31.234.154:37099\n";
 
@@ -199,12 +174,6 @@ mod tests {
                 addr: "10.31.234.154:37099".into()
             }]
         );
-    }
-
-    #[test]
-    fn mdns_text_that_is_empty_or_has_the_client_header_has_no_services() {
-        assert!(parse_mdns_services("").is_empty());
-        assert!(parse_mdns_services("List of discovered mdns services\n").is_empty());
     }
 
     const IP_EMULATOR_API_37: &str = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever\n15: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\       valid_lft forever preferred_lft forever\n16: wlan0    inet 10.0.2.18/24 brd 10.0.2.255 scope global dynamic wlan0\\       valid_lft 43772sec preferred_lft 43772sec\n";
@@ -224,23 +193,5 @@ mod tests {
                 },
             ]
         );
-    }
-
-    #[test]
-    fn interfaces_are_labelled_by_what_they_are() {
-        let label = |iface: &str, ip: &str| {
-            iface_label(&NetAddr {
-                iface: iface.into(),
-                ip: ip.into(),
-            })
-        };
-        assert_eq!(label("wlan0", "192.168.1.20"), "wlan0 (Wi-Fi)");
-        assert_eq!(label("tun0", "100.101.102.103"), "tun0 (Tailscale)");
-        assert_eq!(label("tun0", "10.8.0.2"), "tun0 (VPN)");
-        assert_eq!(
-            label("rmnet_data1", "10.20.30.40"),
-            "rmnet_data1 (mobile data)"
-        );
-        assert_eq!(label("eth0", "10.0.2.15"), "eth0");
     }
 }

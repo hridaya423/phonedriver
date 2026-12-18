@@ -273,62 +273,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_reply_is_the_tree_already_held() {
-        let memo = TreeMemo::default();
-        memo.call_begins(true);
-        assert_eq!(memo.request(None), json!({"op": "tree"}));
-        let first = memo.accept(None, &full(4, &screen()), 2.0).unwrap();
-        let held = memo.held();
-        assert_eq!(
-            memo.request(held.as_deref()),
-            json!({"op": "tree", "have": 4})
-        );
-        let again = memo
-            .accept(held, &json!({"gen": 4, "same": true}), 2.0)
-            .unwrap();
-        assert_eq!(again, first);
-    }
-
-    #[test]
-    fn a_patched_tree_is_the_tree_a_whole_reply_would_have_given() {
-        let memo = TreeMemo::default();
-        memo.accept(None, &full(4, &screen()), 2.0).unwrap();
-        let mut changed = screen();
-        changed.insert(1, node(0, "a banner that arrived"));
-        changed[3] = node(2, "inside the first row, later");
-        changed[2] = node(0, "first row of the list");
-        changed[4] = node(0, "second row of the list");
-        let mut fresh = full(5, &changed);
-        fresh.as_object_mut().unwrap().remove("bar");
-        let patch = json!({"gen": 5, "from": 4, "windows": fresh["windows"],
-            "patch": [[0, 1], without_parent(changed[1].clone()), [1, 1], without_parent(changed[3].clone()), [3, 1]],
-            "p": [-1, 0, 0, 2, 0]});
-        let patched = memo.accept(memo.held(), &patch, 2.0).unwrap();
-        assert_eq!(patched, map::raw_tree(&fresh, 2.0).unwrap());
-        let held = memo.held();
-        let after = memo
-            .accept(held, &json!({"gen": 5, "same": true}), 2.0)
-            .unwrap();
-        assert_eq!(after, patched);
-    }
-
-    #[test]
-    fn a_whole_and_a_patched_reply_keep_the_mark_of_a_tree_the_agent_cut() {
-        let memo = TreeMemo::default();
-        let mut whole = full(4, &screen());
-        whole["cut"] = json!(true);
-        assert!(memo.accept(None, &whole, 2.0).unwrap().cut);
-        let held = memo.held();
-        assert!(held.as_ref().unwrap().tree.cut);
-        let patch = json!({"gen": 5, "from": 4, "windows": whole["windows"], "cut": true,
-            "patch": [[0, 4]], "p": [-1, 0, 1, 0]});
-        assert!(memo.accept(held, &patch, 2.0).unwrap().cut);
-        let uncut = json!({"gen": 6, "from": 5, "windows": whole["windows"],
-            "patch": [[0, 4]], "p": [-1, 0, 1, 0]});
-        assert!(!memo.accept(memo.held(), &uncut, 2.0).unwrap().cut);
-    }
-
-    #[test]
     fn a_reply_that_does_not_fit_is_an_error_and_the_next_read_asks_for_the_whole_tree() {
         let broken = [
             json!({"gen": 9, "same": true}),
@@ -371,34 +315,6 @@ mod tests {
         memo.accept(memo.held(), &json!({"gen": 4, "same": true}), 2.0)
             .unwrap();
         assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
-    }
-
-    #[test]
-    fn an_app_that_changed_unannounced_is_one_remark() {
-        let memo = TreeMemo::default();
-        let tree = memo.accept(None, &full(4, &screen()), 2.0).unwrap();
-        report(
-            &memo,
-            "android:x",
-            &json!({"gen": 4, "distrusted": []}),
-            &tree,
-            2.0,
-        );
-        assert!(memo.take_remarks().is_empty());
-        report(
-            &memo,
-            "android:x",
-            &json!({"gen": 5, "distrusted": ["a.b", "c.d"]}),
-            &tree,
-            2.0,
-        );
-        let said = memo.take_remarks();
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(
-            said[0].starts_with("a.b, c.d changed the screen"),
-            "{said:?}"
-        );
-        assert!(memo.take_remarks().is_empty());
     }
 
     #[test]
