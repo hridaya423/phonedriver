@@ -38,8 +38,6 @@ export function Analytics() {
       capture_exceptions: true,
       capture_performance: { web_vitals: true, network_timing: true },
       enable_heatmaps: true,
-      enable_recording_console_log: true,
-      session_recording: { maskAllInputs: true, recordCrossOriginIframes: false },
     });
     posthog.register({ traffic_channel: landing.channel, traffic_source: landing.source });
 
