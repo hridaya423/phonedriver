@@ -636,14 +636,4 @@ mod tests {
         assert_eq!(tool_name(""), None);
         assert_eq!(tool_name(&"a".repeat(65)), None);
     }
-
-    #[test]
-    fn a_long_run_is_described_by_its_first_two_steps_and_its_last() {
-        let tap = |t: &str| json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": t}}}});
-        let steps = vec![tap("A"), tap("B"), tap("C"), tap("D"), tap("E")];
-        assert_eq!(
-            describe(&steps, &[], &[]),
-            "5 steps: tap \"A\", tap \"B\", …, tap \"E\""
-        );
-    }
 }

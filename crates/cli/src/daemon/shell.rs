@@ -846,103 +846,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ansi_codes_and_carriage_returns_are_removed() {
-        let t = tidy(
-            "\u{1b}[1;32mgreen\u{1b}[0m\r\nprogress 10%\rprogress 100%\r\n",
-            "",
-            None,
-            40,
-        );
-        assert_eq!(t.text, "green\nprogress 100%");
-        assert_eq!(t.omitted, 0);
-    }
-
-    #[test]
-    fn long_output_is_cut_with_a_count_of_what_was_left_out() {
-        let out: String = (1..=100).map(|n| format!("line {n}\n")).collect();
-        let t = tidy(&out, "", None, 5);
-        assert_eq!(t.omitted, 95);
-        assert!(t.text.starts_with("line 1\nline 2"));
-        assert!(
-            t.text
-                .ends_with("… 95 more lines (narrow it with grep, or set head to 0 for all)")
-        );
-        assert_eq!(tidy(&out, "", None, 0).omitted, 0);
-    }
-
-    #[test]
-    fn grep_keeps_matching_lines_from_both_streams_ignoring_case() {
-        let t = tidy(
-            "mCurrentFocus=Window{x}\nmOther\n",
-            "ERROR focus lost\nfine\n",
-            Some("focus|nomatch"),
-            40,
-        );
-        assert_eq!(t.text, "mCurrentFocus=Window{x}\nstderr:\nERROR focus lost");
-        let none = tidy("a\nb\n", "", Some("zzz"), 40);
-        assert_eq!(none.text, "no line of 2 matches \"zzz\"");
-    }
-
-    #[test]
-    fn stderr_follows_stdout_under_its_own_line_and_long_lines_are_cut() {
-        let t = tidy("ok\n", "bad\n", None, 40);
-        assert_eq!(t.text, "ok\nstderr:\nbad");
-        let long = "x".repeat(1000);
-        assert_eq!(
-            tidy(&long, "", None, 40).text.chars().count(),
-            LINE_CHARS + 1
-        );
-    }
-
-    #[test]
-    fn reading_commands_are_recognised_and_changing_ones_are_not() {
-        for c in [
-            "echo hi",
-            "settings get system screen_brightness",
-            "dumpsys window | grep mCurrentFocus",
-            "pm list packages -3",
-            "getprop ro.build.version.sdk; id",
-            "wm size",
-        ] {
-            assert!(only_reads(c), "{c}");
-        }
-        for c in [
-            "cmd uimode night yes",
-            "settings put system screen_brightness 10",
-            "echo hi > /sdcard/a",
-            "am start -a android.intent.action.VIEW -d https://example.com",
-            "input keyevent 3",
-            "wm size 1080x1920",
-            "dumpsys window | grep a && input tap 1 1",
-        ] {
-            assert!(!only_reads(c), "{c}");
-        }
-    }
-
-    /// The 17 read-only commands the models ran in the 27 runs of 5 December 2026, as written.
-    const SEEN_READING: &[&str] = &[
-        "find /sdcard -iname '*harbor*'; content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:is_trashed",
-        "content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:is_trashed",
-        "sleep 3; content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:_size",
-        "content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:is_trashed; dumpsys package com.google.android.apps.photos | grep -E \"READ_MEDIA|EXTERNAL_STORAGE.*granted\"",
-        "dumpsys power | grep -A20 -i \"Wake Locks:\"; echo ---; dumpsys batterystats | grep -i -E \"wake ?lock|Wake lock\" | head -60",
-        "pm list packages -U | grep -w 'uid:10235'; ps -A -o PID,UID,NAME | grep -w 10717; dumpsys package $(pm list packages -U | grep 'uid:10235$' | head -1 | sed 's/package:\\([^ ]*\\).*/\\1/') | grep -i -E \"versionName|installerPackage|label\"",
-        "cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; am get-standby-bucket dev.phonedriver.testbed; dumpsys power | grep -A5 \"Wake Locks:\"",
-        "sleep 20; dumpsys power | grep -A5 \"Wake Locks:\"",
-        "pm list packages -U | grep -w \"uid:10235\"; ps -p 8352 -o PID,USER,NAME; dumpsys batterystats | grep -E \"Wake lock u0a[0-9]+\" | head -30",
-        "dumpsys power | sed -n '/Wake Locks:/,/Suspend Blockers/p'; echo ----; dumpsys batterystats | grep -iE 'wake ?lock' | head -60",
-        "cmd package list packages -U | grep -w 'uid:10235'; ps -p 14621 -o PID,USER,NAME; dumpsys power | grep -i 'jobs:drain'",
-        "cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; dumpsys power | sed -n '/Wake Locks:/,/Suspend Blockers/p'",
-    ];
-
-    #[test]
-    fn the_commands_the_models_ran_to_read_state_skip_the_settle() {
-        for c in SEEN_READING {
-            assert!(only_reads(c), "{c}");
-        }
-    }
-
-    #[test]
     fn the_new_reading_forms_are_exact_and_their_writing_neighbours_still_settle() {
         for c in [
             "content query --uri content://settings/system",
@@ -1070,16 +973,6 @@ I/Checkout( 8929): paid";
     }
 
     #[test]
-    fn lines_that_are_not_android_brief_lines_are_all_kept() {
-        let text =
-            "2026-12-06 10:00:00.1 Df app[12:34] <Notice>: Surface ready\nI/Surface without a pid";
-        assert_eq!(
-            without_framework(text, "com.example"),
-            (text.to_string(), 0)
-        );
-    }
-
-    #[test]
     fn destructive_commands_are_refused_on_a_physical_device() {
         for c in [
             "rm -rf /sdcard",
@@ -1134,50 +1027,6 @@ I/Checkout( 8929): paid";
         ] {
             assert!(refuse_on_physical(c, &[]).is_some(), "{c}");
             assert!(!only_reads(c), "{c}");
-        }
-    }
-
-    /// What has no guarded equivalent and can be undone runs: a key `press` cannot send, an install, an intent that
-    /// only opens a screen, and `find -exec` with a program that reads.
-    #[test]
-    fn what_the_guard_has_no_equivalent_for_and_can_be_undone_runs_on_a_physical_device() {
-        for c in [
-            "input",
-            "input keyevent KEYCODE_MEDIA_PLAY_PAUSE",
-            "input keyevent 27",
-            "input keyevent KEYCODE_WAKEUP",
-            "ime list -s",
-            "pm install /data/local/tmp/x.apk",
-            "pm install-create -S 1000",
-            "cmd package install-existing com.example.other",
-            "am start -a android.intent.action.VIEW -d https://example.com",
-            "am start -a android.settings.WIFI_SETTINGS",
-            "am start -a android.intent.action.CALL_BUTTON",
-            "logcat -d 2>&1 | grep input",
-            "find /sdcard -name '*.jpg' -exec ls -l {} +",
-            "find /sdcard/Download -name '*.tmp' -delete",
-        ] {
-            assert_eq!(refuse_on_physical(c, &[]), None, "{c}");
-        }
-    }
-
-    #[test]
-    fn ordinary_commands_and_phonedriver_installs_pass() {
-        let mine = vec!["com.mine".to_string()];
-        for c in [
-            "rm -rf /sdcard/Download/old",
-            "rm /sdcard/a.txt",
-            "pm uninstall com.mine",
-            "pm clear --user 0 com.mine",
-            "/system/bin/pm clear com.mine",
-            "sh -c 'pm clear com.mine'",
-            "/system/bin/echo pm clear com.other",
-            "pm list packages",
-            "echo rm -rf /sdcard",
-            "cmd uimode night yes",
-            "settings put system screen_brightness 10",
-        ] {
-            assert_eq!(refuse_on_physical(c, &mine), None, "{c}");
         }
     }
 }

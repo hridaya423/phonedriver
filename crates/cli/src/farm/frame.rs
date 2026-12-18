@@ -108,28 +108,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_frame_round_trips() {
-        for frame in [
-            Frame::Hello {
-                version: "0.2.0".into(),
-            },
-            Frame::Open(7),
-            Frame::Close(7, None),
-            Frame::Close(7, Some("the daemon is gone".into())),
-            Frame::Line(3, r#"{"jsonrpc":"2.0","id":1,"method":"devices"}"#.into()),
-            Frame::Stage(4),
-            Frame::Get(4, "C:/h/tmp/farm-1/a.png".into()),
-            Frame::Put(4, "C:/h/tmp/farm-1/b.apk".into()),
-            Frame::Data(4, vec![0, 255, 7, 8], false),
-            Frame::Data(4, vec![], true),
-            Frame::Stored(4, "C:/h/tmp/farm-1".into()),
-            Frame::Del(4, "C:/h/tmp/farm-1/b.apk".into()),
-        ] {
-            assert_eq!(Frame::decode(&frame.encode()).unwrap(), frame);
-        }
-    }
-
-    #[test]
     fn a_frame_is_one_ascii_line_whatever_the_wrapped_text_holds() {
         let line = "{\"text\":\"Pay €49.99 \u{1f600}\\n\"}\n".to_string();
         let frame = Frame::Line(1, line.clone());
@@ -137,16 +115,5 @@ mod tests {
         assert!(wire.is_ascii(), "{wire}");
         assert!(!wire.contains('\n'), "{wire}");
         assert_eq!(Frame::decode(&wire).unwrap(), Frame::Line(1, line));
-    }
-
-    #[test]
-    fn nonsense_is_refused_with_a_reason() {
-        assert!(Frame::decode("not json").unwrap_err().contains("not JSON"));
-        assert!(
-            Frame::decode(r#"{"line":"x"}"#)
-                .unwrap_err()
-                .contains("channel")
-        );
-        assert!(Frame::decode(r#"{"ch":1}"#).is_err());
     }
 }

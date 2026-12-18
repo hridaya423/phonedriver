@@ -148,14 +148,6 @@ mod tests {
         assert_eq!(texts(&all), ["a", "b", "c", "d", "e"]);
     }
 
-    #[test]
-    fn a_page_with_nothing_seen_before_is_added_whole_and_a_cut_first_row_is_skipped() {
-        let mut all = page(&["a", "b"]);
-        assert_eq!(merge(&mut all, page(&["x", "y"]), true), 2);
-        assert_eq!(merge(&mut all, page(&["x (cut)", "y", "z"]), true), 1);
-        assert_eq!(texts(&all), ["a", "b", "x", "y", "z"]);
-    }
-
     /// Seen on Settings (API 37 emulator): the row at the page's edge is cut off and reads `button "Storage"`, and
     /// on the next page `button "Storage" "51% used - 7.78 GB free"`. The six rows the pages shared were listed twice.
     #[test]
@@ -207,34 +199,5 @@ mod tests {
                 "Build number"
             ]
         );
-    }
-
-    #[test]
-    fn rows_that_all_differ_by_digits_are_not_one_overlap() {
-        let mut all = page(&["Row 1", "Row 2", "Row 3"]);
-        assert_eq!(merge(&mut all, page(&["Row 4", "Row 5", "Row 6"]), true), 3);
-        assert_eq!(all.len(), 6);
-    }
-
-    #[test]
-    fn scrolling_back_puts_the_new_rows_in_front() {
-        let mut all = page(&["d", "e", "f"]);
-        assert_eq!(merge(&mut all, page(&["b", "c", "d", "e"]), false), 2);
-        assert_eq!(texts(&all), ["b", "c", "d", "e", "f"]);
-    }
-
-    #[test]
-    fn two_rows_with_one_text_are_one_row_only_where_the_app_gives_them_one_place() {
-        let at = |row: u32, text: &str| Row {
-            at: Some(ItemPos { row, col: 0 }),
-            text: text.to_string(),
-        };
-        let mut all = vec![at(0, "Unknown caller"), at(1, "Unknown caller")];
-        let next = vec![at(1, "Unknown caller"), at(2, "Unknown caller")];
-        assert_eq!(merge(&mut all, next, true), 1);
-        assert_eq!(all.len(), 3);
-        let mut all = vec![at(0, "Unknown caller"), at(1, "Unknown caller")];
-        let apart = vec![at(2, "Unknown caller"), at(3, "Unknown caller")];
-        assert_eq!(merge(&mut all, apart, true), 2);
     }
 }

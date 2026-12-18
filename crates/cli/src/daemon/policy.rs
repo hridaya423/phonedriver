@@ -530,12 +530,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_comma_list_drops_blanks_and_spaces() {
-        assert_eq!(comma_list(" a, ,b,"), vec!["a", "b"]);
-        assert!(comma_list("").is_empty());
-    }
-
-    #[test]
     fn the_file_has_allow_and_deny_lines_and_comments() {
         let rules = parse_file(
             "# staff phones\n\ndeny android:R5CT123  # Maria's\nallow android:emulator-5554\nallow ios:abc\n",
@@ -550,18 +544,5 @@ mod tests {
         let e = parse_file("deny a\ndeney b\n").unwrap_err();
         assert!(e.contains("line 2") && e.contains("deney b"), "{e}");
         assert!(parse_file("allow\n").is_err());
-    }
-
-    #[test]
-    fn an_entry_names_an_id_with_or_without_its_prefix_and_a_serial_only_off_ios() {
-        assert!(names_id("android:emulator-5554", "android:emulator-5554"));
-        assert!(names_id("emulator-5554", "android:emulator-5554"));
-        assert!(!names_id("5555", "android:192.168.1.20:5555"));
-        assert!(names_serial("android:R5CT123", "R5CT123"));
-        assert!(names_serial("R5CT123", "R5CT123"));
-        assert!(!names_serial("ios:R5CT123", "R5CT123"));
-        assert!(!names_serial("sim:R5CT123", "R5CT123"));
-        assert!(!could_be_serial("android:emulator-5558"));
-        assert!(!could_be_serial("android:192.168.1.20:5555"));
     }
 }

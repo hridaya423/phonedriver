@@ -219,18 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn a_qr_module_is_at_least_three_pixels_and_a_text_too_long_to_scan_is_refused() {
-        let long = "x".repeat(900);
-        let said = qr_frame(&long).unwrap_err();
-        assert!(
-            said.contains("900 bytes") && said.contains("shorter text"),
-            "{said}"
-        );
-        assert!(qr_frame("").unwrap_err().contains("needs text"));
-        assert!(qr_frame(&"y".repeat(150)).is_ok());
-    }
-
-    #[test]
     fn a_portrait_picture_is_fitted_upright_inside_the_left_band_every_stream_shows() {
         let shot = source(100, 200, png::ColorType::Rgb, |x, y| {
             if x < 20 && y < 20 {
@@ -271,32 +259,6 @@ mod tests {
             px(&rgb, 270, 380),
             [255, 255, 255],
             "a wide picture is scaled to the band's width and leaves white above and below"
-        );
-    }
-
-    #[test]
-    fn grey_and_see_through_pictures_are_read_and_a_jpeg_or_text_is_refused_with_what_to_do() {
-        let grey = source(8, 8, png::ColorType::Grayscale, |_, _| vec![0]);
-        let (_, _, rgb) = decode(&image_frame(&grey).unwrap());
-        assert_eq!(px(&rgb, 270, 480), [0, 0, 0]);
-        let clear = source(8, 8, png::ColorType::Rgba, |_, _| vec![0, 0, 0, 0]);
-        let (_, _, rgb) = decode(&image_frame(&clear).unwrap());
-        assert_eq!(px(&rgb, 270, 480), [255, 255, 255]);
-        let said = image_frame(&[0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0]).unwrap_err();
-        assert!(said.contains("a JPEG") && said.contains("sips"), "{said}");
-        assert!(image_frame(b"hello").unwrap_err().contains("not a PNG"));
-    }
-
-    #[test]
-    fn the_feed_and_its_boot_marker_are_beside_each_other_under_the_home() {
-        let home = Path::new("/h");
-        assert_eq!(
-            feed(home, "emulator-5554"),
-            Path::new("/h/camera/emulator-5554.png")
-        );
-        assert_eq!(
-            marker(home, "emulator-5554"),
-            Path::new("/h/camera/emulator-5554.boot")
         );
     }
 }

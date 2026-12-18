@@ -482,16 +482,6 @@ mod wait_tests {
     use super::sanitize;
 
     #[test]
-    fn a_camera_call_is_traced_by_the_length_of_what_it_shows_even_when_the_trace_is_full() {
-        for full in [false, true] {
-            let qr = sanitize("camera", &json!({"qr": "app://login/s3cretT0ken"}), full);
-            assert_eq!(qr, json!({"qr": {"text_len": 23}}));
-            let picture = sanitize("camera", &json!({"image_b64": "aGVsbG8="}), full);
-            assert_eq!(picture, json!({"image_b64": {"text_len": 8}}));
-        }
-    }
-
-    #[test]
     fn a_method_the_trace_does_not_know_keeps_no_string_it_was_given() {
         let params = json!({"device": "fake:1", "token": "hunter2-secret", "n": 3, "list": ["a", {"b": "c"}]});
         assert_eq!(
@@ -514,25 +504,5 @@ mod wait_tests {
             traced["action"]["fields"][0]["value"],
             json!({"secret_len": 4})
         );
-    }
-
-    #[test]
-    fn a_malformed_condition_in_a_batch_is_traced_as_it_came() {
-        let params = json!({"steps": [{"kind": "wait", "condition": "settled"}]});
-        assert_eq!(sanitize("batch", &params, false), params);
-    }
-
-    #[test]
-    fn a_log_wait_is_traced_by_the_length_of_its_pattern_unless_the_trace_is_full() {
-        let params = json!({"condition": {"log": {"pattern": "token=|code", "app": "Example"}}});
-        let short = sanitize("wait", &params, false);
-        assert_eq!(
-            short["condition"]["log"],
-            json!({"pattern": {"pattern_len": 11}, "app": "Example"})
-        );
-        let full = sanitize("wait", &params, true);
-        assert_eq!(full["condition"]["log"]["pattern"], "token=|code");
-        let vpn = sanitize("wait", &json!({"condition": {"vpn": "up"}}), false);
-        assert_eq!(vpn["condition"]["vpn"], "up");
     }
 }

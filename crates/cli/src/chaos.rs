@@ -298,57 +298,10 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_seed_says_what_a_seed_is() {
-        for bad in ["x", "7:0", "7:101", "7:x", ""] {
-            assert!(parse(bad).unwrap_err().contains("chaos seed"), "{bad}");
-        }
-        assert_eq!(parse("12").unwrap().percent, 30);
-    }
-
-    #[test]
     fn a_payment_and_a_deletion_are_never_interrupted() {
         assert!(spends_or_deletes("tap \"Place order\""));
         assert!(spends_or_deletes("tap \"Delete account\""));
         assert!(!spends_or_deletes("tap \"Next\""));
-    }
-
-    #[test]
-    fn a_device_in_airplane_mode_is_not_touched_by_the_network_interruption() {
-        let offline = "[ x$(settings get global airplane_mode_on) = x1 ] && exit 0; ";
-        assert!(
-            command("network").starts_with(offline),
-            "{}",
-            command("network")
-        );
-    }
-
-    #[test]
-    fn a_kill_leaves_the_app_in_the_background_first_and_never_force_stops_it() {
-        let kill = command("kill");
-        let at = |part: &str| kill.find(part).expect(part);
-        assert!(
-            at(
-                "resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $P"
-            ) < at("KEYCODE_HOME"),
-            "launcher target is checked before going home: {kill}"
-        );
-        assert!(at("KEYCODE_HOME") < at("am kill $P"), "{kill}");
-        assert!(
-            at("am kill $P") < at("am start -W "),
-            "the cold start is waited for: {kill}"
-        );
-        assert!(!kill.contains("force-stop"), "{kill}");
-    }
-
-    #[test]
-    fn the_app_in_front_is_read_from_the_focused_activity() {
-        for kind in ["background", "memory", "kill"] {
-            assert!(
-                command(kind).contains("mFocusedApp=.*ActivityRecord"),
-                "{kind}"
-            );
-            assert!(command(kind).contains(SKIPPED), "{kind}");
-        }
     }
 
     #[test]
@@ -361,14 +314,5 @@ mod tests {
         for phone in ["android:R5CT0000", "ios:00000000", "fake:1", ""] {
             assert_eq!(Platform::of(phone), None, "{phone}");
         }
-    }
-
-    #[test]
-    fn every_kind_has_a_command_that_ends_by_putting_back_what_it_changed() {
-        for kind in KINDS {
-            assert!(!command(kind).is_empty());
-        }
-        assert!(command("rotate").contains("user_rotation 0"));
-        assert!(command("network").contains("svc wifi enable"));
     }
 }

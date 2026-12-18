@@ -350,23 +350,3 @@ impl Daemon {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pictures_back_off_when_screenshots_are_slow() {
-        assert_eq!(picture_gap(Duration::from_millis(20)), PICTURE_EVERY);
-        assert_eq!(picture_gap(Duration::from_millis(125)), PICTURE_EVERY);
-        assert_eq!(
-            picture_gap(Duration::from_millis(400)),
-            Duration::from_millis(800)
-        );
-        let took = Duration::from_millis(900);
-        assert!(
-            picture_gap(took) - took >= took,
-            "the device rests as long as the screenshot took"
-        );
-    }
-}

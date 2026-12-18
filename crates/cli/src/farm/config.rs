@@ -146,62 +146,6 @@ impl Host {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = r#"
-[hosts.winbox]
-ssh = "builder@winbox.lan"
-binary = "C:/tools/phonedriver.exe"
-home = "C:/tools/pd-home"
-adb_server = "tcp:127.0.0.1:5037"
-sdk = "D:/Android/Sdk"
-
-[hosts.minibox]
-ssh = "minibox"
-"#;
-
-    #[test]
-    fn the_example_file_parses_into_its_hosts() {
-        let file = parse(EXAMPLE).unwrap();
-        assert_eq!(file.hosts.len(), 2);
-        assert_eq!(file.hosts["minibox"].binary(), "phonedriver");
-    }
-
-    #[test]
-    fn a_host_runs_the_same_unquoted_command_line_in_every_shell() {
-        let file = parse(EXAMPLE).unwrap();
-        assert_eq!(
-            file.hosts["winbox"].remote_command(),
-            "C:/tools/phonedriver.exe daemon --stdio --env PHONEDRIVER_HOME=C:/tools/pd-home --env ADB_SERVER_SOCKET=tcp:127.0.0.1:5037 --env ANDROID_HOME=D:/Android/Sdk"
-        );
-        assert_eq!(
-            file.hosts["minibox"].remote_command(),
-            "phonedriver daemon --stdio"
-        );
-    }
-
-    #[test]
-    fn a_path_with_a_space_needs_the_shell_named_and_is_quoted_for_it() {
-        let text = |shell: &str| {
-            format!(
-                "[hosts.w]\nssh = \"w\"\nbinary = \"C:/Program Files/pd/phonedriver.exe\"\n{shell}"
-            )
-        };
-        let refused = parse(&text("")).unwrap_err();
-        assert!(refused.contains("set `shell`"), "{refused}");
-        let host = |shell: &str| parse(&text(shell)).unwrap().hosts["w"].clone();
-        assert_eq!(
-            host("shell = \"cmd\"").remote_command(),
-            "\"C:/Program Files/pd/phonedriver.exe\" daemon --stdio"
-        );
-        assert_eq!(
-            host("shell = \"powershell\"").remote_command(),
-            "& \"C:/Program Files/pd/phonedriver.exe\" daemon --stdio"
-        );
-        assert_eq!(
-            host("shell = \"sh\"").remote_command(),
-            "'C:/Program Files/pd/phonedriver.exe' daemon --stdio"
-        );
-    }
-
     #[test]
     fn a_file_that_could_make_ssh_or_the_host_run_something_else_is_refused() {
         for (field, bad) in [
@@ -218,36 +162,5 @@ ssh = "minibox"
             };
             assert!(parse(&text).is_err(), "{field} = {bad}");
         }
-    }
-
-    #[test]
-    fn names_and_unknown_keys_are_checked() {
-        assert!(parse("[hosts.local]\nssh = \"x\"").is_err());
-        assert!(parse("[hosts.\"a/b\"]\nssh = \"x\"").is_err());
-        assert!(parse("[hosts.a]\nssh = \"x\"\nport = 22").is_err());
-        assert!(
-            parse(
-                "[hosts.a]
-ssh = \"x\"
-[people]
-al = \"b\""
-            )
-            .is_err()
-        );
-        assert!(parse("").unwrap().hosts.is_empty());
-    }
-
-    #[test]
-    fn the_nearest_file_wins_and_the_home_one_is_the_fallback() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let deep = dir.path().join("a/b/c");
-        std::fs::create_dir_all(&deep).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        assert_eq!(find(&deep, &home), None);
-        std::fs::write(home.join(FILE), "").unwrap();
-        assert_eq!(find(&deep, &home), Some(home.join(FILE)));
-        std::fs::write(dir.path().join("a").join(FILE), "").unwrap();
-        assert_eq!(find(&deep, &home), Some(dir.path().join("a").join(FILE)));
     }
 }

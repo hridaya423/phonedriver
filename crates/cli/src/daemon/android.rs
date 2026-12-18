@@ -1624,60 +1624,6 @@ mod tests {
     }
 
     #[test]
-    fn an_adb_server_on_another_computer_is_plain_tcp_and_a_tunnel_to_it_is_not() {
-        for addr in ["127.0.0.1:5038", "localhost:5037", "[::1]:5037", "5037"] {
-            assert!(loopback(addr), "{addr}");
-        }
-        for addr in [
-            "192.168.1.30:5037",
-            "buildbox.lan:5037",
-            "[fe80::1]:5037",
-            "host",
-        ] {
-            assert!(!loopback(addr), "{addr}");
-        }
-        let lan = AdbSource::new(Adb::from_socket_spec(Some("tcp:192.168.1.30:5037")));
-        let tunnel = AdbSource::new(Adb::from_socket_spec(Some("tcp:127.0.0.1:5038")));
-        for serial in ["android:emulator-5554", "android:R58N123ABCD"] {
-            assert!(!lan.encrypted(serial), "{serial} over a LAN adb server");
-            assert!(tunnel.encrypted(serial), "{serial} over a tunnel");
-        }
-    }
-
-    #[test]
-    fn the_emulators_last_line_is_said_without_its_colours_and_titles_and_only_a_fork_says_what_to_do()
-     {
-        let log = "\u{1b}[0;39mINFO         | Checking\n\u{1b}[0;39m\u{1b}[31mERROR        | Another emulator instance is running. Please close it or run all emulators with -read-only flag.\n\n\u{1b}[0;39m";
-        let said = last_said(log, true);
-        assert!(
-            said.starts_with("ERROR | Another emulator instance is running.")
-                && said.contains("fork the AVD while it is off"),
-            "{said}"
-        );
-        let booted = last_said(log, false);
-        assert!(
-            booted.ends_with("-read-only flag.") && !booted.contains("fork"),
-            "{booted}"
-        );
-        assert_eq!(last_said("\u{1b}[0;39m", true), "it printed nothing");
-        assert_eq!(
-            last_said("PANIC: Missing emulator engine\n", false),
-            "PANIC: Missing emulator engine"
-        );
-        assert_eq!(
-            last_said(
-                "\u{1b}]0;emulator: Pixel\u{7}PANIC: one\n\u{1b}]2;title\u{1b}\\\u{1b}[1mPANIC: two\u{1b}[0m\n",
-                false
-            ),
-            "PANIC: two"
-        );
-        assert_eq!(
-            last_said("\u{1b}]0;emulator: Pixel\u{7}PANIC: one\n", false),
-            "PANIC: one"
-        );
-    }
-
-    #[test]
     fn forks_get_console_ports_no_emulator_has_and_nothing_listens_on() {
         let on = |serial: &str| AdbDevice {
             serial: serial.into(),

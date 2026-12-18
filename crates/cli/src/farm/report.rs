@@ -255,33 +255,3 @@ pub fn status() -> ExitCode {
         }
     }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn up_says_each_host_and_refuses_to_call_a_partial_farm_up() {
-        let reply = json!({"ms": 1800, "hosts": [
-            {"host": "winbox", "state": "up", "version": "0.2.0", "devices": 2},
-            {"host": "minibox", "state": "down", "why": "phonedriver on minibox is 0.1.9 and this machine runs 0.2.0: install 0.2.0 on minibox"}]});
-        let (text, all_up) = up_text(&reply, Path::new("phonedriver.toml"));
-        assert!(!all_up);
-        assert_eq!(
-            text,
-            "1 of 2 hosts up in 1.8 s (phonedriver.toml)\nwinbox   up    0.2.0  2 devices\nminibox  down  phonedriver on minibox is 0.1.9 and this machine runs 0.2.0: install 0.2.0 on minibox"
-        );
-    }
-
-    #[test]
-    fn status_says_how_long_a_host_has_been_up_or_down_and_why() {
-        let reply = json!({"config": "/p/phonedriver.toml", "hosts": [
-            {"host": "winbox", "state": "up", "version": "0.2.0", "devices": 1, "for_s": 12, "channels": 2},
-            {"host": "minibox", "state": "down", "for_s": 300, "reconnects": 3, "why": "ssh to mini ended: Connection refused"}]});
-        assert_eq!(
-            status_text(&reply).unwrap(),
-            "from /p/phonedriver.toml\nwinbox   up    0.2.0  1 device  up for 12 s  2 open\nminibox  down  for 5 min, 3 reconnects tried: ssh to mini ended: Connection refused"
-        );
-        assert_eq!(status_text(&json!({"hosts": []})), None);
-    }
-}

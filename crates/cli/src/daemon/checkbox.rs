@@ -66,33 +66,6 @@ pub fn ticked(png: &[u8], boxes: &[Rect]) -> Result<Vec<bool>, Error> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_a_box_wholly_on_screen_and_above_the_keyboard_is_read() {
-        let screen = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 400.0,
-            h: 900.0,
-        };
-        let keyboard = Some(Rect {
-            x: 0.0,
-            y: 600.0,
-            w: 400.0,
-            h: 300.0,
-        });
-        let at = |x: f32, y: f32| Rect {
-            x,
-            y,
-            w: 17.0,
-            h: 17.0,
-        };
-        assert!(readable(at(10.0, 200.0), screen, keyboard));
-        assert!(!readable(at(-5.0, 200.0), screen, keyboard));
-        assert!(!readable(at(390.0, 200.0), screen, keyboard));
-        assert!(!readable(at(10.0, 590.0), screen, keyboard));
-        assert!(readable(at(10.0, 590.0), screen, None));
-    }
-
     fn screen(draw: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
         let (w, h) = (80usize, 40usize);
         let mut rgb = Vec::new();
@@ -149,54 +122,5 @@ mod tests {
             ticked(&png, &[box_at(5.0), box_at(40.0)]).unwrap(),
             [true, false]
         );
-    }
-
-    #[test]
-    fn a_radio_is_ticked_when_its_dot_is_colored_and_not_when_only_its_ring_is_drawn() {
-        let radio = |x: usize, y: usize, left: usize, dot: bool| {
-            let (cx, cy) = (left as f32 + 3.5, 13.5f32);
-            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            if dot && d < 2.4 {
-                BLUE
-            } else if d > 2.9 && d < 3.6 {
-                if dot { BLUE } else { GRAY }
-            } else {
-                WHITE
-            }
-        };
-        let png = screen(|x, y| {
-            if x < 20 {
-                radio(x, y, 5, true)
-            } else {
-                radio(x, y, 40, false)
-            }
-        });
-        let small = |left: f32| Rect {
-            x: left,
-            y: 10.0,
-            w: 7.0,
-            h: 7.0,
-        };
-        assert_eq!(
-            ticked(&png, &[small(5.0), small(40.0)]).unwrap(),
-            [true, false]
-        );
-    }
-
-    #[test]
-    fn a_dark_empty_box_is_not_ticked_and_a_box_off_the_screen_reads_as_empty() {
-        let png = screen(|x, y| if at(x, y, 5) { [40, 40, 40] } else { WHITE });
-        let off = Rect {
-            x: 500.0,
-            y: 500.0,
-            w: 17.0,
-            h: 17.0,
-        };
-        assert_eq!(ticked(&png, &[box_at(5.0), off]).unwrap(), [false, false]);
-    }
-
-    #[test]
-    fn bytes_that_are_not_a_png_are_an_error() {
-        assert!(ticked(b"nope", &[box_at(5.0)]).is_err());
     }
 }

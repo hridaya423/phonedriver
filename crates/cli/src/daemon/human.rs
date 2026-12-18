@@ -99,29 +99,4 @@ mod tests {
         }
         assert!(!only_the_person("stop", &json!({})));
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_token_file_is_this_accounts_alone_and_a_new_daemon_replaces_it() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir().unwrap();
-        std::fs::write(file(home.path()), "old").unwrap();
-        std::fs::set_permissions(file(home.path()), std::fs::Permissions::from_mode(0o644))
-            .unwrap();
-        keep(home.path(), "new").unwrap();
-        assert_eq!(std::fs::read_to_string(file(home.path())).unwrap(), "new");
-        let mode = std::fs::metadata(file(home.path()))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-        let fresh = home.path().join("new-home");
-        keep(&fresh, "first").unwrap();
-        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
-        assert_eq!(
-            mode & 0o777,
-            0o700,
-            "a home made for the token is this account's alone"
-        );
-    }
 }

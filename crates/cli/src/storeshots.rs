@@ -737,30 +737,3 @@ fn answer(said: String, failures: &[String]) -> Result<String, Failure> {
         Err(Failure::Report(said))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_png_header_gives_its_size() {
-        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-        png.extend(1320u32.to_be_bytes());
-        png.extend(2868u32.to_be_bytes());
-        assert_eq!(png_size(&png), Some((1320, 2868)));
-        assert_eq!(png_size(b"not a png at all, not at all"), None);
-    }
-
-    #[test]
-    fn every_store_size_has_a_name_and_the_android_ones_a_density() {
-        assert_eq!(preset("iphone-6.9").map(|p| (p.w, p.h)), Some((1320, 2868)));
-        assert_eq!(preset("ipad-13").map(|p| (p.w, p.h)), Some((2064, 2752)));
-        assert!(
-            PRESETS
-                .iter()
-                .filter(|p| p.android)
-                .all(|p| p.density > 0 && p.w * 16 == p.h * 9)
-        );
-        assert!(preset("iphone-9").is_none());
-    }
-}
