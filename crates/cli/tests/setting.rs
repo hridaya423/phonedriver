@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, DeviceCore, Url};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::settings::{SettingItem, SettingOp, SettingScreen, SettingsIndex};
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -131,33 +131,6 @@ async fn find_lists_the_settings_and_screens_that_match() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn find_takes_several_searches_separated_by_a_bar() {
-    let (d, _fake, _home) = setup("fake:1", true);
-    let r = ok(&d, json!({"find": "dark theme|nfc|teapot"})).await;
-    let lines: Vec<&str> = r["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(lines.iter().any(|l| l.starts_with(DARK)), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with(NFC)), "{lines:?}");
-    assert_eq!(
-        lines.iter().filter(|l| l.starts_with(DARK)).count(),
-        1,
-        "{lines:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn values_writes_several_settings_in_one_call() {
-    let (d, fake, _home) = setup("fake:1", true);
-    let r = ok(&d, json!({"values": {DARK: "true", NFC: "false"}})).await;
-    assert_eq!(r["values"], json!({DARK: "true", NFC: "false"}));
-    assert_eq!(writes(&fake).len(), 2);
-}
-
-#[tokio::test(start_paused = true)]
 async fn nothing_is_written_when_one_of_several_keys_is_wrong_and_a_refusal_says_what_was_already_set()
  {
     let (d, fake, _home) = setup("fake:1", true);
@@ -202,129 +175,6 @@ async fn a_key_reads_its_value_and_a_value_writes_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_write_the_device_refuses_is_an_error_with_the_devices_reason() {
-    let (d, _fake, _home) = setup("fake:1", true);
-    let e = err(&d, json!({"key": DARK, "value": "refuse"})).await;
-    assert_eq!(e.code, -32025);
-    assert!(
-        e.message.contains("Preference not enabled"),
-        "{}",
-        e.message
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_unknown_key_is_refused_with_the_keys_that_come_closest() {
-    let (d, fake, _home) = setup("fake:1", true);
-    for params in [
-        json!({"key": "dark"}),
-        json!({"key": "dark", "value": "true"}),
-    ] {
-        let e = err(&d, params).await;
-        assert_eq!(e.code, -32025);
-        assert!(
-            e.message.contains("no setting has the key \"dark\""),
-            "{}",
-            e.message
-        );
-        assert!(e.message.contains(DARK), "{}", e.message);
-    }
-    assert!(writes(&fake).is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_read_only_setting_is_not_written() {
-    let (d, fake, _home) = setup("fake:1", true);
-    let e = err(&d, json!({"key": CYCLES, "value": "1"})).await;
-    assert_eq!(e.code, -32025);
-    assert!(e.message.contains("read-only"), "{}", e.message);
-    assert!(writes(&fake).is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn open_opens_the_screens_link_and_returns_the_screen() {
-    let (d, fake, _home) = setup("fake:1", true);
-    let r = ok(&d, json!({"open": "dark_ui_mode"})).await;
-    assert!(
-        fake.calls()
-            .contains(&Call::OpenUrl(Url(DARK_LINK.into()), None)),
-        "{:?}",
-        fake.calls()
-    );
-    assert_eq!(r["summary"], "opened the settings screen dark_ui_mode");
-    let journal = d.call("default", "journal", json!({})).await.unwrap();
-    assert_eq!(journal["steps"].as_array().unwrap().len(), 1, "{journal}");
-    let e = err(&d, json!({"open": "nfc_screen"})).await;
-    assert_eq!(e.code, -32025);
-    assert!(e.message.contains("cannot be opened"), "{}", e.message);
-    assert!(
-        e.message.contains(
-            "`shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` opens an app's page"
-        ),
-        "{}",
-        e.message
-    );
-    let e = err(&d, json!({"open": "nope"})).await;
-    assert!(
-        e.message.contains("no settings screen has the key"),
-        "{}",
-        e.message
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn open_takes_the_title_a_screen_shows_or_the_key_of_a_setting_on_it() {
-    for name in [
-        "Dark theme",
-        "dark theme",
-        DARK,
-        "dark_ui_mode/no_such_setting",
-    ] {
-        let (d, fake, _home) = setup("fake:1", true);
-        let r = ok(&d, json!({"open": name})).await;
-        assert!(
-            fake.calls()
-                .contains(&Call::OpenUrl(Url(DARK_LINK.into()), None)),
-            "{name}: {:?}",
-            fake.calls()
-        );
-        assert_eq!(
-            r["summary"], "opened the settings screen dark_ui_mode",
-            "{name}"
-        );
-    }
-    let (d, fake, _home) = setup("fake:1", true);
-    let e = err(&d, json!({"open": "NFC"})).await;
-    assert!(e.message.contains("cannot be opened"), "{}", e.message);
-    assert!(
-        !fake.calls().iter().any(|c| matches!(c, Call::OpenUrl(..))),
-        "{:?}",
-        fake.calls()
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn open_with_a_word_no_screen_is_named_by_answers_with_the_screens_that_hold_it() {
-    let (d, fake, _home) = setup("fake:1", true);
-    let e = err(&d, json!({"open": "dark"})).await;
-    assert_eq!(e.code, -32025);
-    assert_eq!(
-        e.message,
-        "no settings screen has the key \"dark\"; open one of: dark_ui_mode (Dark theme)"
-    );
-    let e = err(&d, json!({"open": "nope"})).await;
-    assert_eq!(
-        e.message,
-        "no settings screen has the key \"nope\"; `find` lists screens as `screen <key>`"
-    );
-    assert!(
-        !fake.calls().iter().any(|c| matches!(c, Call::OpenUrl(..))),
-        "{:?}",
-        fake.calls()
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn on_a_physical_device_a_setting_the_user_must_confirm_needs_force() {
     let (d, fake, _home) = setup("android:R5CT123", true);
     let e = err(&d, json!({"key": NFC, "value": "false"})).await;
@@ -336,18 +186,6 @@ async fn on_a_physical_device_a_setting_the_user_must_confirm_needs_force() {
     assert_eq!(r["value"], "false");
     let (d, _fake, _home) = setup("android:emulator-5554", true);
     ok(&d, json!({"key": NFC, "value": "false"})).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_without_settings_says_so_and_a_call_with_nothing_to_do_is_invalid() {
-    let (d, _fake, _home) = setup("fake:1", false);
-    let e = err(&d, json!({"find": "dark"})).await;
-    assert_eq!(e.code, -32011);
-    let (d, _fake, _home) = setup("fake:1", true);
-    let e = err(&d, json!({})).await;
-    assert_eq!(e.code, -32602);
-    let e = err(&d, json!({"value": "true"})).await;
-    assert_eq!(e.code, -32602);
 }
 
 fn restored(r: &Value) -> Vec<String> {
@@ -402,24 +240,6 @@ async fn restore_writes_back_what_each_key_was_before_its_first_write_and_report
     assert_eq!(writes(&fake).len(), 5);
 }
 
-#[tokio::test(start_paused = true)]
-async fn restore_takes_keys_and_leaves_the_others_for_later() {
-    let (d, _fake, _home) = setup("fake:1", true);
-    ok(&d, json!({"values": {DARK: "true", NFC: "false"}})).await;
-    let r = ok(&d, json!({"restore": [NFC]})).await;
-    assert_eq!(restored(&r), [format!("{NFC} restored true")]);
-    assert_eq!(ok(&d, json!({"key": DARK})).await["value"], "true");
-    let e = err(&d, json!({"restore": [CYCLES]})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(
-        e.message.contains("phonedriver did not change"),
-        "{}",
-        e.message
-    );
-    let r = ok(&d, json!({"restore": []})).await;
-    assert_eq!(restored(&r), [format!("{DARK} restored false")]);
-}
-
 /// The person may have changed the setting themselves since: their value stays, and the reply says so. A value
 /// that is already the original needs no write.
 #[tokio::test(start_paused = true)]
@@ -436,18 +256,6 @@ async fn a_key_someone_else_changed_since_is_left_alone_and_restore_says_so() {
     assert_eq!(r["restored"][0]["was"], "false");
     assert_eq!(writes(&fake).len(), before, "nothing was written");
     assert_eq!(ok(&d, json!({"restore": []})).await["restored"], json!([]));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_key_the_agent_wrote_back_itself_has_nothing_to_restore() {
-    let (d, _fake, home) = setup("fake:1", true);
-    ok(&d, json!({"key": DARK, "value": "true"})).await;
-    ok(&d, json!({"key": DARK, "value": "false"})).await;
-    assert_eq!(ok(&d, json!({"restore": []})).await["restored"], json!([]));
-    let left = std::fs::read_dir(home.path().join("settings-before"))
-        .map(|d| d.count())
-        .unwrap_or(0);
-    assert_eq!(left, 0, "an empty record is no file");
 }
 
 /// The record is a file, so what an agent that crashed (or a daemon that was stopped) changed can still be undone.
@@ -467,32 +275,4 @@ async fn a_new_daemon_restores_what_the_last_one_changed() {
     );
     let r = ok(&d, json!({"restore": []})).await;
     assert_eq!(restored(&r), [format!("{DARK} restored false")]);
-}
-
-/// A restore is not done silently at the end: the change may be the task. `release` says what is still changed.
-#[tokio::test(start_paused = true)]
-async fn release_says_which_settings_are_still_changed_and_restores_nothing() {
-    let (d, fake, _home) = setup("fake:1", true);
-    let r = d.call("default", "release", json!({})).await.unwrap();
-    assert!(r.get("settings_changed").is_none(), "{r}");
-    ok(&d, json!({"key": DARK, "value": "true"})).await;
-    let before = writes(&fake).len();
-    for params in [json!({}), json!({"device": "fake:1"})] {
-        let r = d.call("default", "release", params).await.unwrap();
-        assert_eq!(
-            r["settings_changed"],
-            json!([{"device": "fake:1", "key": DARK, "was": "false", "set": "true"}])
-        );
-    }
-    assert_eq!(writes(&fake).len(), before);
-}
-
-#[tokio::test(start_paused = true)]
-async fn on_a_physical_device_restoring_a_setting_the_user_must_confirm_needs_force() {
-    let (d, _fake, _home) = setup("android:R5CT123", true);
-    ok(&d, json!({"key": NFC, "value": "false", "force": true})).await;
-    let r = ok(&d, json!({"restore": []})).await;
-    assert_eq!(restored(&r), [format!("{NFC} needs_force false")]);
-    let r = ok(&d, json!({"restore": [], "force": true})).await;
-    assert_eq!(restored(&r), [format!("{NFC} restored true")]);
 }

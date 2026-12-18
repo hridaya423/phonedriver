@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{AppId, Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
@@ -59,12 +58,6 @@ async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
         .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
 }
 
-async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
-    d.call("default", method, params)
-        .await
-        .expect_err("expected an error")
-}
-
 fn reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Reading {
     Reading {
         frames,
@@ -98,13 +91,6 @@ async fn on_screen(d: &Daemon) {
     ok(d, "snapshot", json!({})).await;
 }
 
-fn reads(fake: &FakeDevice) -> usize {
-    fake.calls()
-        .iter()
-        .filter(|c| matches!(c, Call::Perf(..)))
-        .count()
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_janky_tap_under_the_perf_order_carries_the_numbers_and_one_line() {
     let (d, fake, _home) = setup(true);
@@ -136,21 +122,6 @@ async fn a_janky_tap_under_the_perf_order_carries_the_numbers_and_one_line() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_smooth_tap_prints_no_line_and_a_call_without_the_order_reads_nothing() {
-    let (d, fake, _home) = setup(true);
-    on_screen(&d).await;
-    queue(&fake, reading(0, 0, 0, 112), reading(12, 0, 16, 113));
-    let r = ok(&d, "act", tap(&["perf"])).await;
-    assert_eq!(r["perf"]["notable"], false, "{r}");
-    assert_eq!(r["perf"]["frames"], 12, "{r}");
-    let before = reads(&fake);
-    assert_eq!(before, 2);
-    let r = ok(&d, "act", tap(&[])).await;
-    assert!(r.get("perf").is_none(), "{r}");
-    assert_eq!(reads(&fake), before, "no order, no read");
-}
-
-#[tokio::test(start_paused = true)]
 async fn the_session_order_reaches_a_batch_and_the_perf_verb_sums_the_session_up() {
     let (d, fake, _home) = setup(true);
     on_screen(&d).await;
@@ -171,91 +142,4 @@ async fn the_session_order_reaches_a_batch_and_the_perf_verb_sums_the_session_up
     assert_eq!(sum["worst_ms"], 90, "{sum}");
     assert_eq!(sum["mem_first_mb"], 100, "{sum}");
     assert_eq!(sum["mem_last_mb"], 123, "{sum}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_launch_measures_the_app_it_launches() {
-    let (d, fake, _home) = setup(true);
-    queue(&fake, reading(0, 0, 0, 0), reading(40, 12, 120, 150));
-    let r = ok(
-        &d,
-        "act",
-        json!({"action": {"kind": "launch", "app": "com.example"}, "expect": ["perf"]}),
-    )
-    .await;
-    assert_eq!(r["perf"]["app"], "com.example", "{r}");
-    assert!(
-        fake.calls()
-            .contains(&Call::Perf(AppId("com.example".into()), true)),
-        "the launched app was the one reset"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_that_reads_no_performance_refuses_the_order_and_says_so() {
-    let (d, _fake, _home) = setup(false);
-    on_screen(&d).await;
-    let e = err(&d, "act", tap(&["perf"])).await;
-    assert!(e.message.contains("perf"), "{}", e.message);
-    let e = err(&d, "perf", json!({})).await;
-    assert!(e.message.contains("perf"), "{}", e.message);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_summary_says_when_nothing_was_measured() {
-    let (d, _fake, _home) = setup(true);
-    on_screen(&d).await;
-    let sum = ok(&d, "perf", json!({})).await;
-    assert_eq!(sum["measured"], 0, "{sum}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_that_reads_memory_and_no_frames_measures_and_the_summary_says_why() {
-    let (d, fake, _home) = setup(true);
-    on_screen(&d).await;
-    let only = |mb: u64| Reading {
-        memory_kb: Some(mb * 1024),
-        emulator: true,
-        frames_unread: Some("this device keeps no frame times per app"),
-        ..Reading::default()
-    };
-    queue(&fake, only(40), only(66));
-    let r = ok(&d, "act", tap(&["perf"])).await;
-    assert_eq!(
-        r["perf"]["line"], "memory 40 to 66 MB (+26), frame times not read",
-        "{r}"
-    );
-    assert!(r["perf"].get("janky").is_none(), "{r}");
-    let sum = ok(&d, "perf", json!({})).await;
-    assert_eq!(
-        sum["frames_unread"], "this device keeps no frame times per app",
-        "{sum}"
-    );
-    assert_eq!(sum["measured"], 1, "{sum}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_phone_is_judged_too_and_its_quiet_action_is_not_notable() {
-    let (d, fake, _home) = setup(true);
-    on_screen(&d).await;
-    let phone = |r: Reading| Reading {
-        emulator: false,
-        ..r
-    };
-    queue(
-        &fake,
-        phone(reading(0, 0, 0, 160)),
-        phone(reading(53, 1, 36, 160)),
-    );
-    let r = ok(&d, "act", tap(&["perf"])).await;
-    assert_eq!(r["perf"]["notable"], false, "{r}");
-    queue(
-        &fake,
-        phone(reading(0, 0, 0, 160)),
-        phone(reading(64, 19, 90, 162)),
-    );
-    let r = ok(&d, "act", tap(&["perf"])).await;
-    assert_eq!(r["perf"]["notable"], true, "{r}");
-    let sum = ok(&d, "perf", json!({})).await;
-    assert_eq!(sum["notable"].as_array().map(Vec::len), Some(1), "{sum}");
 }

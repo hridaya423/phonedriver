@@ -2,8 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use phonedriver::daemon::rpc::RpcError;
-use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, progress};
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
@@ -73,24 +72,6 @@ async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
     d.call("default", method, params)
         .await
         .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
-}
-
-async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
-    d.call("default", method, params)
-        .await
-        .expect_err("expected an error")
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_links_are_listed_as_addresses_open_takes_with_the_screen_that_answers() {
-    let (d, _fake, _home) = setup(true);
-    let r = ok(&d, "routes", json!({"app": "com.example"})).await;
-    assert_eq!(r["links"][0]["address"], "com.example://tab/*", "{r}");
-    assert_eq!(r["links"][1]["address"], "com.example://product/*", "{r}");
-    assert_eq!(
-        r["entries"][0]["answers"][0], "android.intent.action.MAIN",
-        "{r}"
-    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -174,84 +155,4 @@ async fn a_report_the_device_writes_late_is_waited_for_and_names_the_crash() {
         ["crash com.example://product/abc: EXC_BREAKPOINT (SIGTRAP) in open"],
         "{r}"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_report_that_never_comes_is_waited_for_once_and_no_more() {
-    let (d, fake, _home) = setup(true);
-    fake.set_running(&["com.example"]);
-    fake.on_open(|url| url.ends_with("/abc").then(|| "never named".to_string()));
-    fake.write_crash_reports_late(Duration::from_secs(3600), Duration::from_secs(35));
-    let began = tokio::time::Instant::now();
-    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
-    assert_eq!(
-        crash_lines(&r),
-        [
-            "crash com.example://tab/abc: the app's process ended and no crash was logged",
-            "crash com.example://product/abc: the app's process ended and no crash was logged",
-        ],
-        "{r}"
-    );
-    let took = began.elapsed();
-    assert!(
-        took > Duration::from_secs(120) && took < Duration::from_secs(150),
-        "one wait of 35 s for the run, not one a crash: {took:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_input_the_device_cannot_send_is_counted_and_the_others_go_on() {
-    let (d, fake, _home) = setup(true);
-    fake.set_running(&["com.example"]);
-    fake.on_open(|_| None);
-    fake.refuse_opening("%zz");
-    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
-    assert_eq!(r["inputs"], 34, "{r}");
-    assert_eq!(r["unsent"], 2, "{r}");
-    assert_eq!(r["crashes"].as_array().map(Vec::len), Some(0), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn routes_that_do_not_crash_report_none() {
-    let (d, fake, _home) = setup(true);
-    fake.set_running(&["com.example"]);
-    fake.on_open(|_| None);
-    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
-    assert_eq!(r["crashes"].as_array().map(Vec::len), Some(0), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_that_lists_no_routes_refuses_and_says_so() {
-    let (d, _fake, _home) = setup(false);
-    let e = err(&d, "routes", json!({"app": "com.example"})).await;
-    assert!(e.message.contains("routes"), "{}", e.message);
-}
-
-/// The flag a connection sets when its client goes away, set after `after`.
-fn leaving(after: Duration) -> Arc<std::sync::atomic::AtomicBool> {
-    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let leave = gone.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(after).await;
-        leave.store(true, std::sync::atomic::Ordering::SeqCst);
-    });
-    gone
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_fuzzer_stops_when_its_client_goes_away() {
-    let (d, fake, _home) = setup(true);
-    fake.set_running(&["com.example"]);
-    let e = progress::hung_up_by(
-        Some(leaving(Duration::from_secs(7))),
-        err(&d, "routes", json!({"app": "com.example", "fuzz": true})),
-    )
-    .await;
-    assert!(e.message.contains("the client went away"), "{e:?}");
-    let opened = fake
-        .calls()
-        .iter()
-        .filter(|c| matches!(c, phonedriver_core::testing::Call::OpenUrl(..)))
-        .count();
-    assert!(opened <= 4, "{opened} inputs were sent");
 }

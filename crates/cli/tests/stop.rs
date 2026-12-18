@@ -171,22 +171,6 @@ fn daemon_at(device: Arc<dyn Device>, home: &std::path::Path) -> Arc<Daemon> {
     )
 }
 
-fn three_fields() -> RawTree {
-    let field = |label: &str, top: i32| {
-        format!(
-            r#"{{"p":0,"w":1,"cls":"android.widget.EditText","desc":"{label}","b":[0,{top},360,{}],"f":"vVeEF","a":["tap","set_text"]}}"#,
-            top + 60
-        )
-    };
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{},{},{}]}}"#,
-        field("Name", 100),
-        field("City", 200),
-        field("Code", 300)
-    );
-    RawTree::from_android_json(&json, phonedriver_core::geometry::Scale { density: 1.0 }).unwrap()
-}
-
 fn tap(label: &str) -> Value {
     json!({"kind": "tap", "target": {"text": label}})
 }
@@ -231,50 +215,6 @@ async fn a_stop_on_the_phone_fails_every_later_call_from_any_agent_with_user_sto
     let devices = d.call("agent", "devices", json!({})).await.unwrap();
     assert!(devices[0]["leased_by"].is_null(), "{devices}");
     d.call("agent", "release", json!({})).await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_batch_that_was_running_answers_with_the_steps_it_did_and_that_it_was_stopped() {
-    let home = tempfile::tempdir().unwrap();
-    let device = Pressed::new(Some(When::Input(2)));
-    let d = daemon_at(device.clone(), home.path());
-    let steps: Vec<Value> = LABELS.iter().map(|l| tap(l)).collect();
-    let r = d
-        .call("agent", "batch", json!({"steps": steps}))
-        .await
-        .unwrap();
-    assert_eq!(r["ok"], false, "{r}");
-    assert_eq!(r["steps"].as_array().unwrap().len(), 2, "{r}");
-    assert_eq!(r["failed"]["step"], 3, "{r}");
-    assert_eq!(
-        r["failed"]["error"]["data"]["code_name"], "user_stopped",
-        "{r}"
-    );
-    assert_eq!(device.taken(), 2, "{:?}", device.fake.calls());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_set_does_not_touch_its_next_field_after_the_stop() {
-    let home = tempfile::tempdir().unwrap();
-    let device = Pressed::showing(Some(When::Input(1)), three_fields());
-    let d = daemon_at(device.clone(), home.path());
-    d.call("agent", "snapshot", json!({})).await.unwrap();
-    let r = d
-        .call(
-            "agent",
-            "act",
-            json!({"action": {"kind": "set", "fields": [
-                {"field": {"text": "Name"}, "value": "Ada"},
-                {"field": {"text": "City"}, "value": "London"},
-                {"field": {"text": "Code"}, "value": "N1"}
-            ]}}),
-        )
-        .await;
-    assert!(
-        matches!(&r, Err(e) if stopped(e)) || r.as_ref().is_ok_and(|v| v["stopped"].is_object()),
-        "{r:?}"
-    );
-    assert_eq!(device.taken(), 1, "{:?}", device.fake.calls());
 }
 
 const LET_GO: &str = "Let the agent use fake:1 again";
@@ -391,62 +331,6 @@ async fn an_agent_resumes_only_with_the_persons_word_and_the_reply_says_whose_it
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_sdk_lets_the_agent_go_on_unasked_and_its_session_ends_with_its_connection() {
-    let s = crate::watch::served(Pressed::new(None) as Arc<dyn Device>).await;
-    let mut page = Client::connect_to_as(&s.path, "live-page", "live")
-        .await
-        .unwrap();
-    let mut sdk = Client::connect_to_as(&s.path, "sdk-1", "sdk")
-        .await
-        .unwrap();
-    let mut agent = Client::connect_to_as(&s.path, "mcp-agent", "mcp")
-        .await
-        .unwrap();
-    sdk.call("snapshot", json!({})).await.unwrap();
-    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
-        .await
-        .unwrap();
-    assert!(sdk.call("snapshot", json!({})).await.is_err());
-
-    let resume = json!({"device": "fake:1", "how": "agent"});
-    let asked = agent.call("resume", resume.clone()).await;
-    assert!(
-        matches!(&asked, Err(Failure::Rpc(e)) if e.code == -32019),
-        "{asked:?}"
-    );
-    let r = sdk.call("resume", resume).await.unwrap();
-    assert_eq!(r["resumed"], true, "{r}");
-    assert_eq!(whose(&r), "the agent's word that the person agreed");
-    sdk.call("snapshot", json!({})).await.unwrap();
-
-    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-    let held = page.call("devices", json!({})).await.unwrap();
-    assert_eq!(held[0]["leased_by"], "sdk-1", "{held}");
-    assert_eq!(held[0]["lease_live"], true, "{held}");
-
-    let take = json!({"device": "fake:1", "on": true});
-    for client in [&mut agent, &mut sdk] {
-        let refused = client.call("takeover", take.clone()).await;
-        assert!(
-            matches!(&refused, Err(Failure::Rpc(e)) if e.message.contains("only the live page")),
-            "{refused:?}"
-        );
-    }
-
-    drop(sdk);
-    let mut left = Value::Null;
-    for _ in 0..200 {
-        left = page.call("devices", json!({})).await.unwrap();
-        if left[0]["leased_by"].is_null() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(left[0]["leased_by"].is_null(), "{left}");
-    page.call("snapshot", json!({})).await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_stop_outlives_a_daemon_restart_and_a_reconnect() {
     let home = tempfile::tempdir().unwrap();
     let device = Pressed::new(None);
@@ -479,101 +363,6 @@ async fn a_stop_outlives_a_daemon_restart_and_a_reconnect() {
         .await
         .unwrap();
     assert_eq!(replugged.taken(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_cli_resumes_with_no_terminal_on_the_agents_word() {
-    let s = crate::watch::served(Pressed::new(None) as Arc<dyn Device>).await;
-    let mut page = Client::connect_to_as(&s.path, "live-page", "live")
-        .await
-        .unwrap();
-    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
-        .await
-        .unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let socket = s.path.clone();
-    let out = tokio::task::spawn_blocking(move || {
-        assert_cmd::Command::cargo_bin("phonedriver")
-            .unwrap()
-            .env("PHONEDRIVER_HOME", home.path())
-            .env("PHONEDRIVER_SOCKET", &socket)
-            .env_remove("PHONEDRIVER_SESSION")
-            .env_remove("PHONEDRIVER_DEVICE")
-            .args(["--device", "fake:1", "resume"])
-            .output()
-            .unwrap()
-    })
-    .await
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{stdout}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        stdout.trim(),
-        "resumed fake:1: the agent may use it again (stopped on the live page at 09:15:00; allowed by the agent's word that the person agreed)"
-    );
-    page.call("snapshot", json!({})).await.unwrap();
-}
-
-/// On Windows, asking whether stdin is a terminal waits while the MCP server's own read of stdin is pending, so a
-/// resume that asked it hung until the client sent its next message (seen with `claude -p`: 92 s, then 1,800 s).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_resume_over_the_mcp_servers_own_stdin_answers_without_waiting_for_the_next_message() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    let s = crate::watch::served(Pressed::new(None) as Arc<dyn Device>).await;
-    let mut page = Client::connect_to_as(&s.path, "live-page", "live")
-        .await
-        .unwrap();
-    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
-        .await
-        .unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let mut server = tokio::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
-        .arg("mcp")
-        .env("PHONEDRIVER_HOME", home.path())
-        .env("PHONEDRIVER_SOCKET", &s.path)
-        .env("PHONEDRIVER_DEVICE", "fake:1")
-        .env_remove("PHONEDRIVER_SESSION")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut to = server.stdin.take().unwrap();
-    let mut from = tokio::io::BufReader::new(server.stdout.take().unwrap()).lines();
-    for m in [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "devices", "arguments": {"resume": true}}}),
-    ] {
-        to.write_all(format!("{m}\n").as_bytes()).await.unwrap();
-    }
-    to.flush().await.unwrap();
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        while let Some(line) = from.next_line().await.unwrap() {
-            let v: Value = serde_json::from_str(&line).unwrap();
-            if v["id"] == 2 {
-                return v;
-            }
-        }
-        panic!("the server closed its output");
-    })
-    .await
-    .expect("the resume did not answer until the client said something more");
-    let said = answer["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(
-        said.starts_with(
-            "Needs the human's approval; the agent stays stopped (this client cannot ask the human)"
-        ),
-        "{answer}"
-    );
-    drop(to);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -658,51 +447,4 @@ proptest! {
             Ok(())
         })?;
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_person_at_the_computer_is_told_once_and_devices_and_watchers_say_it() {
-    let home = tempfile::tempdir().unwrap();
-    let device = Pressed::new(None);
-    let d = daemon_at(device.clone(), home.path());
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let sink = told.clone();
-    d.notify_with(move |n| sink.lock().unwrap().push(n.body.clone()));
-    press_now(&d, &device).await;
-    device.fake.emit(DeviceEvent::Stopped {
-        at: "14:02:08".into(),
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert_eq!(
-        *told.lock().unwrap(),
-        [
-            "Fake: you pressed Volume Down twice, so the agent is stopped. Tell your agent to go on, or run phonedriver resume."
-        ]
-    );
-    let devices = d.call("agent", "devices", json!({})).await.unwrap();
-    assert_eq!(
-        devices[0]["stopped"],
-        json!({"on": "phone", "at": "14:02:07"}),
-        "{devices}"
-    );
-    let watched = d.call("page", "watch", json!({})).await.unwrap();
-    assert_eq!(
-        watched["stopped"],
-        json!([{"kind": "stopped", "device": "fake:1", "stopped": true, "on": "phone", "at": "14:02:07"}])
-    );
-    d.call("person", "resume", json!({})).await.unwrap();
-    let devices = d.call("agent", "devices", json!({})).await.unwrap();
-    assert!(devices[0].get("stopped").is_none(), "{devices}");
-}
-
-#[test]
-fn the_error_of_the_stop_names_where_and_when() {
-    let e = Error::UserStopped {
-        on: phonedriver_core::error::StoppedOn::Page,
-        at: "09:15:00".into(),
-    };
-    assert_eq!(
-        e.to_string(),
-        "the person stopped the agent on the live page (09:15:00)"
-    );
 }

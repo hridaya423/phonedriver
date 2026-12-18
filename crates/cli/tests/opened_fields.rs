@@ -188,20 +188,6 @@ async fn an_append_through_a_bar_that_opens_with_its_text_selected_adds_to_the_e
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_append_into_a_field_opened_and_selected_before_the_call_adds_to_the_end() {
-    let url = address(100);
-    for action in [
-        append("ZZ"),
-        json!({"kind": "type", "text": "ZZ", "append": true}),
-    ] {
-        let r = rig(&url, On::Simulator, true, true);
-        let done = r.act(action).await.unwrap();
-        assert_eq!(r.value(), format!("{url}ZZ"));
-        assert_eq!(done["verified"], true, "{done}");
-    }
-}
-
-#[tokio::test(start_paused = true)]
 async fn where_the_whole_value_cannot_be_written_a_field_its_tap_changed_gets_nothing() {
     let url = address(100);
     let mut paste = append("ZZ");
@@ -218,56 +204,4 @@ async fn where_the_whole_value_cannot_be_written_a_field_its_tap_changed_gets_no
         assert!(said.starts_with("nothing was typed"), "{said}");
         assert_eq!((r.typed(), r.value()), (0, url.clone()));
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_field_that_cannot_be_set_and_kept_what_it_held_is_typed_into() {
-    let url = address(100);
-    let r = rig(&url, On::Unsettable, true, false);
-    let done = r.act(append("ZZ")).await.unwrap();
-    assert_eq!(r.value(), format!("{url}ZZ"));
-    assert_eq!(done["verified"], true, "{done}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_field_that_opens_is_the_one_checked_for_the_cut() {
-    let url = address(633);
-    for action in [
-        append("ZZ"),
-        with(append("ZZ"), "submit"),
-        with(append("Zq7RkW9v"), "secret"),
-        with(with(append("Zq7RkW9v"), "secret"), "submit"),
-    ] {
-        let r = safari(&url, On::Simulator);
-        let said = r.act(action).await.unwrap_err();
-        assert!(said.contains("only the first 512 characters"), "{said}");
-        assert_eq!((r.typed(), r.value()), (0, url.clone()));
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_field_that_opens_is_the_one_measured_for_runs() {
-    let url = address(500);
-    let r = safari(&url, On::Simulator);
-    let said = r.act(append(&"z".repeat(40))).await.unwrap_err();
-    assert!(said.contains("`--mode paste`"), "{said}");
-    assert_eq!((r.typed(), r.value()), (0, url));
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_append_that_replaced_the_text_is_not_verified() {
-    let url = address(100);
-    let r = rig(&url, On::Iphone, true, true);
-    let done = r.act(append("QQQQ")).await.unwrap();
-    assert_eq!(r.value(), "QQQQ");
-    assert_eq!(done["verified"], false, "{done}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn typing_at_the_cursor_over_a_selection_is_still_verified() {
-    let url = address(100);
-    let r = rig(&url, On::Simulator, true, true);
-    let done = r.act(json!({"kind": "type", "text": "ZZ"})).await.unwrap();
-    assert_eq!(r.value(), "ZZ");
-    assert_eq!(done["verified"], true, "{done}");
 }

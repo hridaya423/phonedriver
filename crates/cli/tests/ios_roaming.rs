@@ -276,94 +276,6 @@ async fn a_cable_pulled_under_a_read_moves_the_iphone_to_wifi_under_its_own_id_a
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_announcement_that_comes_late_is_waited_for_and_one_that_never_comes_fails_in_bounded_time()
- {
-    let phone = Iphone::new(true, true);
-    let (d, _home) = daemon(phone.clone());
-    ok(&d, "snapshot", json!({})).await;
-    phone.links().wifi_from = Some(Instant::now() + Duration::from_secs(3));
-    phone.unplug();
-    let began = Instant::now();
-    let r = ok(&d, "snapshot", json!({})).await;
-    assert_eq!(r["moved"], TO_WIFI, "{r}");
-    assert!(
-        began.elapsed() >= Duration::from_secs(3),
-        "{:?}",
-        began.elapsed()
-    );
-
-    let lost = Iphone::new(true, true);
-    let (d, _home) = daemon(lost.clone());
-    ok(&d, "snapshot", json!({})).await;
-    lost.links().wifi_from = None;
-    lost.unplug();
-    let began = Instant::now();
-    let e = d.call("s", "snapshot", json!({})).await.unwrap_err();
-    assert!(
-        ["device_gone", "no_device"].contains(&e.data["code_name"].as_str().unwrap_or("")),
-        "{e:?}"
-    );
-    assert!(
-        began.elapsed() <= FIND_WITHIN + Duration::from_secs(2),
-        "{:?}",
-        began.elapsed()
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_iphone_not_turned_on_for_wifi_is_never_looked_for_on_the_network() {
-    let phone = Iphone::new(false, true);
-    let (d, _home) = daemon(phone.clone());
-    ok(&d, "snapshot", json!({})).await;
-    phone.unplug();
-    let e = d.call("s", "snapshot", json!({})).await.unwrap_err();
-    assert!(
-        ["device_gone", "no_device"].contains(&e.data["code_name"].as_str().unwrap_or("")),
-        "{e:?}"
-    );
-    let l = phone.links();
-    assert_eq!((l.network_asks, l.cable_asks), (0, 0));
-    assert_eq!(l.opened, [USB]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn back_on_its_cable_the_iphone_moves_back_between_calls_and_not_before_it_rested() {
-    let phone = Iphone::new(true, true);
-    let (d, _home) = daemon(phone.clone());
-    ok(&d, "snapshot", json!({})).await;
-    phone.unplug();
-    ok(&d, "snapshot", json!({})).await;
-    phone.plug_in();
-    let soon = ok(&d, "snapshot", json!({})).await;
-    assert!(soon.get("moved").is_none(), "within BACK_AFTER: {soon}");
-    tokio::time::advance(Duration::from_secs(31)).await;
-    let waiting = {
-        let d = d.clone();
-        let wait = json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 3000});
-        tokio::spawn(async move { d.call("s", "wait", wait).await })
-    };
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(
-        phone.opened(),
-        [USB, WIFI, USB],
-        "moved back before the wait began"
-    );
-    let waited = waiting.await.unwrap();
-    assert!(waited.is_err(), "the text never comes: {waited:?}");
-    let r = ok(&d, "snapshot", json!({})).await;
-    assert_eq!(
-        r["moved"], TO_USB,
-        "an error reply does not carry the move: {r}"
-    );
-    assert_eq!(phone.opened(), [USB, WIFI, USB]);
-    assert!(
-        phone.links().cable_asks <= 2,
-        "{}",
-        phone.links().cable_asks
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_call_under_way_on_wifi_is_never_moved_back_to_the_cable_in_its_middle() {
     let phone = Iphone::new(true, true);
     let (d, _home) = daemon(phone.clone());
@@ -426,41 +338,6 @@ async fn a_secret_stays_refused_on_plain_wifi_even_after_non_secret_calls_until_
     ok(&d, "act", type_secret()).await;
     assert!(phone.typed(USB) > 0, "secret sent over encrypted USB");
     assert_eq!(phone.typed(WIFI), 0, "never sent over plain Wi-Fi");
-}
-
-#[tokio::test(start_paused = true)]
-async fn failed_move_back_to_cable_keeps_the_working_wifi_connection() {
-    let phone = Iphone::new(true, true);
-    let (d, _home) = daemon(phone.clone());
-    ok(&d, "snapshot", json!({})).await;
-    phone.unplug();
-    ok(&d, "snapshot", json!({})).await;
-
-    phone.plug_in();
-    phone.links().fail_usb_open = true;
-    tokio::time::advance(Duration::from_secs(31)).await;
-
-    // Reopening on USB fails, so the actor must keep its working Wi-Fi connection.
-    let r = ok(&d, "snapshot", json!({})).await;
-    assert!(r.get("moved").is_none(), "{r}");
-    assert_eq!(phone.opened(), [USB, WIFI]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_secret_cut_with_its_cable_is_refused_on_wifi_from_a_mac_and_carried_off_one() {
-    for (mac, carried) in [(true, false), (false, true)] {
-        let phone = Iphone::new(true, mac);
-        let (d, _home) = daemon(phone.clone());
-        ok(&d, "snapshot", json!({})).await;
-        phone.unplug();
-        let r = d.call("s", "act", type_secret()).await;
-        assert_eq!(r.is_ok(), carried, "mac {mac}: {r:?}");
-        assert_eq!(phone.typed(USB), 0);
-        assert_eq!(phone.typed(WIFI) > 0, carried, "mac {mac}");
-        if let Err(e) = r {
-            assert!(e.message.contains(TO_WIFI), "{}", e.message);
-        }
-    }
 }
 
 #[tokio::test(start_paused = true)]

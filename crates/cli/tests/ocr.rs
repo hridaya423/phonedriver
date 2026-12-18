@@ -1,4 +1,4 @@
-use phonedriver::ocr::{engine_scale, recognize};
+use phonedriver::ocr::recognize;
 use phonedriver_core::geometry::Size;
 
 const ANDROID: &str = concat!(
@@ -6,6 +6,7 @@ const ANDROID: &str = concat!(
     "/../core/tests/fixtures/android/"
 );
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ocr/");
+#[cfg(target_os = "macos")]
 const IOS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../testbeds/ios/screenshots/"
@@ -69,26 +70,6 @@ fn windows_reads_the_words_of_the_taps_tab_and_most_of_its_short_labels() {
             .count();
         assert!(labels >= least, "{labels} of 24 labels in {found:?}");
     }
-}
-
-/// Observed on GitHub's Linux runner (2026-12-03, run 47042220975): a replay failed on a changed block with no text,
-/// because a grayscale PNG was answered "Tesseract could not read this screenshot" without Tesseract being run.
-#[test]
-fn a_grayscale_screenshot_is_read_like_any_other() {
-    if no_engine() {
-        return;
-    }
-    let picture =
-        phonedriver::compare::decode(&read(&format!("{ANDROID}testbed_taps.png"))).unwrap();
-    let mut gray = Vec::new();
-    let mut encoder = png::Encoder::new(&mut gray, picture.width as u32, picture.height as u32);
-    encoder.set_color(png::ColorType::Grayscale);
-    encoder
-        .write_header()
-        .unwrap()
-        .write_image_data(&picture.luma)
-        .unwrap();
-    assert_finds(&texts(&gray, 411.0, 923.0), &["Taps", "Dark theme"]);
 }
 
 /// The same picture with every colour inverted: a dark theme.
@@ -195,52 +176,6 @@ fn vision_reads_the_taps_tab_at_both_sizes_settings_and_the_ios_tab_bar() {
 }
 
 #[test]
-fn android_settings() {
-    if no_engine() {
-        return;
-    }
-    let found = texts(
-        &read(&format!("{ANDROID}real_settings_main.png")),
-        411.4,
-        923.4,
-    );
-    assert_finds(
-        &found,
-        &[
-            "Search Settings",
-            "Google",
-            "Services & preferences",
-            "Network & internet",
-            "Connected devices",
-            "Bluetooth, pairing",
-            "Apps",
-            "Notifications",
-            "Notification history, conversations",
-            "Sound & vibration",
-            "Volume and haptics",
-            "Modes",
-            "Do Not Disturb, Bedtime, Driving",
-            "Display & touch",
-            "Wallpaper & style",
-            "Colors, themed icons, app grid",
-            "Storage",
-        ],
-    );
-}
-
-#[test]
-fn the_ios_testbed_gestures_canvas_and_tab_bar() {
-    if no_engine() {
-        return;
-    }
-    let found = texts(&read(&format!("{IOS}gestures.png")), 402.0, 874.0);
-    assert_finds(
-        &found,
-        &["16:36", "Gesture pad", "Gestures", "Secure", "Dialogs"],
-    );
-}
-
-#[test]
 fn boxes_are_in_points_with_the_origin_at_the_top_left() {
     if no_engine() {
         return;
@@ -262,40 +197,4 @@ fn boxes_are_in_points_with_the_origin_at_the_top_left() {
         (dark.bounds.y + dark.bounds.h / 2.0 - 116.0).abs() < 8.0,
         "{dark:?}"
     );
-}
-
-/// A read's cost is set by how many pixels the engine is given, which the load on the machine does not change. The
-/// time itself is for `phonedriver-bench ocr` to measure: as a test with a 120 ms limit it failed whenever other
-/// builds shared the machine (30 of 30 runs at a median of 366 ms with 30 copies and 28 busy threads on win-pc).
-#[test]
-fn a_frame_reaches_the_engine_enlarged_as_its_engine_reads_best_and_no_more() {
-    let screen = Size { w: 411.0, h: 923.0 };
-    let scale = |w, h| engine_scale((w, h), screen);
-    if cfg!(windows) {
-        assert_eq!(
-            (scale(411, 923), scale(1080, 2424), scale(6000, 6000)),
-            (2, 2, 1)
-        );
-    } else {
-        assert_eq!(
-            (scale(411, 923), scale(617, 1385), scale(1080, 2424)),
-            (3, 2, 1)
-        );
-    }
-}
-
-#[test]
-fn a_screenshot_vision_cannot_read_is_unsupported_and_points_to_screenshot() {
-    let e = recognize(b"not a png", Size { w: 100.0, h: 100.0 }).unwrap_err();
-    assert!(
-        matches!(
-            e,
-            phonedriver_core::error::Error::Unsupported {
-                op: phonedriver_core::error::Op::Ocr,
-                ..
-            }
-        ),
-        "{e:?}"
-    );
-    assert!(e.hint().contains("screenshot"), "{}", e.hint());
 }

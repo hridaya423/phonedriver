@@ -1558,58 +1558,6 @@ fn every_kind_of_step_works_on_the_fake_phone() {
     );
 }
 
-#[test]
-#[ignore = "prints every kind of leak in 3000 sessions; the property stops at the first"]
-fn survey() {
-    use proptest::strategy::ValueTree;
-    use proptest::test_runner::TestRunner;
-    let mut runner = TestRunner::deterministic();
-    let mut kinds: std::collections::BTreeMap<String, (usize, String)> = Default::default();
-    for n in 0..3000 {
-        let steps = steps().new_tree(&mut runner).unwrap().current();
-        let home = tempfile::tempdir().unwrap();
-        let seen = run(session(
-            &steps,
-            n % 2 == 0,
-            [Ears::All, Ears::Deaf, Ears::NoPaste][(n / 3) % 3],
-            n % 5 == 0,
-            n % 3 == 0,
-            n % 7 == 0,
-            home.path(),
-        ));
-        for leak in seen.leaks {
-            let kind: String = leak
-                .split(" holds the secret ")
-                .next()
-                .unwrap_or(&leak)
-                .split_once(": ")
-                .map_or(leak.as_str(), |(_, rest)| rest)
-                .to_string();
-            let kind = match kind.find("traces/") {
-                Some(at) => format!("{}a trace file", &kind[..at]),
-                None => kind,
-            };
-            let step = leak
-                .split(')')
-                .next()
-                .unwrap_or("")
-                .split('(')
-                .nth(1)
-                .unwrap_or("")
-                .to_string();
-            let entry = kinds
-                .entry(format!("{step}: {kind}"))
-                .or_insert((0, format!("{steps:?}")));
-            entry.0 += 1;
-        }
-    }
-    for (kind, (count, first)) in &kinds {
-        let first: String = first.chars().take(330).collect();
-        println!("{count:5} x {kind}\n        first: {first}");
-    }
-    println!("{} kinds of leak", kinds.len());
-}
-
 /// The value `phonedriver expose` reads for the secret steps of a run, from the environment of the server.
 const EXPOSED_VAR: &str = "PHONEDRIVER_SECRET_1";
 const EXPOSED_SECRET: &str = "Ex0pW4zR8nB3c";

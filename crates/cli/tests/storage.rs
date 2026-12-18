@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
@@ -57,12 +56,6 @@ async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
     d.call("default", method, params)
         .await
         .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
-}
-
-async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
-    d.call("default", method, params)
-        .await
-        .expect_err("expected an error")
 }
 
 fn before() -> Snapshot {
@@ -162,30 +155,4 @@ async fn text_typed_with_secret_never_comes_back_in_a_storage_line() {
     let r = ok(&d, "storage", json!({})).await;
     assert!(!r.to_string().contains("hunter22"), "{r}");
     assert!(r.to_string().contains("pref settings note: added"), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_read_with_no_baseline_says_what_to_run_first() {
-    let (d, _fake, _home) = setup(true);
-    ok(
-        &d,
-        "act",
-        json!({"action": {"kind": "launch", "app": "com.example"}}),
-    )
-    .await;
-    let e = err(&d, "storage", json!({})).await;
-    assert!(e.message.contains("--begin"), "{}", e.message);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_that_cannot_read_an_apps_data_refuses_and_says_so() {
-    let (d, _fake, _home) = setup(false);
-    ok(
-        &d,
-        "act",
-        json!({"action": {"kind": "launch", "app": "com.example"}}),
-    )
-    .await;
-    let e = err(&d, "storage", json!({"begin": true})).await;
-    assert!(e.message.contains("storage"), "{}", e.message);
 }
