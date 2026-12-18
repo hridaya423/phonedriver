@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { ViewTransition } from "react";
+import { Analytics } from "@/components/Analytics";
 import { CopyEngine, FoldEngine, JumpEngine } from "@/components/Engines";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <CopyEngine />
         <FoldEngine />
         <JumpEngine />
+        <Analytics />
       </body>
     </html>
   );
