@@ -12,7 +12,7 @@ body:
     attributes:
       label: phonedriver version
       description: The output of `phonedriver --version`.
-      placeholder: phonedriver 0.1.7
+      placeholder: phonedriver 0.2.1
     validations:
       required: true
   - type: input
@@ -54,3 +54,8 @@ body:
     attributes:
       label: Anything else
       description: The last lines of `daemon.log` in phonedriver's home folder often show the cause. Read them before you paste them.
+  - type: input
+    id: heard
+    attributes:
+      label: How did you first hear about phonedriver?
+      description: Optional. For example a search engine, an AI answer (ChatGPT, Claude, Perplexity…), Reddit, a friend.

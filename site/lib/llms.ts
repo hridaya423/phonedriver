@@ -38,7 +38,7 @@ export function llmsTxt() {
     "- `npx -y phonedriver skill` prints the instructions an agent should read before it uses the tools. Read it first.",
     "- `snapshot` lists the screen as lines such as `@e4 button \"Save\"`. Act on a ref (`tap @e4`). Every action waits for the screen to settle and returns only the lines that changed, so do not sleep, poll or call `snapshot` after each action.",
     "- A tap on Pay, Buy now, Place order, Transfer or Delete account is held until the human approves it (CLI exit code 5). Do not work around it; ask the human.",
-    "- Exit codes: 0 done, 1 failed, 2 wrong command line, 3 a person must act on the device, 4 no matching device, 5 needs the human's approval.",
+    "- Exit codes: 0 done, 1 failed, 2 wrong command line, 3 a person must act on the device, 4 no matching device, 5 needs the human's approval, 6 an `assert` failed.",
     "- Text for a password or a one-time code goes through `type` with `secret`, never as a plain argument.",
     "- `phonedriver save run.steps` writes what the session did, and `phonedriver replay run.steps` does it again with no model. It stops at the first step that fails; `--screens <folder>` also stops at the first screen whose text changed.",
     "- On Android 13 and later, a device id that ends in `+a`, `+b` and so on gives each agent a hidden screen of its own on one phone. Two lanes cannot show the same app.",

@@ -88,11 +88,15 @@ export const FAQ_MORE = [
   ],
   [
     "What is the fastest way for an AI agent to control a phone?",
-    "Keeping a helper resident on the device instead of spawning `adb` per call. On an Android 17 emulator, phonedriver 0.2.0 reads a 1,000-row list in 8.3 ms vs. adb's 2,047.4 ms (at least 204x faster), takes a screenshot in 5.2 ms vs. 229.5 ms (44x) and types 100 chars in 106.0 ms vs. 3,040.4 ms (29x). Bare taps are closer (1.9x–3.6x). See [the benchmarks](/benchmarks/)."
+    "Keeping a helper resident on the device instead of spawning `adb` per call. On an Android 17 emulator, phonedriver 0.2.0 reads a 1,000-row list in 8.3 ms vs. adb's 2,047.4 ms (at least 204x faster), takes a screenshot in 5.2 ms vs. 229.5 ms (at least 35x) and types 100 chars in 106.0 ms vs. 3,040.4 ms (29x). Bare taps are closer (1.9x–3.6x). See [the benchmarks](/benchmarks/)."
   ],
   [
     "How is phonedriver different from mobile-mcp and phone-harness?",
     "mobile-mcp is an MCP server with cloud devices and opt-out telemetry; phone-harness runs agent-written Python over `adb` and macOS iPhone Mirroring. phonedriver keeps a resident Android helper, returns settled diffs after every action, holds payment taps for your approval, and sends zero telemetry. See [comparisons](/compare/)."
+  ],
+  [
+    "Why does Claude burn through my usage limit when it looks at my phone, and how do I make it cheaper?",
+    "Screenshots are the expensive part: every image the agent looks at stays in the conversation and is sent again on each later turn. phonedriver shows the screen as numbered text and answers each tap with only the lines that changed, so the agent rarely needs a screenshot. On nine real Android jobs with Claude Sonnet 5.5 (5 December 2026), phonedriver 0.2.0 used 1,226,236 tokens in total and mobile-mcp 1.0.21 used 3,328,365, 2.7x more; mobile-mcp's calls carried 30,121 tokens each against 8,457. See [the benchmarks](/benchmarks/#jobs)."
   ],
   [
     "Can the agent spend my money or delete things?",
@@ -214,6 +218,7 @@ export const FAQ_GROUPS: [string, string[]][] = [
       "What is the fastest way for an AI agent to control a phone?",
       "Why is uiautomator dump slow, and what is faster?",
       "How many tokens does it use?",
+      "Why does Claude burn through my usage limit when it looks at my phone, and how do I make it cheaper?",
       "What is the best MCP server for controlling a phone?",
     ],
   ],

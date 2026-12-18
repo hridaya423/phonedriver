@@ -62,7 +62,7 @@ const RACE: [string, string][] = [
   ["tap_diff", "Tap and see what changed"],
 ];
 
-const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "set", "checkpoint", "clipboard", "files", "shell", "setting", "logs", "network", "replay"];
+const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "set", "checkpoint", "clipboard", "shell", "setting", "logs", "network", "replay"];
 
 const LIVE = ["$ phonedriver live"];
 const SDK = [

@@ -21,3 +21,8 @@ body:
     attributes:
       label: Anything you measured
       description: Calls, seconds or tokens, with and without a workaround. Optional, and it moves an idea up the list.
+  - type: input
+    id: heard
+    attributes:
+      label: How did you first hear about phonedriver?
+      description: Optional. For example a search engine, an AI answer (ChatGPT, Claude, Perplexity…), Reddit, a friend.

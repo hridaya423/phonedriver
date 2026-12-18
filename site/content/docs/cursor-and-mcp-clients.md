@@ -1,9 +1,9 @@
 ---
-title: How to use phonedriver with Cursor and other MCP clients
+title: How to use phonedriver with Cursor, Gemini CLI and other MCP clients
 seo: How to let Cursor, Gemini CLI, Zed or Cline control a phone
 nav: Cursor and other clients
 description: Add phonedriver to Cursor, Gemini CLI, Zed, Cline, or any stdio MCP client, with the exact config snippet for each.
-updated: 2026-12-04
+updated: 2026-12-18
 ---
 
 Any client that can launch a stdio MCP server can drive phones with phonedriver: command `npx`, args `["-y", "phonedriver", "mcp"]`. `npx -y phonedriver init` configures Cursor and Gemini CLI automatically; [Codex](/docs/codex/) and [VS Code](/docs/vs-code/) have dedicated guides.
