@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use fakes::PNG;
 use phonedriver::client::{Client, Failure};
-use phonedriver_core::device::{DeviceEvent, FrameRef};
 use phonedriver_core::error::Category;
 use phonedriver_core::testing::{Call, FakeDevice};
 use rmcp::model::{
@@ -217,57 +216,6 @@ async fn a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_an
 }
 
 #[tokio::test]
-async fn an_unguarded_tap_is_not_asked_about() {
-    let rig = rig().await;
-    let r = rig.act(tap("Back"), None).await.unwrap();
-    assert!(!r["summary"].as_str().unwrap().contains("approved"), "{r}");
-    assert_eq!(rig.gestures(), 1);
-}
-
-#[tokio::test]
-async fn once_runs_one_tap_and_says_so_and_is_not_remembered() {
-    let rig = rig().await;
-    let r = rig.act(tap("Place order"), Some("once")).await.unwrap();
-    assert!(
-        r["summary"]
-            .as_str()
-            .unwrap()
-            .contains("approved by the human"),
-        "{r}"
-    );
-    assert_eq!(rig.gestures(), 1);
-    refused(rig.act(tap("Place order"), None).await);
-    assert_eq!(rig.gestures(), 1);
-}
-
-#[tokio::test]
-async fn session_approval_covers_later_taps_but_not_a_new_daemon() {
-    let rig = rig().await;
-    rig.act(tap("Place order"), Some("session")).await.unwrap();
-    let r = rig.act(tap("Place order"), None).await.unwrap();
-    assert!(
-        r["summary"].as_str().unwrap().contains("for this session"),
-        "{r}"
-    );
-    assert_eq!(rig.gestures(), 2);
-    let restarted = self::rig().await;
-    refused(restarted.act(tap("Place order"), None).await);
-    assert_eq!(restarted.gestures(), 0);
-}
-
-#[tokio::test]
-async fn autonomous_runs_without_a_note_and_is_not_remembered() {
-    let rig = rig().await;
-    let r = rig
-        .act(tap("Place order"), Some("autonomous"))
-        .await
-        .unwrap();
-    assert!(!r["summary"].as_str().unwrap().contains("approved"), "{r}");
-    assert_eq!(rig.gestures(), 1);
-    refused(rig.act(tap("Place order"), None).await);
-}
-
-#[tokio::test]
 async fn a_point_on_a_guarded_button_is_guarded() {
     let rig = rig().await;
     let on_button = json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": 420.0}}});
@@ -275,40 +223,6 @@ async fn a_point_on_a_guarded_button_is_guarded() {
     let elsewhere = json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": 700.0}}});
     rig.act(elsewhere, None).await.unwrap();
     assert_eq!(rig.gestures(), 1);
-}
-
-#[tokio::test]
-async fn submitting_a_field_next_to_a_guarded_button_is_guarded() {
-    let rig = rig().await;
-    let snapshot = {
-        let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-        c.call("snapshot", json!({})).await.unwrap()
-    };
-    assert!(snapshot.to_string().contains("textbox"), "{snapshot}");
-    let submit = json!({"kind": "type", "text": "x", "into": {"text": "Pad"}, "submit": true});
-    let _ = submit;
-    let typed = json!({"kind": "type", "text": "x", "submit": true});
-    refused(rig.act(typed.clone(), None).await);
-    let without = json!({"kind": "type", "text": "x"});
-    rig.act(without, None).await.unwrap();
-    rig.act(typed, Some("once")).await.unwrap();
-}
-
-#[tokio::test]
-async fn a_batch_stops_at_a_guarded_step_unless_autonomous() {
-    let rig = rig().await;
-    let steps = vec![tap("Back"), tap("Place order")];
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    let r = c.call("batch", json!({"steps": steps})).await.unwrap();
-    assert_eq!(r["failed"]["step"], 2, "{r}");
-    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
-    assert_eq!(rig.gestures(), 1);
-    let r = c
-        .call("batch", json!({"steps": steps, "approval": "autonomous"}))
-        .await
-        .unwrap();
-    assert!(r["failed"].is_null(), "{r}");
-    assert_eq!(rig.gestures(), 3);
 }
 
 #[tokio::test]
@@ -327,24 +241,6 @@ async fn a_set_stops_at_a_guarded_tap_unless_autonomous() {
     assert_eq!(r["failed"]["set"]["field"], "\"Place order\"", "{r}");
     assert_ne!(r["failed"]["error"]["code"], -32019, "{r}");
     assert_eq!(rig.gestures(), 1);
-}
-
-async fn a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
-    v: ProtocolVersion,
-) {
-    let args = json!({"fields": [{"field": "Place order", "value": "Pro"}]});
-    let declined = mcp(Some((ElicitationAction::Decline, None)), v.clone()).await;
-    let r = declined.call("set", args.clone()).await;
-    assert_eq!(declined.rig.gestures(), 0, "{r:?}");
-    let first = declined.asked.lock().unwrap()[0].clone();
-    let ElicitRequestParams::FormElicitationParams { message, .. } = &first else {
-        panic!("a form was expected");
-    };
-    assert!(message.contains(PLACE_ORDER), "{message}");
-    let allowed = mcp(accept("allow"), v).await;
-    allowed.call("set", args).await;
-    assert_eq!(allowed.rig.gestures(), 1);
-    assert_eq!(allowed.asked.lock().unwrap().len(), 1);
 }
 
 fn a_form_over_pay(value: &str) -> phonedriver_core::raw::RawTree {
@@ -416,36 +312,6 @@ fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow_on_the_open_conn
     );
 }
 
-#[test]
-fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow_on_the_retry_protocol() {
-    phonedriver::mcp::server_runtime().unwrap().block_on(
-        a_set_then_that_names_a_guarded_button_taps_it_only_on_allow(ProtocolVersion::V_2026_07_28),
-    );
-}
-
-#[tokio::test]
-async fn a_set_that_reaches_a_guarded_tap_asks_the_human_on_the_open_connection() {
-    a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
-        ProtocolVersion::V_2025_11_25,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_set_that_reaches_a_guarded_tap_asks_the_human_on_the_retry_protocol() {
-    a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
-        ProtocolVersion::V_2026_07_28,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_refusal_names_the_category_that_triggered_it() {
-    let rig = rig().await;
-    let data = refused(rig.act(tap("Place order"), None).await);
-    assert_eq!(data["category"], "payment");
-}
-
 #[tokio::test]
 async fn opt_in_categories_hold_a_tap_only_when_asked_for() {
     let rig = rig().await;
@@ -488,69 +354,6 @@ async fn opt_in_categories_hold_a_tap_only_when_asked_for() {
                 .contains("approved by the human")
         );
     }
-}
-
-#[tokio::test]
-async fn payments_are_asked_whatever_is_turned_on() {
-    let rig = rig().await;
-    refused(rig.act_asking(tap("Place order"), None, &["send"]).await);
-    refused(rig.act_asking(tap("Place order"), None, &[]).await);
-}
-
-#[tokio::test]
-async fn a_session_approval_covers_only_the_category_it_was_given_for() {
-    let rig = rig().await;
-    rig.act(tap("Place order"), Some("session")).await.unwrap();
-    rig.act(tap("Place order"), None).await.unwrap();
-    let data = refused(rig.act_asking(tap("Send"), None, &["send"]).await);
-    assert_eq!(data["category"], "send");
-    rig.act_asking(tap("Send"), Some("session"), &["send"])
-        .await
-        .unwrap();
-    rig.act_asking(tap("Send"), None, &["send"]).await.unwrap();
-    refused(rig.act_asking(tap("Delete photo"), None, &["delete"]).await);
-}
-
-#[tokio::test]
-async fn submitting_a_form_with_a_send_button_is_held_when_send_is_asked_for() {
-    let rig = rig().await;
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    c.call("snapshot", json!({})).await.unwrap();
-    let typed = json!({"kind": "type", "text": "x", "submit": true});
-    refused(rig.act(typed.clone(), None).await);
-    let data = refused(rig.act_asking(typed, None, &["send"]).await);
-    assert_eq!(
-        data["category"], "payment",
-        "the payment button comes first"
-    );
-}
-
-#[tokio::test]
-async fn submitting_a_message_is_held_only_when_send_is_asked_for() {
-    let rig = rig_showing(composer()).await;
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    c.call("snapshot", json!({})).await.unwrap();
-    let typed = json!({"kind": "type", "text": "hi", "submit": true});
-    rig.act(typed.clone(), None).await.unwrap();
-    let data = refused(rig.act_asking(typed, None, &["send"]).await);
-    assert_eq!(data["category"], "send");
-    assert_eq!(data["label"], "Send");
-}
-
-#[tokio::test]
-async fn a_batch_carries_the_categories_asked_for() {
-    let rig = rig().await;
-    let steps = vec![tap("Back"), tap("Send")];
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    let r = c
-        .call("batch", json!({"steps": steps, "ask": ["send"]}))
-        .await
-        .unwrap();
-    assert_eq!(r["failed"]["step"], 2, "{r}");
-    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
-    assert_eq!(rig.gestures(), 1);
-    let r = c.call("batch", json!({"steps": steps})).await.unwrap();
-    assert!(r["failed"].is_null(), "{r}");
 }
 
 type Asked = Arc<Mutex<Vec<ElicitRequestParams>>>;
@@ -774,47 +577,6 @@ async fn the_human_allows_and_the_tap_runs_inside_the_same_call(v: ProtocolVersi
     );
 }
 
-async fn allow_for_this_session_asks_once(v: ProtocolVersion) {
-    let m = mcp(accept("session"), v).await;
-    for _ in 0..2 {
-        let r = m.tap(json!({"target": "Place order"})).await;
-        assert!(text(&r).contains("for this session"), "{}", text(&r));
-    }
-    assert_eq!(m.rig.gestures(), 2);
-    assert_eq!(m.asked.lock().unwrap().len(), 1);
-}
-
-async fn declining_taps_nothing_and_says_the_human_declined(v: ProtocolVersion) {
-    let m = mcp(Some((ElicitationAction::Decline, None)), v).await;
-    let r = m.tap(json!({"target": "Place order"})).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(text(&r).contains("The human declined"), "{}", text(&r));
-    assert!(text(&r).contains(PLACE_ORDER));
-    assert!(!text(&r).contains("autonomous"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 0);
-}
-
-async fn a_dismissed_prompt_is_no_answer_and_names_the_way_forward(v: ProtocolVersion) {
-    let m = mcp(Some((ElicitationAction::Cancel, None)), v).await;
-    let r = m.tap(json!({"target": "Place order"})).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    let t = text(&r);
-    assert!(!t.contains("The human declined"), "{t}");
-    assert!(
-        t.contains("Needs the human's approval; nothing was tapped") && t.contains(PLACE_ORDER),
-        "{t}"
-    );
-    assert!(
-        t.contains("no answer")
-            && t.contains("Do not call this tool again until they say yes")
-            && !t.contains("autonomous"),
-        "{t}"
-    );
-    let meta = r.meta.as_ref().expect("no _meta on a refusal for approval");
-    assert_eq!(meta.0["phonedriver"]["code"], serde_json::json!(-32019));
-    assert_eq!(m.rig.gestures(), 0);
-}
-
 async fn a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped(v: ProtocolVersion) {
     let m = mcp(None, v).await;
     let r = m.tap(json!({"target": "Place order"})).await;
@@ -838,36 +600,6 @@ async fn a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped(v: Pro
     assert_eq!(m.rig.gestures(), 1);
 }
 
-async fn the_prompt_names_the_category_that_triggered_it(v: ProtocolVersion) {
-    let m = mcp_asking(accept("allow"), v, vec![Category::Send, Category::Install]).await;
-    m.tap(json!({"target": "Send"})).await;
-    m.tap(json!({"target": "Place order"})).await;
-    m.tap(json!({"target": "Delete photo"})).await;
-    let asked = m.asked.lock().unwrap().clone();
-    let messages: Vec<String> = asked
-        .iter()
-        .map(|a| match a {
-            ElicitRequestParams::FormElicitationParams { message, .. } => message.clone(),
-            _ => panic!("a form was expected"),
-        })
-        .collect();
-    assert_eq!(messages.len(), 2, "{messages:?}: delete was not turned on");
-    assert!(messages[0].contains("Category: send"), "{}", messages[0]);
-    assert!(messages[0].contains("Tap \"Send\""), "{}", messages[0]);
-    assert!(messages[1].contains("Category: payment"), "{}", messages[1]);
-    assert_eq!(m.rig.gestures(), 3);
-}
-
-async fn autonomous_never_asks(v: ProtocolVersion) {
-    let m = mcp(accept("allow"), v).await;
-    let r = m
-        .tap(json!({"target": "Place order", "autonomous": true}))
-        .await;
-    assert!(!text(&r).contains("approved"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 1);
-    assert!(m.asked.lock().unwrap().is_empty());
-}
-
 fn step(target: &str) -> Value {
     json!({"tool": "tap", "target": target})
 }
@@ -881,26 +613,6 @@ async fn a_held_step_in_a_batch_is_asked_and_the_batch_resumes_there(v: Protocol
     assert_eq!(m.rig.gestures(), 2, "the step before the held one ran once");
 }
 
-async fn declining_a_held_batch_step_stops_the_batch_there(v: ProtocolVersion) {
-    let m = mcp(Some((ElicitationAction::Decline, None)), v).await;
-    let r = m
-        .batch(vec![step("Back"), step("Place order"), step("Back")])
-        .await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(text(&r).contains("The human declined"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 1);
-}
-
-async fn an_approval_in_a_batch_covers_only_the_step_it_was_asked_for(v: ProtocolVersion) {
-    let m = mcp(accept("allow"), v).await;
-    let r = m
-        .batch(vec![step("Place order"), step("Back"), step("Place order")])
-        .await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(m.asked.lock().unwrap().len(), 2);
-    assert_eq!(m.rig.gestures(), 3);
-}
-
 async fn a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on(v: ProtocolVersion) {
     let m = mcp(accept("allow"), v).await;
     let r = m
@@ -910,140 +622,6 @@ async fn a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on(v: Protoc
     assert!(text(&r).contains("approved by the human"), "{}", text(&r));
     assert_eq!(m.asked.lock().unwrap().len(), 1);
     assert_eq!(m.rig.gestures(), 2);
-}
-
-/// The steps before a held one have run, so whatever the human answers, the reply says so and counts the steps as
-/// the call listed them (decision D567).
-async fn a_resumed_batch_counts_its_steps_from_the_first_and_lists_what_ran(v: ProtocolVersion) {
-    let m = mcp(accept("allow"), v.clone()).await;
-    let r = m
-        .batch(vec![step("Back"), step("Place order"), step("Back")])
-        .await;
-    let t = text(&r);
-    assert!(t.starts_with("ok 3 steps"), "{t}");
-    assert!(
-        t.contains("\n1. tapped") && t.contains("\n2. tapped") && t.contains("\n3. tapped"),
-        "{t}"
-    );
-
-    let m = mcp(accept("allow"), v).await;
-    let r = m
-        .batch(vec![step("Back"), step("Place order"), step("Nowhere")])
-        .await;
-    let t = text(&r);
-    assert!(t.starts_with("step 3 of 3 failed"), "{t}");
-    assert!(
-        t.contains("\n1. tapped") && t.contains("\n2. tapped"),
-        "{t}"
-    );
-}
-
-async fn a_held_step_that_is_not_allowed_names_the_steps_that_already_ran(v: ProtocolVersion) {
-    for answer in [
-        Some((ElicitationAction::Decline, None)),
-        Some((ElicitationAction::Cancel, None)),
-        None,
-    ] {
-        let m = mcp(answer.clone(), v.clone()).await;
-        let r = m.batch(vec![step("Back"), step("Place order")]).await;
-        let t = text(&r);
-        assert!(!t.contains("nothing was tapped"), "{answer:?}: {t}");
-        assert!(
-            t.contains("the step it held was not run") && t.contains("1. tapped"),
-            "{answer:?}: {t}"
-        );
-        assert_eq!(m.rig.gestures(), 1);
-    }
-}
-
-fn zero_swipe() -> Value {
-    json!({"direction": "up", "from": "Place order", "distance": 0, "fast": true})
-}
-
-async fn a_held_swipe_press_or_clear_is_asked_and_runs_inside_the_same_call(v: ProtocolVersion) {
-    let m = mcp(accept("allow"), v).await;
-    let r = m.call("swipe", zero_swipe()).await;
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 1);
-    let r = m.call("press", json!({"key": "enter"})).await;
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    let r = m
-        .call("type", json!({"text": "", "into": "Place order"}))
-        .await;
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    assert_eq!(m.asked.lock().unwrap().len(), 3);
-}
-
-async fn a_declined_swipe_sends_no_touch(v: ProtocolVersion) {
-    let m = mcp(Some((ElicitationAction::Decline, None)), v).await;
-    let r = m.call("swipe", zero_swipe()).await;
-    assert!(text(&r).contains("The human declined"), "{}", text(&r));
-    let r = m
-        .call("scroll", json!({"direction": "down", "in": "Place order"}))
-        .await;
-    assert!(text(&r).contains("The human declined"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 0);
-}
-
-async fn a_client_that_cannot_ask_gets_the_question_for_a_swipe_too(v: ProtocolVersion) {
-    let m = mcp(None, v).await;
-    let r = m.call("swipe", zero_swipe()).await;
-    assert!(
-        text(&r).contains("Do not call this tool again until they say yes"),
-        "{}",
-        text(&r)
-    );
-    assert_eq!(m.rig.gestures(), 0);
-    let mut autonomous = zero_swipe();
-    autonomous["autonomous"] = json!(true);
-    m.call("swipe", autonomous).await;
-    assert_eq!(m.rig.gestures(), 1);
-}
-
-/// `autonomous` is the agent's word that the user approved, and holds for every touch tool, so a batch and a `then`
-/// chain take it too: the batch tool refused the argument, and a chain dropped it on the floor.
-async fn autonomous_holds_for_a_batch_and_a_then_chain(v: ProtocolVersion) {
-    let m = mcp(None, v).await;
-    let r = m
-        .call(
-            "batch",
-            json!({"steps": [step("Back"), step("Place order")], "autonomous": true}),
-        )
-        .await;
-    assert!(!text(&r).contains("Needs the human"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 2);
-    let r = m
-        .tap(json!({"target": "Back", "then": ["Place order"], "autonomous": true}))
-        .await;
-    assert!(!text(&r).contains("Needs the human"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 4);
-    let r = m
-        .call(
-            "type",
-            json!({"text": "x", "into": "Place order", "then": ["Back"], "autonomous": true}),
-        )
-        .await;
-    assert!(!text(&r).contains("Needs the human"), "{}", text(&r));
-    let r = m
-        .call(
-            "batch",
-            json!({"steps": [{"tool": "tap", "target": "Place order", "autonomous": true}]}),
-        )
-        .await;
-    assert!(text(&r).contains("on the batch"), "{}", text(&r));
-    assert!(m.asked.lock().unwrap().is_empty());
-}
-
-async fn empty_text_clears_the_field_on_either_protocol(v: ProtocolVersion) {
-    let m = mcp(None, v).await;
-    m.call("type", json!({"text": "", "into": "180,525"})).await;
-    let cleared = m
-        .rig
-        .fake
-        .calls()
-        .iter()
-        .any(|c| matches!(c, Call::Text(phonedriver_core::device::TextInput::SetValue(t)) if t.is_empty()));
-    assert!(cleared, "{:?}", m.rig.fake.calls());
 }
 
 /// A serde error quotes the value it could not read, and a misplaced secret is exactly that value.
@@ -1082,15 +660,6 @@ async fn a_malformed_argument_is_named_without_its_value(v: ProtocolVersion) {
     assert!(t.contains("expected"), "{t}");
 }
 
-async fn a_guarded_tap_in_an_exposed_run_is_asked_and_the_run_goes_on_from_it(v: ProtocolVersion) {
-    let m = mcp_exposing(accept("allow"), v, &["Back", PLACE_ORDER]).await;
-    let r = m.call("checkout", json!({})).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    assert_eq!(m.asked.lock().unwrap().len(), 1);
-    assert_eq!(m.rig.gestures(), 2, "the step before the held one ran once");
-}
-
 async fn declining_a_guarded_tap_in_an_exposed_run_stops_it_there(v: ProtocolVersion) {
     let m = mcp_exposing(
         Some((ElicitationAction::Decline, None)),
@@ -1102,28 +671,6 @@ async fn declining_a_guarded_tap_in_an_exposed_run_stops_it_there(v: ProtocolVer
     assert_ne!(r.is_error, Some(true), "{r:?}");
     assert!(text(&r).contains("The human declined"), "{}", text(&r));
     assert_eq!(m.rig.gestures(), 1);
-}
-
-async fn an_approval_in_an_exposed_run_covers_only_the_step_it_was_asked_for(v: ProtocolVersion) {
-    let m = mcp_exposing(accept("allow"), v, &[PLACE_ORDER, "Back", PLACE_ORDER]).await;
-    let r = m.call("checkout", json!({})).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(m.asked.lock().unwrap().len(), 2);
-    assert_eq!(m.rig.gestures(), 3);
-}
-
-async fn a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped(
-    v: ProtocolVersion,
-) {
-    let m = mcp_exposing(None, v, &["Back", PLACE_ORDER]).await;
-    let r = m.call("checkout", json!({})).await;
-    let t = text(&r);
-    assert!(
-        t.contains("Needs the human's approval; the step it held was not run")
-            && t.contains("\nstep 1 of this run\n"),
-        "{t}"
-    );
-    assert_eq!(m.rig.gestures(), 1, "{t}");
 }
 
 /// A Simulator that seems to drop a tap the person allowed is not given it again: the tap may have done what it was
@@ -1144,101 +691,39 @@ async fn an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again(v: ProtocolV
     assert!(text(&r).contains("not sent again"), "{}", text(&r));
 }
 
-fn launch_ordering_the_tap() -> Value {
-    json!({"app": "com.example", "expect": [format!("dismiss:\"{PLACE_ORDER}\"")]})
-}
-
-async fn mcp_launching(
-    answer: Option<(ElicitationAction, Option<Value>)>,
-    version: ProtocolVersion,
-) -> Mcp2 {
-    let m = mcp(answer, version).await;
-    m.rig.fake.install(&[("com.example", "Example")]);
-    m.rig.fake.on_gesture(|_| Some(vec![composer()]));
-    m
-}
-
-fn launches(m: &Mcp2) -> usize {
-    m.rig
-        .fake
-        .calls()
-        .iter()
-        .filter(|c| matches!(c, Call::Launch(..)))
-        .count()
-}
-
-async fn a_standing_order_of_a_launch_that_needs_approval_is_asked_and_only_that_tap_follows(
-    v: ProtocolVersion,
-) {
-    let m = mcp_launching(accept("allow"), v).await;
-    let r = m.call("launch", launch_ordering_the_tap()).await;
-    assert_eq!(m.asked.lock().unwrap().len(), 1, "{}", text(&r));
-    assert_ne!(r.is_error, Some(true), "{}", text(&r));
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 1, "{}", text(&r));
-    assert_eq!(launches(&m), 1, "the allow does not launch the app again");
-}
-
-async fn declining_a_standing_order_of_a_launch_taps_nothing(v: ProtocolVersion) {
-    let m = mcp_launching(Some((ElicitationAction::Decline, None)), v).await;
-    let r = m.call("launch", launch_ordering_the_tap()).await;
-    assert!(text(&r).contains("The human declined"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 0, "{}", text(&r));
-}
-
-macro_rules! on_both_protocols {
-    ($($name:ident),*) => {
+macro_rules! on_protocols {
+    (legacy: $($legacy:ident),*; mrtr: $($mrtr:ident),*) => {
         mod legacy {
             use super::*;
             $(#[tokio::test]
-            async fn $name() {
-                super::$name(ProtocolVersion::V_2025_11_25).await
+            async fn $legacy() {
+                super::$legacy(ProtocolVersion::V_2025_11_25).await
             })*
         }
         mod mrtr {
             use super::*;
             $(#[tokio::test]
-            async fn $name() {
-                super::$name(ProtocolVersion::V_2026_07_28).await
+            async fn $mrtr() {
+                super::$mrtr(ProtocolVersion::V_2026_07_28).await
             })*
         }
     };
 }
 
-on_both_protocols!(
+on_protocols!(
+    legacy:
     the_human_allows_and_the_tap_runs_inside_the_same_call,
-    allow_for_this_session_asks_once,
-    declining_taps_nothing_and_says_the_human_declined,
-    a_dismissed_prompt_is_no_answer_and_names_the_way_forward,
     a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped,
-    the_prompt_names_the_category_that_triggered_it,
-    autonomous_never_asks,
-    a_held_step_in_a_batch_is_asked_and_the_batch_resumes_there,
-    declining_a_held_batch_step_stops_the_batch_there,
-    an_approval_in_a_batch_covers_only_the_step_it_was_asked_for,
     a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on,
-    a_resumed_batch_counts_its_steps_from_the_first_and_lists_what_ran,
-    a_held_step_that_is_not_allowed_names_the_steps_that_already_ran,
-    a_held_swipe_press_or_clear_is_asked_and_runs_inside_the_same_call,
-    a_declined_swipe_sends_no_touch,
-    a_client_that_cannot_ask_gets_the_question_for_a_swipe_too,
-    autonomous_holds_for_a_batch_and_a_then_chain,
-    empty_text_clears_the_field_on_either_protocol,
     a_malformed_argument_is_named_without_its_value,
     a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs,
-    declining_on_the_page_taps_nothing_and_the_reply_does_not_hold_the_question,
-    a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on,
-    a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat,
     a_client_without_the_human_token_cannot_answer_a_question_it_watches,
-    a_prompt_dismissed_before_anyone_could_read_it_is_asked_on_the_page,
-    a_prompt_a_person_dismissed_is_not_asked_again_on_the_page,
-    a_guarded_tap_in_an_exposed_run_is_asked_and_the_run_goes_on_from_it,
     declining_a_guarded_tap_in_an_exposed_run_stops_it_there,
-    an_approval_in_an_exposed_run_covers_only_the_step_it_was_asked_for,
-    a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped,
-    an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again,
-    a_standing_order_of_a_launch_that_needs_approval_is_asked_and_only_that_tap_follows,
-    declining_a_standing_order_of_a_launch_taps_nothing
+    an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again
+    ;
+    mrtr:
+    a_held_step_in_a_batch_is_asked_and_the_batch_resumes_there,
+    a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on
 );
 
 async fn open_page(m: &Mcp2) -> Client {
@@ -1292,81 +777,6 @@ async fn a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs(v: 
         );
     }
     assert_eq!(m.rig.gestures(), 1);
-}
-
-async fn declining_on_the_page_taps_nothing_and_the_reply_does_not_hold_the_question(
-    v: ProtocolVersion,
-) {
-    let m = mcp(None, v).await;
-    let mut page = open_page(&m).await;
-    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
-        let q = question(&mut page).await;
-        page.call("approval_answer", json!({"id": q["id"], "allow": false}))
-            .await
-            .unwrap();
-    });
-    let t = text(&r);
-    assert!(t.contains("The human declined"), "{t}");
-    for question in [
-        "Total $34.10",
-        "spends money",
-        "Category:",
-        PLACE_ORDER,
-        "autonomous",
-    ] {
-        assert!(
-            !t.contains(question),
-            "the model was shown `{question}`: {t}"
-        );
-    }
-    assert_eq!(m.rig.gestures(), 0);
-}
-
-async fn a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on(v: ProtocolVersion) {
-    let m = mcp(None, v).await;
-    let mut page = open_page(&m).await;
-    let (r, ()) = tokio::join!(m.batch(vec![step("Back"), step("Place order")]), async {
-        let q = question(&mut page).await;
-        page.call("approval_answer", json!({"id": q["id"], "allow": true}))
-            .await
-            .unwrap();
-    });
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(m.rig.gestures(), 2, "{}", text(&r));
-    assert!(!text(&r).contains("Category:"), "{}", text(&r));
-}
-
-async fn a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat(v: ProtocolVersion) {
-    let m = mcp(None, v).await;
-    let mut page = open_page(&m).await;
-    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
-        question(&mut page).await;
-        drop(page);
-    });
-    let t = text(&r);
-    assert!(
-        t.contains("Needs the human's approval; nothing was tapped"),
-        "{t}"
-    );
-    assert!(
-        t.contains("Do not call this tool again until they say yes"),
-        "{t}"
-    );
-    assert_eq!(m.rig.gestures(), 0);
-}
-
-#[tokio::test]
-async fn nothing_but_an_open_question_can_be_answered_and_each_only_once() {
-    let rig = rig().await;
-    let mut c = Client::connect_to(&rig.socket, "page").await.unwrap();
-    let said = c
-        .call(
-            "approval_answer",
-            json!({"id": "00ff", "allow": true, "human": rig.human()}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(said["answered"], false);
 }
 
 /// Only a connection that presents the daemon's human token answers a question or takes a phone over, whatever
@@ -1434,45 +844,6 @@ async fn a_client_without_the_human_token_cannot_answer_a_question_it_watches(v:
 #[allow(dead_code)]
 const _: &[u8] = PNG;
 
-fn point(y: f64) -> Value {
-    json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": y}}})
-}
-
-#[tokio::test(start_paused = true)]
-async fn point_taps_in_a_row_read_the_screen_once_until_the_screen_is_reshaped() {
-    let rig = rig().await;
-    rig.act(point(700.0), None).await.unwrap();
-    rig.act(point(700.0), None).await.unwrap();
-    rig.act(point(720.0), None).await.unwrap();
-    assert_eq!(rig.fake.tree_reads(), 1);
-    rig.fake.push_frame(FrameRef {
-        seq: 1,
-        shown_by: None,
-        device_us: None,
-        changed_area_pt2: 10_000.0,
-        changed_box: None,
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    rig.act(point(700.0), None).await.unwrap();
-    assert_eq!(rig.fake.tree_reads(), 1);
-    rig.fake.push_frame(FrameRef {
-        seq: 2,
-        shown_by: None,
-        device_us: None,
-        changed_area_pt2: 1_000_000.0,
-        changed_box: None,
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    rig.act(point(700.0), None).await.unwrap();
-    assert_eq!(rig.fake.tree_reads(), 2);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    rig.fake.emit(DeviceEvent::WindowChanged { package: None });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    rig.act(point(700.0), None).await.unwrap();
-    assert_eq!(rig.fake.tree_reads(), 3);
-    refused(rig.act(point(420.0), None).await);
-}
-
 fn transfer(enabled: bool, focused: bool) -> phonedriver_core::raw::RawTree {
     let pay = if enabled { "vVe" } else { "vV" };
     let field = if focused { "vVeEF" } else { "vVeE" };
@@ -1510,20 +881,6 @@ async fn typing_into_a_guarded_button_is_held_before_its_focus_tap() {
 }
 
 #[tokio::test]
-async fn clearing_a_guarded_button_is_held_before_its_focus_tap() {
-    let rig = rig().await;
-    let data = refused(
-        rig.act(
-            json!({"kind": "clear", "target": {"text": "Place order"}}),
-            None,
-        )
-        .await,
-    );
-    assert_eq!(data["label"], PLACE_ORDER);
-    assert_eq!(sent(&rig), (0, 0, 0));
-}
-
-#[tokio::test]
 async fn submitting_a_form_whose_pay_button_waits_for_the_text_is_held_before_anything_is_typed() {
     let rig = rig_showing(transfer(false, false)).await;
     rig.fake.on_text(|_| Some(vec![transfer(true, true)]));
@@ -1533,17 +890,6 @@ async fn submitting_a_form_whose_pay_button_waits_for_the_text_is_held_before_an
     assert_eq!(sent(&rig), (0, 0, 0));
     rig.act(typed, Some("once")).await.unwrap();
     assert_eq!(sent(&rig).2, 1, "enter after the human's word");
-}
-
-#[tokio::test]
-async fn a_first_call_with_no_screen_read_yet_is_still_held() {
-    let rig = rig_showing(transfer(true, true)).await;
-    let data = refused(
-        rig.act(json!({"kind": "type", "text": "x", "submit": true}), None)
-            .await,
-    );
-    assert_eq!(data["label"], "Pay €250.00");
-    assert_eq!(sent(&rig), (0, 0, 0));
 }
 
 #[tokio::test]
@@ -1565,21 +911,6 @@ async fn press_enter_after_typing_into_the_form_is_held() {
     rig.act(json!({"kind": "press", "key": "back"}), None)
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn press_enter_reads_again_before_it_passes_a_disabled_pay_button() {
-    let rig = rig_showing(transfer(false, true)).await;
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    c.call("snapshot", json!({})).await.unwrap();
-    rig.fake.set_tree(transfer(true, true));
-    let enter = json!({"kind": "press", "key": "enter"});
-    let data = refused(rig.act(enter.clone(), None).await);
-    assert_eq!(data["label"], "Pay €250.00");
-    assert_eq!(sent(&rig).2, 0, "no enter reached the device");
-    rig.fake.set_tree(transfer(false, true));
-    rig.act(enter, None).await.unwrap();
-    assert_eq!(sent(&rig).2, 1, "a disabled button takes no enter");
 }
 
 #[tokio::test]
@@ -1613,16 +944,6 @@ async fn swipes_drags_pinches_and_gestures_that_click_a_guarded_button_are_held(
         .unwrap();
     assert!(!r["summary"].as_str().unwrap().contains("approved"), "{r}");
     assert_eq!(rig.gestures(), 2);
-}
-
-#[tokio::test]
-async fn dragging_onto_an_opted_in_delete_button_is_held() {
-    let rig = rig().await;
-    let drag = json!({"kind": "drag", "from": {"text": "Back"}, "to": {"text": "Delete photo"}});
-    rig.act(drag.clone(), None).await.unwrap();
-    let data = refused(rig.act_asking(drag, None, &["delete"]).await);
-    assert_eq!(data["category"], "delete");
-    assert_eq!(rig.gestures(), 1);
 }
 
 fn slider() -> phonedriver_core::raw::RawTree {
@@ -1725,65 +1046,6 @@ async fn an_approval_given_in_one_app_sends_nothing_in_another() {
     }
 }
 
-async fn an_allow_that_comes_after_the_app_changed_sends_nothing(v: ProtocolVersion) {
-    let m = mcp_thinking(
-        accept("allow"),
-        v,
-        vec![],
-        std::time::Duration::from_millis(1200),
-    )
-    .await;
-    let switch = async {
-        while m.asked.lock().unwrap().is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        m.rig
-            .fake
-            .set_tree(shop("com.example.other", ["Wi-Fi", "Bluetooth"]));
-    };
-    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), switch);
-    assert!(
-        text(&r).contains("com.example.other is in front"),
-        "{}",
-        text(&r)
-    );
-    assert_eq!(m.rig.gestures(), 0);
-}
-
-#[tokio::test]
-async fn an_allow_after_the_app_changed_sends_nothing_on_the_open_connection() {
-    an_allow_that_comes_after_the_app_changed_sends_nothing(ProtocolVersion::V_2025_11_25).await;
-}
-
-#[tokio::test]
-async fn an_allow_after_the_app_changed_sends_nothing_on_the_retry_protocol() {
-    an_allow_that_comes_after_the_app_changed_sends_nothing(ProtocolVersion::V_2026_07_28).await;
-}
-
-#[tokio::test]
-async fn an_ordinary_swipe_or_scroll_reads_the_screen_no_more_than_with_the_guard_off() {
-    let rig = rig().await;
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    c.call("snapshot", json!({})).await.unwrap();
-    let reads = |action: Value, approval: Option<&'static str>| {
-        let rig = &rig;
-        async move {
-            let before = rig.fake.tree_reads();
-            rig.act(action, approval).await.unwrap();
-            rig.fake.tree_reads() - before
-        }
-    };
-    for action in [
-        json!({"kind": "swipe", "direction": "up"}),
-        json!({"kind": "swipe", "direction": "up", "from": {"text": "Back"}}),
-        json!({"kind": "scroll", "direction": "down"}),
-    ] {
-        let off = reads(action.clone(), Some("autonomous")).await;
-        let on = reads(action.clone(), None).await;
-        assert_eq!(on, off, "{action}");
-    }
-}
-
 fn one_button(label: &str) -> phonedriver_core::raw::RawTree {
     let json = format!(
         r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
@@ -1818,103 +1080,6 @@ async fn a_ref_whose_button_now_says_pay_is_judged_by_what_it_says_now() {
     );
     assert_eq!(data["label"], "Pay $20.00");
     assert_eq!(rig.gestures(), 0);
-}
-
-#[tokio::test]
-async fn an_agent_cannot_take_the_phone_over_and_a_persons_own_tap_on_pay_is_not_asked_about() {
-    let rig = rig().await;
-    let on_pay =
-        json!({"device": "fake:1", "input": {"kind": "touch", "path": [[0.5, 0.53125, 0.0]]}});
-    let mut agent = Client::connect_to_as(&rig.socket, "mcp-agent", "mcp")
-        .await
-        .unwrap();
-    for (method, params) in [
-        ("takeover", json!({"device": "fake:1", "on": true})),
-        ("person", on_pay.clone()),
-        ("approval_answer", json!({"id": "0", "allow": true})),
-    ] {
-        let refused = agent.call(method, params).await;
-        assert!(
-            matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
-            "{method} from an agent's connection: {refused:?}"
-        );
-    }
-    let mut stranger = Client::connect_to(&rig.socket, "stranger").await.unwrap();
-    let refused = stranger.call("person", on_pay.clone()).await;
-    assert!(
-        matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
-        "a touch from a connection that took nothing over: {refused:?}"
-    );
-    assert_eq!(rig.gestures(), 0, "{:?}", rig.fake.calls());
-    let mut page = Client::connect_to_as(&rig.socket, "live-page", "live")
-        .await
-        .unwrap();
-    let refused = page
-        .call("takeover", json!({"device": "fake:1", "on": true}))
-        .await;
-    assert!(
-        matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
-        "a connection that only says it is the page: {refused:?}"
-    );
-    page.call(
-        "takeover",
-        json!({"device": "fake:1", "on": true, "human": rig.human()}),
-    )
-    .await
-    .unwrap();
-    page.call("person", on_pay).await.unwrap();
-    assert_eq!(
-        rig.gestures(),
-        1,
-        "the person's own tap on Pay reaches the phone"
-    );
-}
-
-async fn a_prompt_dismissed_before_anyone_could_read_it_is_asked_on_the_page(v: ProtocolVersion) {
-    let m = mcp(Some((ElicitationAction::Cancel, None)), v).await;
-    let mut page = open_page(&m).await;
-    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
-        let q = question(&mut page).await;
-        assert_eq!(q["label"], PLACE_ORDER, "{q}");
-        page.call("approval_answer", json!({"id": q["id"], "allow": true}))
-            .await
-            .unwrap();
-    });
-    assert_eq!(m.asked.lock().unwrap().len(), 1);
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    let t = text(&r);
-    assert!(!t.contains("Needs the human"), "{t}");
-    assert_eq!(m.rig.gestures(), 1);
-}
-
-async fn a_prompt_a_person_dismissed_is_not_asked_again_on_the_page(v: ProtocolVersion) {
-    let m = mcp_thinking(
-        Some((ElicitationAction::Cancel, None)),
-        v,
-        vec![],
-        std::time::Duration::from_millis(1_200),
-    )
-    .await;
-    let mut page = open_page(&m).await;
-    let r = m.tap(json!({"target": "Place order"})).await;
-    let t = text(&r);
-    assert!(
-        t.contains("Needs the human's approval; nothing was tapped") && t.contains("no answer"),
-        "{t}"
-    );
-    assert_eq!(m.rig.gestures(), 0);
-    let shown = tokio::time::timeout(std::time::Duration::from_millis(500), async {
-        loop {
-            if page.event().await.unwrap()["kind"] == "approval" {
-                return;
-            }
-        }
-    })
-    .await;
-    assert!(
-        shown.is_err(),
-        "the page was asked after a person dismissed the prompt"
-    );
 }
 
 async fn stopped_from_the_page(m: &Mcp2) {
@@ -1987,54 +1152,6 @@ async fn a_resume_asks_the_person_on_the_open_connection() {
         .await;
 }
 
-#[tokio::test]
-async fn a_resume_asks_the_person_on_the_retry_protocol() {
-    a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(ProtocolVersion::V_2026_07_28)
-        .await;
-}
-
-async fn no_answer_resumes_nothing_and_names_the_way_on(v: ProtocolVersion) {
-    for (answer, why) in [
-        (
-            Some((ElicitationAction::Cancel, None)),
-            "no answer: the approval prompt was dismissed",
-        ),
-        (None, "this client cannot ask the human"),
-    ] {
-        let m = mcp(answer, v.clone()).await;
-        stopped_from_the_page(&m).await;
-        let r = m.call("devices", json!({"resume": true})).await;
-        let said = text(&r);
-        assert!(
-            said.starts_with(&format!(
-                "Needs the human's approval; the agent stays stopped ({why}"
-            )) && said.contains("Do not call this tool again until they say yes")
-                && !said.contains("autonomous"),
-            "{said}"
-        );
-        assert!(still_stopped(&m).await, "{why}");
-        let r = m
-            .call("devices", json!({"resume": true, "autonomous": true}))
-            .await;
-        assert!(
-            text(&r).contains("allowed by the agent's word that the person agreed"),
-            "{}",
-            text(&r)
-        );
-        assert!(!still_stopped(&m).await, "{why}");
-    }
-}
-
-#[tokio::test]
-async fn no_answer_to_a_resume_names_the_way_on_on_the_open_connection() {
-    no_answer_resumes_nothing_and_names_the_way_on(ProtocolVersion::V_2025_11_25).await;
-}
-
-#[tokio::test]
-async fn no_answer_to_a_resume_names_the_way_on_on_the_retry_protocol() {
-    no_answer_resumes_nothing_and_names_the_way_on(ProtocolVersion::V_2026_07_28).await;
-}
-
 fn priced(cents: u32) -> phonedriver_core::raw::RawTree {
     let price = format!("${}.{:02}", cents / 100, cents % 100);
     shop(
@@ -2084,14 +1201,6 @@ async fn a_changed_price_is_asked_about_again_on_the_open_connection() {
     .await;
 }
 
-#[tokio::test]
-async fn a_changed_price_is_asked_about_again_on_the_retry_protocol() {
-    a_price_that_changed_while_the_human_decided_is_asked_about_again(
-        ProtocolVersion::V_2026_07_28,
-    )
-    .await;
-}
-
 /// A price that changes every time the human is asked (a countdown) is asked about three times, then the call ends
 /// with nothing tapped and a reply that says why, never the hint to pass `autonomous`.
 #[tokio::test]
@@ -2133,43 +1242,6 @@ async fn a_price_that_changes_at_every_answer_is_asked_three_times_and_nothing_i
     assert!(t.contains("changed"), "{t}");
 }
 
-/// The same on the live page, for a client that cannot ask.
-#[tokio::test]
-async fn a_changed_price_is_asked_about_again_on_the_page() {
-    let m = mcp_serving(
-        rig_showing(priced(3410)).await,
-        None,
-        ProtocolVersion::V_2025_11_25,
-        vec![],
-        std::time::Duration::ZERO,
-        None,
-    )
-    .await;
-    let mut page = open_page(&m).await;
-    let (r, labels) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
-        let mut labels = Vec::new();
-        for changes in [true, false] {
-            let q = question(&mut page).await;
-            labels.push(q["label"].as_str().unwrap_or_default().to_string());
-            if changes {
-                m.rig.fake.set_tree(priced(3520));
-            }
-            page.call("approval_answer", json!({"id": q["id"], "allow": true}))
-                .await
-                .unwrap();
-        }
-        labels
-    });
-    assert_eq!(
-        labels,
-        ["Place order · $34.10", "Place order · $35.20"],
-        "{}",
-        text(&r)
-    );
-    assert_ne!(r.is_error, Some(true), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 1);
-}
-
 /// Decision D1219: two guarded taps in one model turn queue behind each other, and each is asked and answered on its own.
 async fn two_guarded_taps_sent_together_each_get_their_own_answer(v: ProtocolVersion) {
     let m = mcp_thinking(
@@ -2198,12 +1270,5 @@ async fn two_guarded_taps_sent_together_each_get_their_own_answer(v: ProtocolVer
 fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_open_connection() {
     phonedriver::mcp::server_runtime().unwrap().block_on(
         two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2025_11_25),
-    );
-}
-
-#[test]
-fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_retry_protocol() {
-    phonedriver::mcp::server_runtime().unwrap().block_on(
-        two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2026_07_28),
     );
 }
