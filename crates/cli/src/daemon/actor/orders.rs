@@ -15,6 +15,7 @@ pub(super) struct Standing {
     pub page: bool,
     pub next: Option<Target>,
     pub baseline: Option<Rendered>,
+    pub mark: Option<HistoryMark>,
     pub approval: Option<Approval>,
     pub approved: Option<Box<Approved>>,
     pub ask: Vec<Category>,
@@ -30,6 +31,7 @@ impl Standing {
             page: leaves,
             next: p.next.as_ref().map(|n| n.target.clone()),
             baseline,
+            mark: None,
             approval: p.approval,
             approved: p.approved.clone(),
             ask: p.ask.clone(),
@@ -103,6 +105,9 @@ impl Actor {
             result.changed = true;
             result.observation = r.observation;
             self.rebase(s, st.baseline.as_ref(), &mut result);
+            if let Some(mark) = st.mark {
+                s.close_history(mark, true);
+            }
         }
         Ok(result)
     }

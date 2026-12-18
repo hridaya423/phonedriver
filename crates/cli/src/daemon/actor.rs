@@ -46,7 +46,7 @@ use super::ledger::{Entry, Ledger};
 use super::originals::{self, Original};
 use super::scope::ScopedDevice;
 use super::secrets::Secrets;
-use super::session::{Resolved, Session};
+use super::session::{HistoryMark, Resolved, Session};
 use super::shell;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};

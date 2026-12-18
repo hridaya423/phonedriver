@@ -12557,3 +12557,23 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 
 **Cost.** A heads-up notification that was up when a call began no longer stops a touch by points under it; the previous reply named it as over the screen. Not run on an automotive head unit.
 
+
+## D1317. A batch marks the tap that drew without changing any listed element, step by step (2026-12-18, amends D1189)
+
+**Problem.** On qa-signup the model read `no element changed` as "accepted". D1189 printed the redrawn hint only when the whole batch's observation was empty, so in `[type into Email, tap Create]` the typing's change (an error line gone) made the text non-empty and a dead second tap got no hint unless `explain` had given it its own `nochange`. The batch header also said `no element changed` over steps that were `verified`, which `show_action` had never done.
+
+**Choice.** `StepResult.redrawn` (absent when false) is set by `batch_steps` for a step that settled, changed, has no `nochange`, no verdict, and whose own diff against the step before it is empty and not an element-less screen. The CLI prints the D1189 hint under each such tap step. The header's `no element changed` is not printed when every step is verified.
+
+**Proof.** `deadtaps::a_dead_tap_after_a_step_that_changed_the_screen_is_marked_on_its_own_step` and the extra cases of `reply_tests::a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch` failed before and pass after.
+
+**Cost.** One more optional field in a step's result. A batch that ends on a dead tap prints the hint under that step, not after the screen text.
+
+## D1318. A call of several steps leaves only its first and last screens in the session's history (2026-12-18, amends D546)
+
+**Problem.** Each step of a `batch`, each field of a `set` and each dismissal under standing orders reports through `diff_for_reply`, which files the screen it leaves into the screens the agent was shown whole and then left. The agent is shown only the screen the call ended on, so a later back to a middle screen was answered with `screen from N calls ago is back, unchanged`, a diff against a screen the agent never saw.
+
+**Choice.** `Session::mark_history` takes the history fields (below, left, call counters, whole) when such a call begins. When it ends, `close_history` restores them and records one reply from the screen the call began on to the one it ended on, as a single call would.
+
+**Proof.** `deadtaps::a_screen_only_a_batch_passed_through_is_not_told_as_back` answered `the screen before the last one is back, unchanged` before and a full screen of the middle screen after.
+
+**Cost.** A step that shows the agent a screen on its own inside one call (a `snapshot` step) is not remembered as shown either; the call's last screen is.

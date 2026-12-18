@@ -857,6 +857,7 @@ impl Actor {
         };
         self.opened = None;
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
+        standing.mark = Some(s.mark_history());
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
         }

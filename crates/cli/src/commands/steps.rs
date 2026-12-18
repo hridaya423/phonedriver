@@ -404,6 +404,9 @@ pub(super) fn show_batch(
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }
+        if s.redrawn && s.nochange.is_none() && said_before == 0 && taps(&s.summary) {
+            lines.push(format!("   {REDRAWN}"));
+        }
         lines.extend(
             fault
                 .iter()
@@ -489,7 +492,6 @@ pub(super) fn show_batch(
     };
     // A check, an assert and most waits only read the screen: there was nothing to settle and nothing to have changed.
     let acted = r.settled || r.settle_ms > 0;
-    let mut redrawn = false;
     if acted && !r.settled {
         head.push_str(&format!(" · not settled after {}ms", r.settle_ms));
     } else if acted && !r.changed {
@@ -499,22 +501,15 @@ pub(super) fn show_batch(
     } else if acted
         && r.observation.text.is_empty()
         && !r.steps.iter().any(|s| s.fields.iter().any(|f| !f.already))
+        && !r.steps.iter().all(|s| s.verified.is_some())
     {
         head.push_str(" · no element changed");
-        redrawn = r
-            .steps
-            .iter()
-            .rfind(|s| !s.summary.starts_with(crate::wire::READ))
-            .is_some_and(|s| s.nochange.is_none() && taps(&s.summary));
     }
     head.push_str(&animating_words(&r.animating));
     let mut out = vec![head];
     out.extend(lines);
     if !r.observation.text.is_empty() {
         out.push(r.observation.text);
-    }
-    if redrawn && said_before == 0 {
-        out.push(REDRAWN.to_string());
     }
     Ok(out.join("\n"))
 }

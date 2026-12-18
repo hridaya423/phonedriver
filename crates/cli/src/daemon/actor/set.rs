@@ -270,7 +270,7 @@ impl Actor {
         fields: Vec<SetField>,
         persona: Option<String>,
     ) -> Result<ActionResult, Error> {
-        let baseline = s.last.clone();
+        let began_on = s.mark_history();
         let (fields, called, left) = match persona.as_deref() {
             Some(wanted) => {
                 let persona = personas::get(wanted).ok_or_else(|| Error::Refused {
@@ -370,7 +370,7 @@ impl Actor {
         }
         let touched = last.is_some();
         let mut result = self
-            .closing(s, baseline, last, Vec::new(), &set_refs, false)
+            .closing(s, began_on, last, Vec::new(), &set_refs, false)
             .await?;
         result.typed_into = None;
         result.verified = None;
