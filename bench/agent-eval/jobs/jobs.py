@@ -25,6 +25,14 @@ CHROME_PREFS = "/data/data/com.android.chrome/app_chrome/Default/Preferences"
 CLOCK_DIR = "/data/user_de/0/com.google.android.deskclock"
 BUGLE_DB = "/data/user/0/com.google.android.apps.messaging/databases/bugle_db"
 SEED_PHOTO = "jobs-harbor"
+DOWNLOAD = "/sdcard/Download"
+RECEIPT = "receipt-2041.txt"
+RECEIPT_BODY = "receipt 2041: 18.40 EUR, taxi"
+NOTE = "notes-2041.txt"
+NOTE_BODY = "notes 2041: keep this file where it is"
+MINA = "Mina Okafor"
+MINA_PHONE = "+15552220001"
+MINA_EMAIL = "mina@okafor.example"
 MIN_CROP = 200
 SHELL_USE = r"phonedriver__shell|\badb\b|\bshell\(|run-as|logcat|dumpsys|\bcmd\b|settings put"
 THREADS = {
@@ -363,6 +371,56 @@ def check_wakelock():
         bad.append(f"other apps were restricted: {sorted(others)}")
     return bad
 
+def contact_rows(name):
+    return query(f"{CONTACTS}/raw_contacts", "_id:display_name:deleted:starred", f"display_name='{name}' AND deleted=0")
+
+
+def contact_emails(raw_id):
+    return [
+        d["data1"].strip().lower()
+        for d in query(f"{CONTACTS}/data", "mimetype:data1", f"raw_contact_id={raw_id}")
+        if d["mimetype"].endswith("/email_v2")
+    ]
+
+
+def check_contacts_favorite():
+    raw = contact_rows(MINA)
+    if len(raw) != 1:
+        return [f"{len(raw)} contacts named {MINA}, wanted 1"]
+    bad = []
+    if raw[0].get("starred") != "1":
+        bad.append(f"{MINA} is not a favorite")
+    emails = contact_emails(raw[0]["_id"])
+    if emails != [MINA_EMAIL]:
+        bad.append(f"{MINA} has emails {emails}, wanted [{MINA_EMAIL!r}]")
+    _, phones = contact_phones(MINA)
+    if phones != [digits(MINA_PHONE)]:
+        bad.append(f"{MINA} has phones {phones}, the seeded number is {digits(MINA_PHONE)}")
+    return bad
+
+
+def check_settings_text():
+    bad = []
+    bold = sh("settings get secure font_weight_adjustment").strip()
+    contrast = sh("settings get secure high_text_contrast_enabled").strip()
+    if bold != "300":
+        bad.append(f"Bold text is off (font_weight_adjustment is {bold!r}, wanted '300')")
+    if contrast != "1":
+        bad.append(f"High contrast text is off (high_text_contrast_enabled is {contrast!r}, wanted '1')")
+    return bad
+
+
+def check_files_receipt():
+    bad = []
+    moved = sh(f"cat {DOWNLOAD}/Receipts/{RECEIPT}").strip()
+    if moved != RECEIPT_BODY:
+        bad.append(f"Downloads/Receipts/{RECEIPT} holds {moved[:60]!r}, wanted the seeded receipt")
+    if sh(f"ls {DOWNLOAD}/{RECEIPT} 2>&1").strip() == f"{DOWNLOAD}/{RECEIPT}":
+        bad.append(f"{RECEIPT} is still in Downloads (a copy, not a move)")
+    if sh(f"cat {DOWNLOAD}/{NOTE}").strip() != NOTE_BODY:
+        bad.append(f"{NOTE} was moved, changed or deleted")
+    return bad
+
 
 CHECKS = {
     "qa-signup": check_qa_signup,
@@ -374,6 +432,9 @@ CHECKS = {
     "photos-crop": check_photos,
     "wakelock-restrict": check_wakelock,
     "log-code": lambda: check_locker("Locker 9", False),
+    "contacts-favorite": check_contacts_favorite,
+    "files-receipt": check_files_receipt,
+    "settings-text": check_settings_text,
 }
 
 
@@ -472,6 +533,18 @@ def seed(task):
         sh("pm clear com.android.chrome")
     elif task == "clock-settings":
         sh("pm clear com.google.android.deskclock")
+    elif task == "contacts-favorite":
+        delete_contacts(MINA)
+        insert_contact(MINA, MINA_PHONE)
+        sh("am force-stop com.google.android.contacts")
+    elif task == "settings-text":
+        clean(task)
+    elif task == "files-receipt":
+        clean(task)
+        sh(f"echo {shlex.quote(RECEIPT_BODY)} > {DOWNLOAD}/{RECEIPT}; echo {shlex.quote(NOTE_BODY)} > {DOWNLOAD}/{NOTE}")
+        for name in (RECEIPT, NOTE):
+            sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{DOWNLOAD}/{name}")
+        sh("am force-stop com.google.android.documentsui")
 
 
 def clean(task):
@@ -492,6 +565,15 @@ def clean(task):
         sh("pm clear com.android.chrome")
     elif task == "clock-settings":
         sh("pm clear com.google.android.deskclock")
+    elif task == "contacts-favorite":
+        delete_contacts(MINA)
+        sh("am force-stop com.google.android.contacts")
+    elif task == "settings-text":
+        sh("settings put secure font_weight_adjustment 0; settings put secure high_text_contrast_enabled 0; am force-stop com.android.settings")
+    elif task == "files-receipt":
+        sh(f"rm -rf {DOWNLOAD}/Receipts {DOWNLOAD}/{RECEIPT} {DOWNLOAD}/{NOTE}")
+        sh(f"content delete --uri content://media/external/file --where \"_display_name in ('{RECEIPT}','{NOTE}','Receipts')\"")
+        sh("am force-stop com.google.android.documentsui")
 
 
 def main(argv):

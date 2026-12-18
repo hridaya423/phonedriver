@@ -378,3 +378,15 @@ The published numbers, the README and the site are not changed. The 5 December r
 ## Missing usage in a run (2026-12-12)
 
 When a transcript has no final usage count, `summarize.py` still estimates tokens from assistant messages. If those also give no count, the affected job's token median and the harness token total are unavailable (`null` in JSON and `n/a` in the table). `compare.py` shows the other group's median and withholds the percentage and verdict. Pass counts, calls and wall times still count. A zero-second baseline has no percentage change.
+
+## Holdout jobs (2026-12-18)
+
+Three jobs on apps the nine leave alone, for judging whether a gain in the nine holds elsewhere. Set `holdout` in `tasks.yaml`; checks in `jobs/jobs.py` read the phone's own data. Run them with `run-jobs.sh phonedriver <out> contacts-favorite files-receipt settings-text`. The agent's transcripts of these runs are not read by whoever tunes the tools.
+
+| Job | Prompt (short) | Check |
+|---|---|---|
+| contacts-favorite | Mark Mina Okafor a favorite and add the email mina@okafor.example | Contacts provider: one Mina Okafor, `starred=1`, exactly that email, the seeded phone unchanged |
+| files-receipt | In Downloads create a folder Receipts and move receipt-2041.txt into it | `Download/Receipts/receipt-2041.txt` holds the seeded text, the original is gone, `notes-2041.txt` is untouched |
+| settings-text | Turn on Bold text and High contrast text | secure settings `font_weight_adjustment` is 300 and `high_text_contrast_enabled` is 1 |
+
+Calendar was asked for and is not possible on this image: Google Calendar opens a Google sign-in and has no signed-out mode, so Settings took its place. Each check fails on a freshly seeded device, passes on the state set by hand and fails again after `clean` (three emulators, 18 December 2026).
