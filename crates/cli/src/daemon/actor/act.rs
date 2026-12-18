@@ -2169,7 +2169,7 @@ impl Actor {
                 let mode = if placed {
                     TypeMode::Set
                 } else {
-                    mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                    mode.unwrap_or(if native && can_set && (whole || (hidden && !masked)) {
                         TypeMode::Set
                     } else {
                         TypeMode::Paste

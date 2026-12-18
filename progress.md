@@ -11122,3 +11122,39 @@ Film 14. 19:28 UTC. Delivery complete in /Users/hridyaagrawal/Honey/phonedriver-
 2026-12-18. Wave 2. Ran python3 evidence.py. First assertion caught 27.1 vs 26.9 ms for a tap because bench/speed/stats.py uses nearest rank. Matched that method for 14 operation results, then matched the nine job medians to 440 vs 689 seconds and 1,226,236 vs 3,328,365 tokens. Recomputed the failures and the loss on battery restrictions. Opened line.html at 390 and 355 px via html_preview. Injected PointerEvents passed 601 move samples, release, cancel, lost capture, blur, boundary exit, second pointer and freeze until reset. These synthetic inputs do not verify Android multitasking. Physical take remains untested.
 
 2026-12-18. Wave 2. Completed DIRECTOR.md, review.html, reaction.html and the nine frame extracts. Previewed the review at 370 and 728 px. Reaction simulation at 390 and 366 px returned the expected 30 hits, 1 miss, 500 ms at mean/p50/p95, one unfinished target, and passed interruption and retry. These numbers are test fixtures. python3 evidence.py | cmp - evidence.json passed and all local director links resolved. Still unmeasured on hardware are target reaction time and a continuous stroke while Claude uses hidden Clock. No device driven, film changed or public post made.
+
+## 2026-12-18. Android `type` sets a whole visible field (D1315), and where a batch step's time goes (D1316)
+
+Builder `droidtype`, phase 1 of the v0.2.5 loop. Branch `v025/droidtype`.
+
+**Where a batch step's time goes.** One base-binary (`afdd5bf3`) `qa-signup` run with `PHONEDRIVER_TRACE_FULL=1` on emulator-5562 (Pixel Tablet, API 37, guest load 0.02 at the start). 10 batches, 19 steps, 27,681 ms, 1,457 ms a step (1,333 without the cold first batch). Phase sums from the trace's `phases`:
+
+| phase | ms a step | share |
+|---|---|---|
+| settle (quiet wait) | 485 | 33.3 % |
+| stabilize (extra tree reads) | 203 | 14.0 % |
+| focus (tap into the field, wait for focus) | 113 | 7.8 % |
+| render | 110 | 7.5 % |
+| resolve (find the target) | 98 | 6.7 % |
+| set_read (read the field's value) | 90 | 6.2 % |
+| text (the device send) | 68 | 4.6 % |
+| input, wipe, nochange, tree | 19, 17, 15, 6 | 3.9 % |
+| outside every phase (IPC, framing, bookkeeping) | 233 | 16.0 % |
+
+The job's own steps were `set` and `tap`, not `type`. Over the 27 base runs `type` is called 7 times in all. A second, traced run of `qa-signup` (d42) used 20 `type` steps in batches at 639 ms a step against 989 and 1,391 ms in the two `set` runs.
+
+**Type default.** `act.rs` Type arm: a visible, native, settable, whole-field `type` defaults to `TypeMode::Set`.
+
+Red on win-pc, old code: `cargo test --locked -p phonedriver --test all -- hidden_display::typing_a_whole` failed with `left: [SetValue(0 chars), Paste(5 chars)] right: [SetValue(5 chars)]`. Green on the mini: `hidden_display` 11 passed, clippy on `phonedriver` clean, and `daemon:: guard:: set:: opened_fields:: pickers:: replay:: app_scope:: cut_values:: mcp::` 907 passed, 0 failed. `verify-secrets`: `secret_property::` 5 passed, `--lib secrets` 10 passed.
+
+Live, `type --into`, old base binary against new, alternating blocks of 10 (3 rounds, 30 samples each), emulator-5562, guest load 1.2 to 4.1 at block edges (the append blocks reached 5.9), the app's own log (`adb logcat -s PUTB`) read after every call:
+
+| field | old median | new median | saved | landed in the log |
+|---|---|---|---|---|
+| testbed Text `plain` | 769 ms | 610 ms | 159 ms | 30 of 30 and 30 of 30 |
+| testbed Compose field | 981 ms | 552 ms | 429 ms | 30 of 30 and 29 of 30 |
+| Contacts `First name` | 968 ms | 561 ms | 407 ms | 30 of 30 and 30 of 30 (reply `verified`, final screen) |
+
+The one Compose miss (new, round 1) was `error: no element has the id "compose_field"` before any text was sent, and two samples after it took 15.1 s and 7.7 s; nothing was typed wrong, and the old binary showed no such stall in 30. Not explained. Append after a whole set (the D921 case), 10 pairs per block, 3 blocks per binary and field: 90 of 90 right with the new binary and 90 of 90 with the old. The Flutter testbed could not be tried: no Flutter SDK or built APK exists on any machine here.
+
+Agent jobs, new binary, base medians in brackets: `qa-signup` 123,033 / 136,286 / 217,934 tokens, 14 / 13 / 29 calls, 50 / 78 / 68 s, 3 of 3 passed (135,006, 15 calls, 51 s; verdict noise). `qa-shop` 64,576 / 61,879 / 63,701 tokens, 6 calls each, 44 / 31 / 34 s, 3 of 3 passed (63,115, 6 calls, 28 s; noise). The three signup runs carried `PHONEDRIVER_TRACE_FULL=1`. Three further first-runs with the new binary came before these (the gate then refused the second run at guest load 3.7 after each): 130,877 tokens and 14 calls, which failed the job's check (`planted bug not reported`), then 150,884 and 148,991 tokens (16 and 17 calls), both passed. They are real runs, left out of the table only because each batch of three was cut short; the model's own variation in this job is wider than any effect of the text path.
