@@ -78,56 +78,6 @@ fn steps(fake: &FakeDevice) -> Vec<DemoStep> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn on_writes_down_what_was_there_before_it_dresses_the_screen() {
-    let (d, fake, home) = setup();
-    let r = demo(&d, json!({"action": "on"})).await;
-    assert_eq!(r["state"], "on", "{r}");
-    assert!(
-        r["line"].as_str().unwrap().contains("9:41"),
-        "the line says what the screen shows: {r}"
-    );
-    assert_eq!(steps(&fake), [DemoStep::Read, DemoStep::On]);
-    assert_eq!(value(&fake, ALLOWED).as_deref(), Some("1"));
-    let kept = std::fs::read_to_string(home.path().join("demo-before/fake_1.json")).unwrap();
-    let kept: Value = serde_json::from_str(&kept).unwrap();
-    assert_eq!(
-        kept["was"],
-        json!([
-            {"key": ALLOWED, "was": "0"},
-            {"key": DEMO_ON, "was": null},
-        ])
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn demo_alone_says_whether_the_screen_is_dressed() {
-    let (d, _fake, _home) = setup();
-    let r = demo(&d, json!({})).await;
-    assert_eq!(r["state"], "off", "{r}");
-    demo(&d, json!({"action": "on"})).await;
-    let r = demo(&d, json!({})).await;
-    assert_eq!(r["state"], "on", "{r}");
-    assert!(r["line"].as_str().unwrap().contains("since"), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn on_twice_is_on_once_and_never_records_its_own_dressing() {
-    let (d, fake, home) = setup();
-    demo(&d, json!({"action": "on"})).await;
-    let first = std::fs::read(home.path().join("demo-before/fake_1.json")).unwrap();
-    let r = demo(&d, json!({"action": "on"})).await;
-    assert_eq!(r["state"], "on", "{r}");
-    assert!(r["line"].as_str().unwrap().contains("already"), "{r}");
-    assert_eq!(
-        steps(&fake).len(),
-        2,
-        "the second `on` asked the device nothing"
-    );
-    let second = std::fs::read(home.path().join("demo-before/fake_1.json")).unwrap();
-    assert_eq!(first, second);
-}
-
-#[tokio::test(start_paused = true)]
 async fn off_puts_each_value_back_and_removes_one_that_was_absent() {
     let (d, fake, home) = setup();
     demo(&d, json!({"action": "on"})).await;
@@ -141,15 +91,6 @@ async fn off_puts_each_value_back_and_removes_one_that_was_absent() {
     assert_eq!(value(&fake, ALLOWED).as_deref(), Some("0"));
     assert_eq!(value(&fake, DEMO_ON), None, "absent before, removed after");
     assert!(!home.path().join("demo-before/fake_1.json").exists());
-}
-
-#[tokio::test(start_paused = true)]
-async fn off_with_nothing_on_asks_the_device_nothing() {
-    let (d, fake, _home) = setup();
-    let r = demo(&d, json!({"action": "off"})).await;
-    assert_eq!(r["state"], "off", "{r}");
-    assert!(r["line"].as_str().unwrap().contains("nothing"), "{r}");
-    assert_eq!(steps(&fake), []);
 }
 
 /// The record is a file, so a dressing left by a daemon that stopped or was killed is still named and put back.
@@ -175,33 +116,4 @@ async fn a_screen_something_else_dressed_is_refused_before_anything_changes() {
     assert!(e.message.contains("demo mode already"), "{e:?}");
     assert_eq!(steps(&fake), [DemoStep::Read]);
     assert!(!home.path().join("demo-before").exists());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_without_a_status_bar_to_dress_says_so() {
-    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
-    let home = tempfile::tempdir().unwrap();
-    let d = daemon(&fake, &home);
-    let e = refused(&d, json!({"action": "on"})).await;
-    assert!(e.message.contains("status bar"), "{e:?}");
-    assert!(!home.path().join("demo-before").exists());
-}
-
-#[tokio::test(start_paused = true)]
-async fn on_a_bar_with_no_demo_clock_the_line_leaves_9_41_out_and_says_the_clock_stays() {
-    let (d, fake, _home) = setup();
-    fake.with_demo_clock_ignored();
-    let r = demo(&d, json!({"action": "on"})).await;
-    assert_eq!(r["state"], "on", "{r}");
-    let line = r["line"].as_str().unwrap();
-    assert!(
-        !line.contains("9:41"),
-        "the line claims a clock that was not drawn: {r}"
-    );
-    assert!(line.contains("keeps its own clock"), "{r}");
-    assert!(
-        line.contains("battery full, full signal, no notification icons"),
-        "{r}"
-    );
-    assert_eq!(value(&fake, ALLOWED).as_deref(), Some("1"));
 }

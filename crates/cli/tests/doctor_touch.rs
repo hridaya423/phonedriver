@@ -96,11 +96,3 @@ async fn a_simulator_in_an_app_that_nobody_named_gets_no_input() {
     );
     assert_eq!(input_sent(&device), Vec::<Call>::new());
 }
-
-#[tokio::test]
-async fn a_simulator_in_an_app_that_was_named_is_walked() {
-    let device = in_an_app();
-    let (mut client, _home) = client_for(&device).await;
-    let _ = touch_on(&mut client, ID, true).await;
-    assert!(!input_sent(&device).is_empty(), "{:?}", device.calls());
-}

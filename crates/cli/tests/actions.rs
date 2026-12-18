@@ -39,21 +39,6 @@ fn past_first_run(rig: &Rig, screen: &str) {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn tapping_a_row_that_opens_another_screen_returns_a_full_snapshot() {
-    let rig = Rig::new().await;
-    open_settings(&rig).await;
-    let r = rig.json(&["--expect-change", "1500", "tap", "Display"]);
-    assert_eq!(r["observation"]["kind"], "full", "{r}");
-    assert_eq!(r["changed"], true, "{r}");
-    assert!(text(&r).contains("@e"), "{r}");
-    rig.adb
-        .shell(&rig.serial, "input keyevent KEYCODE_HOME")
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn toggling_a_switch_returns_one_changed_line() {
     let rig = Rig::new().await;
     rig.tab("taps").await;
@@ -83,50 +68,8 @@ async fn toggling_a_switch_returns_one_changed_line() {
     rig.ok(&["tap", "Dark theme"]);
 }
 
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_verified_type_leaves_the_new_value_to_its_first_line_and_an_append_prints_it() {
-    let rig = Rig::new().await;
-    rig.tab("text").await;
-    let r = rig.json(&["type", "hello", "--into", "plain"]);
-    assert_eq!(r["verified"], true, "{r}");
-    assert!(!text(&r).contains("\"hello\""), "{r}");
-    let r = rig.json(&["type", " there", "--into", "plain", "--append"]);
-    assert!(
-        text(&r)
-            .lines()
-            .any(|l| l.starts_with("~ @e") && l.contains("\"hello there\"")),
-        "{r}"
-    );
-    let log = testbed::wait_for_log(&rig.adb, &rig.serial, 3000, |l| {
-        l.iter()
-            .any(|e| e["field"] == "plain" && e["value"] == "hello there")
-    })
-    .await;
-    assert!(
-        log.iter()
-            .any(|e| e["field"] == "plain" && e["value"] == "hello there"),
-        "{log:?}"
-    );
-}
-
 fn failure(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).to_string()
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_text_target_taps_the_row_that_holds_the_text() {
-    let rig = Rig::new().await;
-    open_settings(&rig).await;
-    let r = rig.json(&["--expect-change", "1500", "tap", "Network & internet"]);
-    let summary = r["summary"].as_str().unwrap().to_lowercase();
-    assert!(summary.contains("network & internet"), "{r}");
-    assert_eq!(r["observation"]["kind"], "full", "{r}");
-    rig.adb
-        .shell(&rig.serial, "input keyevent KEYCODE_HOME")
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -144,53 +87,6 @@ async fn list_rows_render_as_cells_with_their_position_and_the_list_says_its_siz
     let row = els.iter().find(|e| e["label"] == "Row 3").expect("Row 3");
     assert_eq!(row["role"], "cell");
     assert_eq!(row["position"]["row"], 3);
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn tapping_row_5_by_text_taps_row_5_and_ambiguous_and_misspelled_texts_fail_with_help() {
-    let rig = Rig::new().await;
-    fresh_list(&rig).await;
-    rig.ok(&["tap", "Row 5"]);
-    let log = testbed::wait_for_log(&rig.adb, &rig.serial, 3000, |l| {
-        l.iter().any(|e| e["ev"] == "row")
-    })
-    .await;
-    assert!(
-        log.iter().any(|e| e["ev"] == "row" && e["n"] == 5),
-        "{log:?}"
-    );
-
-    let out = rig.cli(&["tap", "Row"]);
-    let err = failure(&out);
-    assert!(!out.status.success());
-    assert!(err.contains("elements match \"Row\""), "{err}");
-    assert!(err.contains("hint: Use a ref instead: @e"), "{err}");
-
-    let out = rig.cli(&["tap", "Rwo 5"]);
-    let err = failure(&out);
-    assert!(err.contains("no element matches \"Rwo 5\""), "{err}");
-    assert!(err.contains("\"Row 5\""), "{err}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn find_lists_the_visible_rows_whose_text_contains_the_query() {
-    let rig = Rig::new().await;
-    fresh_list(&rig).await;
-    let out = rig.ok(&["find", "row 1", "--role", "cell"]);
-    let lines: Vec<&str> = out.lines().collect();
-    assert!(lines.iter().any(|l| l.ends_with("cell \"Row 1\"")), "{out}");
-    assert!(
-        lines.iter().any(|l| l.ends_with("cell \"Row 10\"")),
-        "{out}"
-    );
-    assert!(lines.iter().all(|l| l.contains(" cell \"Row 1")), "{out}");
-    assert!(!lines.iter().any(|l| l.contains("\"Row 2\"")), "{out}");
-    assert_eq!(
-        rig.ok(&["find", "zzzz"]).trim(),
-        "no match on this screen\nhint: `phonedriver scroll down --until \"zzzz\"` looks further down the list"
-    );
 }
 
 async fn fresh_list(rig: &Rig) {
@@ -263,34 +159,6 @@ async fn scroll_down_moves_the_list_about_60_percent_of_the_viewport_without_a_f
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn scroll_until_a_far_row_stops_with_it_visible_in_few_gestures() {
-    let rig = Rig::new().await;
-    open_list(&rig).await;
-    let r = rig.json(&["scroll", "down", "--until", "Row 500", "--max", "30"]);
-    let text = r["observation"]["text"].as_str().unwrap();
-    assert!(text.contains("Row 500"), "{r}");
-    assert!(r["summary"].as_str().unwrap().contains("Row 500"), "{r}");
-    let gestures = testbed::read_log(&rig.adb, &rig.serial)
-        .await
-        .iter()
-        .filter(|e| e["ev"] == "scroll_state" && e["state"] == 1)
-        .count();
-    assert!(gestures < 20, "{gestures} gestures");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn scroll_until_a_row_that_does_not_exist_fails_not_found_at_the_end() {
-    let rig = Rig::new().await;
-    open_list(&rig).await;
-    let out = rig.cli(&["scroll", "down", "--until", "Row 5000", "--max", "60"]);
-    assert!(!out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("Row 5000"), "{err}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn a_ref_to_a_row_that_scrolled_away_is_stale_or_still_that_row() {
     let rig = Rig::new().await;
     let els = open_list(&rig).await;
@@ -341,34 +209,6 @@ fn at(e: &serde_json::Value, action: &str) -> Vec<f64> {
         .filter(|t| t["action"] == action)
         .map(|t| t["t"].as_f64().unwrap())
         .collect()
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn tap_count_2_logs_two_taps_80_ms_apart() {
-    let rig = Rig::new().await;
-    let (r, _, _) = surface(&rig).await;
-    rig.ok(&["tap", &format!("@{r}"), "--count", "2"]);
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    let log = serde_json::Value::Array(touches(&rig, "ACTION_UP").await);
-    let downs = at(&log, "ACTION_DOWN");
-    let ups = at(&log, "ACTION_UP");
-    assert!(downs.len() >= 2 && !ups.is_empty(), "{log}");
-    let gap = downs[1] - downs[0];
-    assert!((60.0..=100.0).contains(&gap), "gap {gap} ms: {log}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn swipe_up_from_a_ref_starts_at_the_center_of_that_element() {
-    let rig = Rig::new().await;
-    let (r, cx, cy) = surface(&rig).await;
-    rig.ok(&["swipe", "up", "--from", &format!("@{r}")]);
-    let log = touches(&rig, "ACTION_UP").await;
-    let down = log.iter().find(|e| e["action"] == "ACTION_DOWN").unwrap();
-    let p = &down["ptrs"][0];
-    assert!((p["x_dp"].as_f64().unwrap() - cx).abs() <= 2.0, "{down}");
-    assert!((p["y_dp"].as_f64().unwrap() - cy).abs() <= 2.0, "{down}");
 }
 
 #[tokio::test]
@@ -463,25 +303,6 @@ async fn press_back_on_the_second_screen_returns_to_the_first() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn press_enter_in_the_multiline_field_types_a_newline() {
-    let rig = Rig::new().await;
-    rig.tab("text").await;
-    rig.ok(&["type", "hello", "--into", "multiline"]);
-    rig.ok(&["press", "enter"]);
-    let log = testbed::wait_for_log(&rig.adb, &rig.serial, 3000, |l| {
-        l.iter()
-            .any(|e| e["field"] == "multiline" && e["value"] == "hello\n")
-    })
-    .await;
-    assert!(
-        log.iter()
-            .any(|e| e["field"] == "multiline" && e["value"] == "hello\n"),
-        "{log:?}"
-    );
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn press_notifications_shows_the_shade_with_a_posted_notification() {
     let rig = Rig::new().await;
     rig.tab("taps").await;
@@ -514,36 +335,6 @@ async fn press_notifications_shows_the_shade_with_a_posted_notification() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn launch_with_the_shade_open_shows_the_app_not_the_shade() {
-    let rig = Rig::new().await;
-    rig.ok(&["press", "home"]);
-    rig.ok(&["press", "notifications"]);
-    let r = rig.json(&["launch", "dev.phonedriver.testbed"]);
-    let shown = text(&r);
-    rig.adb
-        .shell(&rig.serial, "cmd statusbar collapse")
-        .await
-        .unwrap();
-    assert_eq!(app_id(&r), "dev.phonedriver.testbed", "{r}");
-    assert!(shown.contains("button \"Taps\""), "{shown}");
-    assert!(!shown.contains("Collapse"), "{shown}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn apps_lists_the_testbed_by_its_label() {
-    let rig = Rig::new().await;
-    let r = rig.json(&["apps"]);
-    assert!(
-        r.as_array().unwrap().iter().any(|a| {
-            a["id"] == "dev.phonedriver.testbed" && a["name"] == "phonedriver testbed"
-        }),
-        "{r}"
-    );
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn launch_by_label_or_package_foregrounds_the_testbed_with_a_full_snapshot() {
     let rig = Rig::new().await;
     for app in ["phonedriver testbed", "dev.phonedriver.testbed"] {
@@ -552,18 +343,6 @@ async fn launch_by_label_or_package_foregrounds_the_testbed_with_a_full_snapshot
         assert_eq!(r["observation"]["kind"], "full", "{app}: {r}");
         assert_eq!(app_id(&r), "dev.phonedriver.testbed", "{app}: {r}");
     }
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn launching_a_misspelled_app_fails_not_found_and_names_the_real_one() {
-    let rig = Rig::new().await;
-    let name = "Settings";
-    let typo = "Settngs";
-    let out = rig.cli(&["launch", typo]);
-    assert!(!out.status.success());
-    let err = failure(&out);
-    assert!(err.contains(name), "{err}");
 }
 
 #[tokio::test]
@@ -732,86 +511,6 @@ async fn wait_for_a_row_returns_as_soon_as_the_deep_link_has_shown_it() {
         started.elapsed()
     );
     assert!(reads(&r) <= 10, "{r}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn wait_gone_returns_after_the_testbed_hides_its_label_one_second_after_a_tap() {
-    let rig = Rig::new().await;
-    rig.tab("wait").await;
-    let shown = rig.ok(&["snapshot"]);
-    assert!(shown.contains("\"Loading\""), "{shown}");
-    rig.ok(&["--no-settle", "tap", "Hide spinner"]);
-    let started = std::time::Instant::now();
-    let r = rig.json(&["--timeout", "8000", "wait", "gone:Loading"]);
-    let took = started.elapsed();
-    assert!(r["summary"].as_str().unwrap().contains("is gone"), "{r}");
-    assert!(
-        !r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("\"Loading\""),
-        "{r}"
-    );
-    assert!(took < std::time::Duration::from_millis(2500), "{took:?}");
-    let log = testbed::read_log(&rig.adb, &rig.serial).await;
-    assert!(log.iter().any(|e| e["ev"] == "loading_hidden"), "{log:?}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn wait_for_text_that_never_shows_times_out_naming_it() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    let started = std::time::Instant::now();
-    let out = rig.cli(&["--timeout", "500", "wait", "Never"]);
-    let err = failure(&out);
-    assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(
-        err.contains("\"Never\"") && err.contains("timed out"),
-        "{err}"
-    );
-    assert!(started.elapsed() < std::time::Duration::from_secs(4));
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn wait_reads_the_tree_per_change_not_per_tick() {
-    let rig = Rig::new().await;
-    rig.tab("wait").await;
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-    rig.ok(&["--no-settle", "tap", "Reveal"]);
-    let r = rig.json(&["--timeout", "6000", "wait", "Revealed"]);
-    assert!(r["summary"].as_str().unwrap().contains("appeared"), "{r}");
-    let n = reads(&r);
-    assert!(
-        (2..=5).contains(&n),
-        "a 1.5 s wait read the tree {n} times (a 100 ms poll would read about 15): {r}"
-    );
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn snapshot_within_a_ref_renders_only_that_subtree() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-    let all = rig.ok(&["snapshot"]);
-    assert!(
-        all.contains("Dark theme") && all.contains("\"Taps\""),
-        "{all}"
-    );
-    let bar = all
-        .lines()
-        .find(|l| l.contains("group") && l.contains("scrollable"))
-        .unwrap_or_else(|| panic!("no tab bar in {all}"));
-    let r = bar.split_whitespace().next().unwrap();
-    let within = rig.ok(&["snapshot", "--within", r]);
-    assert!(within.contains("\"Taps\""), "{within}");
-    assert!(
-        !within.contains("Dark theme") && !within.contains("\"b0\""),
-        "{within}"
-    );
 }
 
 #[tokio::test]

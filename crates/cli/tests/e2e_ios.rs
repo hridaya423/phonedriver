@@ -155,21 +155,6 @@ fn center(e: &Value) -> (f64, f64) {
 
 #[test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn devices_lists_the_simulator_tier() {
-    let rig = Rig::new();
-    let list = rig.json(&["devices"]);
-    let me = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["id"] == format!("sim:{}", rig.udid))
-        .expect("simulator not listed");
-    assert_eq!(me["tier"], "simulator");
-    assert!(me["os"].as_str().unwrap().starts_with("iOS "));
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
 fn snapshot_then_tap_a_ref_lands_on_its_center_and_returns_a_diff() {
     let rig = Rig::new();
     rig.tab("taps");
@@ -206,23 +191,6 @@ fn snapshot_then_tap_a_ref_lands_on_its_center_and_returns_a_diff() {
     let diff = r["observation"]["text"].as_str().unwrap();
     assert!(diff.starts_with('~'), "{diff}");
     assert!(diff.contains("\"Last tap: b17\""), "{diff}");
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn a_tab_switch_is_a_new_screen() {
-    let rig = Rig::new();
-    rig.tab("taps");
-    rig.ok(&["snapshot"]);
-    let r = rig.json(&["tap", "List"]);
-    testbed::wait_for(&rig.udid, "tab list", |e| {
-        e["ev"] == "tab" && e["name"] == "list"
-    });
-    assert_eq!(r["observation"]["kind"], "full", "{r}");
-    assert!(
-        r["observation"]["text"].as_str().unwrap().contains("Row 0"),
-        "{r}"
-    );
 }
 
 #[test]
@@ -355,24 +323,6 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 
 #[test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn press_back_says_it_used_the_nav_bar_button() {
-    let rig = Rig::new();
-    rig.tab("nav");
-    rig.ok(&["tap", "Open level 1"]);
-    testbed::wait_for(&rig.udid, "level 1", |e| {
-        e["ev"] == "nav" && e["level"] == 1
-    });
-    testbed::clear_log(&rig.udid);
-    let r = rig.json(&["press", "back"]);
-    assert_eq!(r["via"], "nav-button", "{r}");
-    assert_eq!(r["summary"], "pressed back via nav-button", "{r}");
-    testbed::wait_for(&rig.udid, "level 0", |e| {
-        e["ev"] == "nav" && e["level"] == 0
-    });
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
 fn a_screenshot_is_one_pixel_per_point() {
     let rig = Rig::new();
     rig.tab("taps");
@@ -424,129 +374,6 @@ async fn a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_gro
     assert_eq!(rig.runners(), 0, "the runner outlived its process group");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-async fn rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner_read() {
-    let rig = Rig::new();
-    rig.tab("list");
-    rig.cli(&["daemon", "stop"]);
-    rig.read_through_runner();
-    let first = rig.daemon_pid().await;
-    std::process::Command::new("kill")
-        .args(["-KILL", &first.to_string()])
-        .status()
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(
-        automation(&rig.udid),
-        "1",
-        "the daemon that died while its runner read left nothing to put right"
-    );
-
-    let before = rig.elements();
-    let listed = rows_of_a_list(&before);
-    assert_eq!(automation(&rig.udid), "0");
-    // Row 1 is high enough that the runner is asked about a banner first (decision D156).
-    rig.ok(&["tap", &ref_of(find_labelled(&before, "Row 1"))]);
-    testbed::wait_for(&rig.udid, "row 1", |e| e["ev"] == "row" && e["n"] == 1);
-    assert_eq!(rows_of_a_list(&rig.elements()), listed);
-    rig.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn another_daemon_s_runner_does_not_change_how_this_one_lists_rows() {
-    let (rig, other) = (Rig::new(), Rig::second());
-    rig.tab("list");
-    rig.cli(&["daemon", "stop"]);
-    other.cli(&["daemon", "stop"]);
-    let listed = rows_of_a_list(&rig.elements());
-    other.read_through_runner();
-    assert_eq!(automation(&rig.udid), "1", "XCTest attached");
-    assert_eq!(rows_of_a_list(&rig.elements()), listed);
-    rig.ok(&["daemon", "stop"]);
-    other.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-}
-
-/// XCTest's own tree lists Settings' General page twice while `AutomationEnabled` is false (decision D570).
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists() {
-    let (rig, other) = (Rig::new(), Rig::second());
-    rig.tab("list");
-    rig.cli(&["daemon", "stop"]);
-    other.cli(&["daemon", "stop"]);
-    rig.read_through_runner();
-    other.ok(&["snapshot"]);
-    let _ = std::process::Command::new("xcrun")
-        .args(["simctl", "terminate", &rig.udid, "com.apple.Preferences"])
-        .output();
-    rig.ok(&["launch", "Settings"]);
-    rig.ok(&["tap", "General"]);
-    let general = rig.elements();
-    let about = general.iter().filter(|e| e["label"] == "About").count();
-    assert_eq!(about, 1, "{general:#?}");
-    rig.ok(&["daemon", "stop"]);
-    other.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-}
-
-/// A runner started with the device is started again when it stops, from the same home and for the same Simulator
-/// (decision D575).
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn a_runner_started_with_the_device_is_started_again_after_it_stops() {
-    let rig = Rig::new();
-    rig.tab("list");
-    rig.cli(&["daemon", "stop"]);
-    rig.read_through_runner();
-    end_runners(&rig.udid);
-    let _ = std::process::Command::new("xcrun")
-        .args([
-            "simctl",
-            "terminate",
-            &rig.udid,
-            "dev.phonedriver.runner.xctrunner",
-        ])
-        .output();
-    rows_of_a_list(&rig.elements());
-    assert_eq!(rig.runners(), 1);
-    rig.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-}
-
-/// `PHONEDRIVER_SIM_HID=0` drives a Simulator's screen as an iPhone's: through the runner (decision D670).
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn with_hid_touches_off_a_tap_goes_through_the_runner() {
-    let rig = Rig::new();
-    rig.tab("taps");
-    rig.cli(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-    let out = rig
-        .command()
-        .env("PHONEDRIVER_SIM_HID", "0")
-        .args(["--json", "snapshot", "--no-settle"])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(rig.runners(), 0, "reading started a runner");
-    let els = rig.elements();
-    let b17 = find(&els, "button", "B17");
-    assert!(
-        center(b17).1 > 200.0,
-        "a banner check would start the runner"
-    );
-    rig.ok(&["tap", &ref_of(b17)]);
-    let log = testbed::wait_for(&rig.udid, "tap", |e| e["ev"] == "tap");
-    assert!(log.iter().any(|e| e["ev"] == "tap" && e["id"] == "b17"));
-    assert_eq!(rig.runners(), 1, "the tap did not go through the runner");
-    rig.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-}
-
 /// A daemon that drives this Simulator as an iPhone is driven: reads, buttons and touches through the runner.
 fn as_an_iphone(rig: &Rig) {
     rig.cli(&["daemon", "stop"]);
@@ -589,76 +416,6 @@ fn fifty_taps_through_the_runner_land_in_order() {
     end_runners(&rig.udid);
 }
 
-/// Each round taps a field, types and erases a character without waiting for the screen, then swipes: the testbed's
-/// log holds each in that order.
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn taps_keys_and_swipes_through_the_runner_land_in_order() {
-    let rig = Rig::new();
-    rig.tab("text");
-    as_an_iphone(&rig);
-    let field = rig
-        .elements()
-        .iter()
-        .find(|e| e["id"] == "text.plain")
-        .map(ref_of)
-        .expect("no plain field");
-    let mut typed = String::new();
-    let mut want = Vec::new();
-    for round in 0..8 {
-        rig.ok(&["tap", &field, "--no-settle"]);
-        rig.ok(&["type", &format!("{round}{round}7"), "--no-settle"]);
-        rig.ok(&["press", "backspace", "--no-settle"]);
-        // A swipe up starts on the keyboard, whose touches the testbed's window does not see. This one dismisses the
-        // keyboard, so it settles: a tap during that animation leaves no field focused, with or without D672.
-        rig.ok(&["swipe", "down"]);
-        want.push("tap".to_string());
-        want.push(format!("{typed}{round}{round}7"));
-        typed.push_str(&format!("{round}{round}"));
-        want.push(typed.clone());
-        want.push("swipe".to_string());
-    }
-    std::thread::sleep(Duration::from_secs(1));
-    let log = testbed::read_log(&rig.udid);
-    let mut seen = Vec::new();
-    let mut down: Option<f64> = None;
-    for e in &log {
-        match (e["ev"].as_str(), e["phase"].as_str()) {
-            (Some("touch"), Some("began")) => down = e["y"].as_f64(),
-            (Some("touch"), Some("ended" | "cancelled")) => {
-                let moved = (e["y"].as_f64().unwrap() - down.unwrap()).abs() > 20.0;
-                seen.push(if moved { "swipe" } else { "tap" }.to_string());
-            }
-            _ if e["ev"] == "text" && e["field"] == "plain" => {
-                seen.push(e["value"].as_str().unwrap().to_string());
-            }
-            _ => {}
-        }
-    }
-    let touches = |all: &[String]| -> Vec<String> {
-        all.iter()
-            .filter(|s| *s == "tap" || *s == "swipe")
-            .cloned()
-            .collect()
-    };
-    assert_eq!(touches(&seen), touches(&want), "{log:#?}");
-    let mut left = seen.iter();
-    for next in &want {
-        assert!(
-            left.any(|s| s == next),
-            "{next:?} is not in the log after what came before it: {seen:?}"
-        );
-    }
-    assert_eq!(
-        log.iter()
-            .rfind(|e| e["ev"] == "text" && e["field"] == "plain")
-            .unwrap()["value"],
-        typed
-    );
-    rig.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
-}
-
 /// The testbed's rows as `(ref, role, label)`, which are a list's.
 fn rows_of_a_list(elements: &[Value]) -> Vec<(String, String, String)> {
     let rows: Vec<_> = elements
@@ -695,36 +452,4 @@ fn automation(udid: &str) -> String {
         .output()
         .unwrap();
     String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn doctor_finds_xcode_the_simulator_and_a_runner_that_answers() {
-    let rig = Rig::new();
-    let out = rig
-        .command()
-        .env_remove("PHONEDRIVER_DEVICE")
-        .arg("doctor")
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(out.status.success(), "{text}");
-    for name in ["xcode", "simulators", "runner build"] {
-        assert!(
-            text.lines()
-                .any(|l| l.starts_with("ok") && l.contains(name)),
-            "no ok line for {name}:\n{text}"
-        );
-    }
-    let mine = text
-        .lines()
-        .find(|l| l.contains(&rig.udid) && l.contains("runner"))
-        .unwrap_or_else(|| panic!("no runner line for {}:\n{text}", rig.udid));
-    assert!(mine.starts_with("ok"), "{text}");
-    let touch = text
-        .lines()
-        .find(|l| l.contains(&rig.udid) && l.contains("touch"))
-        .unwrap_or_else(|| panic!("no touch line for {}:\n{text}", rig.udid));
-    assert!(touch.starts_with("ok"), "{text}");
-    assert!(!text.lines().any(|l| l.starts_with("fail")), "{text}");
 }

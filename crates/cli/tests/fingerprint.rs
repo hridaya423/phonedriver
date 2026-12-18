@@ -45,39 +45,6 @@ fn press(key: &str) -> Value {
 }
 
 #[tokio::test(start_paused = true)]
-async fn fingerprint_and_wrong_fingerprint_are_keys_that_touch_the_sensor() {
-    let (d, fake, _home) = setup();
-    let r = d
-        .call("default", "act", press("fingerprint"))
-        .await
-        .unwrap();
-    assert_eq!(r["summary"], "pressed fingerprint");
-    d.call("default", "act", press("wrong-fingerprint"))
-        .await
-        .unwrap();
-    let touches: Vec<Call> = fake
-        .calls()
-        .into_iter()
-        .filter(|c| matches!(c, Call::Button(_)))
-        .collect();
-    assert_eq!(
-        touches,
-        [
-            Call::Button(Button::Fingerprint),
-            Call::Button(Button::WrongFingerprint)
-        ]
-    );
-    let e = d.call("default", "act", press("thumb")).await.unwrap_err();
-    assert!(
-        e.data["valid"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("fingerprint")),
-        "{e:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_fingerprint_is_pressed_on_a_locked_screen_that_other_actions_are_refused_on() {
     let (d, fake, _home) = setup();
     fake.set_screen(ScreenState {

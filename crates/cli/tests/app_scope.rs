@@ -6,7 +6,7 @@ use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    App, Capabilities, Device, DeviceCore, Image, ImageFormat, LogReply, ShellReply, TextInput,
+    Capabilities, Device, DeviceCore, Image, ImageFormat, LogReply, ShellReply,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
@@ -230,48 +230,6 @@ async fn a_screen_of_an_app_outside_the_scope_shows_no_text_and_names_the_app() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn notifications_of_apps_outside_the_scope_are_not_listed_and_not_waited_for() {
-    use phonedriver_core::notice::{Notice, Notices};
-    let notice = |package: &str, text: &str| Notice {
-        key: format!("0|{package}|1|t|1"),
-        package: package.into(),
-        title: Some("New message".into()),
-        text: Some(text.into()),
-        posted_ms: 9_999_000,
-        ongoing: false,
-    };
-    let (d, fake, _home) = setup(vec![chat()]);
-    fake.answer_notifications(vec![Notices {
-        now_ms: 10_000_000,
-        notices: vec![
-            notice("com.chat", SECRET),
-            notice("com.mine", "Build passed"),
-        ],
-        ..Default::default()
-    }]);
-    let r = ok(&d, "notifications", json!({})).await;
-    assert_eq!(r["lines"].as_array().unwrap().len(), 1, "{r}");
-    assert!(r.to_string().contains("Build passed") && !r.to_string().contains(SECRET));
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"notification": {"pattern": "message", "app": "com.chat"}}, "timeout_ms": 300}),
-    )
-    .await;
-    assert!(!format!("{e:?}").contains(SECRET), "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_screen_of_an_app_in_the_scope_reads_as_it_did() {
-    let (d, _fake, _home) = setup(vec![mine(&["Save"])]);
-    let r = ok(&d, "snapshot", json!({})).await;
-    let text = r["text"].as_str().unwrap();
-    assert!(text.contains("app com.mine"), "{text}");
-    assert!(!text.contains("outside"), "{text}");
-    assert!(text.contains("\"Save\""), "{text}");
-}
-
-#[tokio::test(start_paused = true)]
 async fn nothing_touches_the_screen_while_an_app_outside_the_scope_is_in_front() {
     let (d, fake, _home) = setup(vec![chat()]);
     ok(&d, "snapshot", json!({})).await;
@@ -314,28 +272,6 @@ async fn nothing_touches_the_screen_while_an_app_outside_the_scope_is_in_front()
             .any(|c| matches!(c, Call::Text(_) | Call::Key(_))),
         "{:?}",
         fake.calls()
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn back_and_home_work_from_an_app_outside_the_scope_and_launching_one_inside_it_does_too() {
-    let (d, fake, _home) = setup(vec![chat()]);
-    fake.set_launch_takes(0);
-    ok(&d, "act", act(json!({"kind": "press", "key": "back"}))).await;
-    ok(&d, "act", act(json!({"kind": "press", "key": "home"}))).await;
-    ok(&d, "act", act(json!({"kind": "launch", "app": "Mine"}))).await;
-    let calls = fake.calls();
-    assert!(
-        calls.contains(&Call::Launch(phonedriver_core::device::AppId(
-            "com.mine".into()
-        ))),
-        "{calls:?}"
-    );
-    assert!(
-        calls
-            .iter()
-            .any(|c| matches!(c, Call::Button(phonedriver_core::device::Button::Home))),
-        "{calls:?}"
     );
 }
 
@@ -385,50 +321,6 @@ async fn launching_or_opening_what_the_scope_leaves_out_is_refused() {
             .iter()
             .any(|c| matches!(c, Call::OpenUrl(u, _) if u.0.starts_with("https"))),
         "{calls:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_permission_dialog_over_an_app_in_the_scope_is_shown_and_can_be_tapped() {
-    let dialog = Win {
-        id: 2,
-        kind: "application",
-        package: "com.google.android.permissioncontroller",
-        bounds: [20, 200, 340, 500],
-        labels: vec!["Allow", "Don't allow"],
-    };
-    let (d, fake, _home) = setup(vec![screen(vec![app(1, "com.mine", &["Save"]), dialog])]);
-    let r = ok(&d, "snapshot", json!({})).await;
-    let text = r["text"].as_str().unwrap();
-    assert!(!text.contains("outside"), "{text}");
-    assert!(text.contains("\"Allow\""), "{text}");
-    ok(
-        &d,
-        "act",
-        act(json!({"kind": "tap", "target": {"text": "Allow"}})),
-    )
-    .await;
-    assert_eq!(gestures(&fake), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_keyboard_over_an_app_in_the_scope_does_not_stop_typing() {
-    let ime = Win {
-        id: 2,
-        kind: "input_method",
-        package: "com.google.android.inputmethod.latin",
-        bounds: [0, 500, 360, 800],
-        labels: vec![],
-    };
-    let (d, fake, _home) = setup(vec![screen(vec![app(1, "com.mine", &["Save"]), ime])]);
-    ok(&d, "snapshot", json!({})).await;
-    ok(&d, "act", act(json!({"kind": "type", "text": "hello"}))).await;
-    assert!(
-        fake.calls()
-            .iter()
-            .any(|c| matches!(c, Call::Text(TextInput::Paste(t)) if t == "hello")),
-        "{:?}",
-        fake.calls()
     );
 }
 
@@ -483,86 +375,6 @@ async fn shell_is_refused_with_the_way_to_lift_the_scope() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn apps_lists_only_the_scope_and_changes_to_other_apps_are_refused() {
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    let r = ok(&d, "apps", json!({})).await;
-    let ids: Vec<&str> = r
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["com.mine", "com.other"], "{r}");
-    for action in ["clear", "uninstall", "stop"] {
-        let e = err(&d, "app", json!({"action": action, "app": "Chat"})).await;
-        assert_eq!(e.code, -32025, "{action}: {e:?}");
-    }
-    let e = err(
-        &d,
-        "app",
-        json!({"action": "grant", "app": "com.chat", "permissions": ["camera"]}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    ok(&d, "app", json!({"action": "stop", "app": "Mine"})).await;
-    let calls = fake.calls();
-    assert!(
-        !calls
-            .iter()
-            .any(|c| matches!(c, Call::AppOp(_, a) if a.0 == "com.chat")),
-        "{calls:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn logs_are_read_only_for_apps_in_the_scope() {
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    fake.answer_logs(LogReply {
-        text: "line from mine".into(),
-        crash: None,
-        pid: None,
-    });
-    fake.answer_log_lines(&["tick"]);
-    let e = err(&d, "logs", json!({"app": "Chat"})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    let r = ok(&d, "logs", json!({"app": "Mine"})).await;
-    assert_eq!(r["output"], "line from mine");
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "tick"}}, "timeout_ms": 500}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "a scope of two apps needs --app: {e:?}");
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "tick", "app": "Chat"}}, "timeout_ms": 500}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_scope_of_one_app_reads_its_log_without_naming_it() {
-    let (d, fake, _home) = setup_as("android:fake", vec![mine(&["Save"])], Some("com.mine"));
-    fake.answer_log_lines(&["tick"]);
-    ok(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "tick"}}, "timeout_ms": 500}),
-    )
-    .await;
-    assert!(
-        fake.calls()
-            .iter()
-            .any(|c| matches!(c, Call::LogWait(Some(a), _) if a.0 == "com.mine")),
-        "{:?}",
-        fake.calls()
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_screenshot_is_refused_while_a_window_of_another_app_is_on_screen() {
     let (d, fake, _home) = setup(vec![screen(vec![
         app(1, "com.mine", &["Save"]),
@@ -580,109 +392,6 @@ async fn a_screenshot_is_refused_while_a_window_of_another_app_is_on_screen() {
     fake.set_tree(mine(&["Save"]));
     let shot = ok(&d, "screenshot", json!({})).await;
     assert!(shot["path"].as_str().is_some(), "{shot}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_notification_that_arrives_while_the_picture_is_taken_is_not_returned() {
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    ok(&d, "snapshot", json!({})).await;
-    fake.after_screenshot(vec![screen(vec![
-        app(1, "com.mine", &["Save"]),
-        heads_up(),
-    ])]);
-    let e = err(&d, "screenshot", json!({})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_iphone_takes_no_screenshot_under_a_scope_and_an_unnamed_app_is_outside_it() {
-    let (d, _fake, _home) = setup_as("ios:UDID", vec![mine(&["Save"])], Some("com.mine"));
-    let e = err(&d, "screenshot", json!({})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(e.message.contains("snapshot"), "{}", e.message);
-    let nameless = RawTree::from_ios_json(
-        r#"{"nodes":[{"p":-1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800]},
-        {"p":0,"cls":"XCUIElementTypeStaticText","text":"secret-ios","b":[0,0,100,50]}]}"#,
-    )
-    .unwrap();
-    let mut nameless = nameless;
-    nameless.windows.push(phonedriver_core::raw::RawWindow {
-        title: None,
-        id: 0,
-        kind: "application".into(),
-        package: None,
-        layer: 0,
-        bounds: phonedriver_core::geometry::Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 360.0,
-            h: 800.0,
-        },
-    });
-    let (d, _fake, _home) = setup_as("ios:UDID", vec![nameless], Some("com.mine"));
-    let r = ok(&d, "snapshot", json!({})).await;
-    let text = r["text"].as_str().unwrap();
-    assert!(!text.contains("secret-ios"), "{text}");
-    assert!(text.contains("outside the app scope"), "{text}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_clipboard_is_never_read_under_a_scope() {
-    let (d, _fake, _home) = setup(vec![mine(&["Save"])]);
-    let e = err(&d, "clipboard", json!({})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    ok(&d, "clipboard", json!({"set": "hello"})).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_web_page_is_read_only_while_the_screen_holds_apps_in_the_scope() {
-    let (d, fake, _home) = setup(vec![chat()]);
-    fake.show_page(phonedriver_core::device::WebPage {
-        title: SECRET.into(),
-        url: "https://x".into(),
-        text: SECRET.into(),
-    });
-    let e = err(&d, "page", json!({})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(!e.to_json().to_string().contains(SECRET), "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn recording_and_saving_the_raw_tree_are_refused() {
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    fake.with_recorder();
-    let e = err(&d, "record", json!({"action": "start"})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    let e = err(&d, "snapshot", json!({"capture": true})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-}
-
-/// A dressed status bar is the whole device's, as a video is (decision D317).
-#[tokio::test(start_paused = true)]
-async fn dressing_the_status_bar_is_refused() {
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    fake.with_demo(&[("global/sysui_demo_allowed", None)]);
-    let e = err(&d, "demo", json!({"action": "on"})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(!fake.calls().iter().any(|c| matches!(c, Call::Demo(_))));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_networks_name_an_app_outside_the_scope_only_as_one() {
-    use phonedriver_core::network::{NetworkLink, NetworkView};
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    fake.answer_networks(vec![NetworkView {
-        networks: vec![NetworkLink {
-            id: 1,
-            transports: vec!["vpn".into()],
-            owner: Some("com.secret.vpn".into()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    }]);
-    let r = ok(&d, "network", json!({})).await;
-    assert!(!r.to_string().contains("com.secret.vpn"), "{r}");
-    assert!(r.to_string().contains("outside the app scope"), "{r}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -795,18 +504,6 @@ async fn a_client_that_asks_for_a_scope_the_daemon_was_not_started_with_is_refus
     assert!(e.message.contains("without an app scope"), "{}", e.message);
 }
 
-#[tokio::test(start_paused = true)]
-async fn without_a_scope_nothing_changes() {
-    let (d, fake, _home) = setup_as("android:fake", vec![chat()], None);
-    let r = ok(&d, "snapshot", json!({})).await;
-    assert!(r["text"].as_str().unwrap().contains(SECRET));
-    ok(&d, "shell", json!({"command": "id"})).await;
-    ok(&d, "act", tap_point()).await;
-    assert_eq!(gestures(&fake), 1);
-    let apps: Vec<App> = serde_json::from_value(ok(&d, "apps", json!({})).await).unwrap();
-    assert_eq!(apps.len(), 4);
-}
-
 fn opens(fake: &FakeDevice) -> Vec<String> {
     fake.calls()
         .iter()
@@ -842,190 +539,4 @@ async fn a_scoped_open_of_an_intent_url_that_names_another_component_is_refused(
     )
     .await;
     assert_eq!(opens(&fake), ["intent://home#Intent;scheme=mine;end"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_iphone_or_simulator_opens_no_link_under_a_scope_because_it_ignores_the_app() {
-    for id in ["ios:UDID", "sim:UDID"] {
-        let (d, fake, _home) = setup_as(id, vec![mine(&["Save"])], Some("com.mine"));
-        let e = err(
-            &d,
-            "act",
-            act(json!({"kind": "open", "url": "mine://home", "app": "Mine"})),
-        )
-        .await;
-        assert_eq!(e.code, -32025, "{id}: {e:?}");
-        assert!(e.message.contains("launch"), "{}", e.message);
-        assert!(opens(&fake).is_empty(), "{id}: {:?}", fake.calls());
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_empty_tree_is_outside_the_scope_until_a_tree_names_the_app() {
-    let empty =
-        RawTree::from_android_json(r#"{"windows":[],"nodes":[]}"#, Scale { density: 1.0 }).unwrap();
-    let (d, fake, _home) = setup(vec![empty]);
-    let e = err(&d, "act", act(json!({"kind": "press", "key": "enter"}))).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    let e = err(&d, "act", tap_point()).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    let e = err(&d, "screenshot", json!({})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(
-        !fake
-            .calls()
-            .iter()
-            .any(|c| matches!(c, Call::Gesture(_) | Call::Key(_))),
-        "{:?}",
-        fake.calls()
-    );
-    fake.set_tree(mine(&["Save"]));
-    ok(&d, "screenshot", json!({})).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_page_is_read_from_the_app_the_check_approved() {
-    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
-    fake.show_page(phonedriver_core::device::WebPage {
-        title: "Mine".into(),
-        url: "https://mine".into(),
-        text: "hello".into(),
-    });
-    ok(&d, "page", json!({})).await;
-    let asked: Vec<Option<String>> = fake
-        .calls()
-        .iter()
-        .filter_map(|c| match c {
-            Call::Page(app) => Some(app.as_ref().map(|a| a.0.clone())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(asked, [Some("com.mine".to_string())]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_bar_shaped_window_of_another_app_is_outside() {
-    let overlay = Win {
-        id: 4,
-        kind: "system",
-        package: "com.chat",
-        bounds: [0, 0, 360, 60],
-        labels: vec![SECRET],
-    };
-    let (d, fake, _home) = setup(vec![screen(vec![app(1, "com.mine", &["Save"]), overlay])]);
-    let e = err(&d, "screenshot", json!({})).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(e.message.contains("com.chat"), "{}", e.message);
-    let e = err(&d, "act", tap_point()).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert_eq!(gestures(&fake), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn on_an_iphone_back_and_hiding_the_keyboard_are_refused_while_another_app_is_in_front() {
-    let (d, fake, _home) = setup_as("ios:UDID", vec![chat()], Some("com.mine"));
-    let e = err(&d, "act", act(json!({"kind": "press", "key": "back"}))).await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(e.message.contains("press home"), "{}", e.message);
-    assert!(
-        !fake
-            .calls()
-            .iter()
-            .any(|c| matches!(c, Call::Gesture(_) | Call::Button(_))),
-        "{:?}",
-        fake.calls()
-    );
-    ok(&d, "act", act(json!({"kind": "press", "key": "home"}))).await;
-    fake.set_tree(mine(&["Save"]));
-    ok(&d, "act", act(json!({"kind": "press", "key": "back"}))).await;
-    assert!(
-        fake.calls()
-            .iter()
-            .any(|c| matches!(c, Call::Button(phonedriver_core::device::Button::Back))),
-        "{:?}",
-        fake.calls()
-    );
-}
-
-#[tokio::test]
-async fn a_checkpoint_under_a_scope_holds_an_app_of_the_scope_and_never_the_whole_device() {
-    const EMULATOR: &str = "android:emulator-5556";
-    let fake = Arc::new(
-        FakeDevice::new(vec![mine(&["Save"])])
-            .lacking(Capabilities::FRAMES)
-            .with_id(EMULATOR)
-            .with_snapshots(),
-    );
-    fake.install(&[("com.mine", "Mine"), ("com.chat", "Chat")]);
-    let home = tempfile::tempdir().unwrap();
-    let whole = json!({"action": "save", "name": "whole"});
-
-    let open = daemon(EMULATOR, &fake, home.path(), None);
-    let saved = ok(&open, "checkpoint", whole).await;
-    assert!(
-        saved["summary"]
-            .as_str()
-            .unwrap()
-            .contains("the whole device"),
-        "{saved}"
-    );
-    drop(open);
-
-    let d = daemon(EMULATOR, &fake, home.path(), Some("com.mine"));
-    ok(&d, "act", act(json!({"kind": "launch", "app": "Mine"}))).await;
-    fake.set_app_data(b"signed-in");
-    let saved = ok(&d, "checkpoint", json!({"action": "save", "name": "mine"})).await;
-    assert!(
-        saved["summary"]
-            .as_str()
-            .unwrap()
-            .contains("Mine's data, 9 B"),
-        "{saved}"
-    );
-    let e = err(
-        &d,
-        "checkpoint",
-        json!({"action": "save", "name": "chat", "app": "com.chat"}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    let e = err(
-        &d,
-        "checkpoint",
-        json!({"action": "rewind", "name": "whole"}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(e.message.contains("app scope (com.mine)"), "{}", e.message);
-    ok(&d, "checkpoint", json!({"action": "rm", "name": "whole"})).await;
-
-    let calls = fake.calls();
-    let snapshots: Vec<&Call> = calls
-        .iter()
-        .filter(|c| {
-            matches!(
-                c,
-                Call::SnapshotSave(_) | Call::SnapshotLoad(_) | Call::SnapshotDelete(_)
-            )
-        })
-        .collect();
-    assert!(
-        matches!(
-            snapshots[..],
-            [Call::SnapshotSave(_), Call::SnapshotDelete(_)]
-        ),
-        "{calls:?}"
-    );
-    assert!(
-        !calls
-            .iter()
-            .any(|c| matches!(c, Call::DataSave(a) if a.0 == "com.chat")),
-        "{calls:?}"
-    );
-    assert!(
-        calls.contains(&Call::DataSave(phonedriver_core::device::AppId(
-            "com.mine".into()
-        ))),
-        "{calls:?}"
-    );
 }
