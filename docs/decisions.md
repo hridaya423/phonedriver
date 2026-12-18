@@ -12565,6 +12565,8 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 
 **Proof.** `daemon::a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call`: a switch that flips 900 ms after the tap. Red on `v0.2.5`: the reply's observation text was empty and `changed` false (`settle_ms` 500). Green with the change (mini, 554 passed in `daemon:: assert:: set:: aimed::`). A flip at 500 ms was already told (the settle saw it); at 2 s the reply says `not confirmed ... is still off`, as before.
 
+**Correction.** A reply that is already a whole new screen (a tap that opened one) stays whole: the late state is put into that screen's text, and the reply is not turned into a one-line diff. Row two of the same test: a tap that opens another app's screen, whose switch flips 1.8 s later. Red on 9864113f: `kind` was `diff` with `~ @e1 switch "Alarm" off → on`; green: `full` with the screen.
+
 **Limits.** A flip that comes after the confirm window is still told by the next call. Seen on the fake device only; the window is a constant, not a timing measured on an emulator.
 
 ## D1320. A waiting assert ends when its client goes away (2026-12-18, amends D1223)

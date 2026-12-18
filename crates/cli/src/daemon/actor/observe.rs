@@ -710,16 +710,17 @@ impl Actor {
         if verdict == Some(true)
             && let Some(now) = now
         {
-            let (kind, text) = answer(s, &now);
             r.observation.header = now.header.clone();
-            if kind == Kind::Diff
-                && r.observation.kind == Kind::Diff
-                && !r.observation.text.is_empty()
-            {
-                r.observation.text = format!("{}\n{text}", r.observation.text);
+            if r.observation.kind == Kind::Full {
+                r.observation.text = now.text(&Filters::default()).unwrap_or_default();
             } else {
-                r.observation.text = text;
-                r.observation.kind = kind;
+                let (kind, text) = answer(s, &now);
+                if kind == Kind::Diff && !r.observation.text.is_empty() {
+                    r.observation.text = format!("{}\n{text}", r.observation.text);
+                } else {
+                    r.observation.text = text;
+                    r.observation.kind = kind;
+                }
             }
             r.observation.changed = true;
             r.changed = true;

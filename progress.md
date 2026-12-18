@@ -11138,3 +11138,7 @@ Red on v0.2.5 (mini, `--test all -- a_secret_for_a_field_that_became`): the call
 ## 2026-12-18. type no longer judges its field on a stale aimed screen (D1321 correction)
 
 Red (mini, `--test all -- a_secret_for_a_field_that_became`): tap a native Password field, open a web page with one, `type --secret` with no `into` went in (`typed into @e1`). Green with `aimed_on` used only when this call resolved `into` and did not bring the field back. `daemon:: assert:: set:: aimed::` 554 passed, clippy clean, `secret_property::` 5 passed, `--lib secrets` 10 passed, break B10 failed 3 of 5 (restored).
+
+## 2026-12-18. A late flip keeps a whole-screen reply whole (D1319 correction)
+
+Red (mini, `--test all -- a_switch_that_repaints_late`): a tap that opened another app, its switch flipping 1.8 s later, came back `kind: diff`, text `~ @e1 switch "Alarm" off → on`. Green: `kind: full` with the screen. Same wider run and clippy as the D1321 correction.
