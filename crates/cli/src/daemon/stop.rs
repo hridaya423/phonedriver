@@ -307,6 +307,7 @@ impl Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceCore for Stoppable {
     fn info(&self) -> &DeviceInfo {
         self.inner.info()
@@ -365,6 +366,7 @@ impl DeviceCore for Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceScreen for Stoppable {
     async fn tree(&self) -> Result<RawTree> {
         self.inner.tree().await
@@ -432,6 +434,7 @@ impl DeviceScreen for Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceInput for Stoppable {
     async fn touches(
         &self,
@@ -518,6 +521,7 @@ impl DeviceInput for Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceApps for Stoppable {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         self.gate()?;
@@ -610,6 +614,7 @@ impl DeviceApps for Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceObserve for Stoppable {
     fn faults(&self) -> Option<tokio::sync::watch::Receiver<phonedriver_core::fault::Faults>> {
         self.inner.faults()
@@ -666,6 +671,7 @@ impl DeviceObserve for Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceEnvironment for Stoppable {
     async fn demo(
         &self,
@@ -708,6 +714,7 @@ impl DeviceEnvironment for Stoppable {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceFiles for Stoppable {
     async fn record_start(&self, path: &Path, fps: Option<u32>) -> Result<()> {
         self.sent();

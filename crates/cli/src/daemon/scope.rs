@@ -143,6 +143,7 @@ impl ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceCore for ScopedDevice {
     fn info(&self) -> &DeviceInfo {
         self.inner.info()
@@ -201,6 +202,7 @@ impl DeviceCore for ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceScreen for ScopedDevice {
     async fn tree(&self) -> Result<RawTree> {
         self.seen().await
@@ -280,6 +282,7 @@ impl DeviceScreen for ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceInput for ScopedDevice {
     async fn landed(&self) -> Result<()> {
         self.inner.landed().await
@@ -371,6 +374,7 @@ impl DeviceInput for ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceApps for ScopedDevice {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         let Some(app) = app else {
@@ -481,6 +485,7 @@ impl DeviceApps for ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceObserve for ScopedDevice {
     fn faults(&self) -> Option<tokio::sync::watch::Receiver<phonedriver_core::fault::Faults>> {
         self.inner.faults()
@@ -601,6 +606,7 @@ impl DeviceObserve for ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceEnvironment for ScopedDevice {
     /// A dressed status bar is the whole device's, as a video is (decision D317); putting one back is allowed.
     async fn demo(
@@ -656,6 +662,7 @@ impl DeviceEnvironment for ScopedDevice {
 }
 
 #[async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl DeviceFiles for ScopedDevice {
     async fn record_start(&self, _path: &Path, _fps: Option<u32>) -> Result<()> {
         Err(refused(format!(
