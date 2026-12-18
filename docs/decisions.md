@@ -12567,3 +12567,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Each step of `wifi on` (the lockdown switch, reading it back, the remote pairing) prints what it is waiting for after 3 s and fails after a limit, 30 s for the lockdown steps and 120 s for the pairing, naming the step and what to do. `doctor` adds a warning for each device usbmuxd lists on Wi-Fi and phonedriver does not: before `wifi on` it says to run it on the cable; after, it says no announcement was found and names multicast DNS on UDP 5353.
 
 **Proof.** Unit tests on Windows (win-pc): a step that never answers fails with its name in 120 s of paused time; a step that answers after the nudge succeeds; usbmuxd listings yield each Wi-Fi-only udid once and skip a cabled one; the two `doctor` texts. Not run against an iPhone on iOS 27.2: whether the pairing now asks on the device, and whether it then completes, is still unproven.
+
+## D1309. The website measures itself with cookieless PostHog; the tool still sends nothing (2026-12-18, beside D9)
+
+**Choice.** phonedriver.dev loads posthog-js (pinned, bundled, sent through `/ingest` on the site's own host) in cookieless mode: page views, autocaptured clicks, dead and rage clicks, heatmaps, web vitals, script errors, and named events for a copied command (`command_copied`), a link to GitHub or npm (`outbound_click`) and a played video (`video_played`). Each event carries `traffic_channel` and `traffic_source` from the landing referrer or `utm_source`, so visits from AI answers count apart from search. The PostHog project discards client IPs. A daily workflow (`stats.yml`) posts the public numbers (stars, npm downloads, release downloads, and repo traffic when a token allows it) to the same project.
+
+**Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
+
+**Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.

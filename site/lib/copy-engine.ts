@@ -17,6 +17,7 @@ export function mountCopy(root: HTMLElement): () => void {
   };
   const copy = (btn: HTMLElement, text: string) =>
     navigator.clipboard.writeText(text).then(() => {
+      window.dispatchEvent(new CustomEvent("pd:copy", { detail: text }));
       const label = btn.querySelector<HTMLElement>("[data-label]") ?? btn;
       btn.dataset.was ??= label.textContent ?? "";
       btn.style.minWidth = `${btn.offsetWidth}px`;
