@@ -728,7 +728,7 @@ async fn text_given_as_a_secret_is_typed_and_never_comes_back_in_the_reply() {
         rig.fake
             .calls()
             .iter()
-            .any(|c| matches!(c, Call::Text(TextInput::PasteSecret(_)))),
+            .any(|c| matches!(c, Call::Text(TextInput::SetSecret(_)))),
         "{:?}",
         rig.fake.calls()
     );

@@ -669,7 +669,7 @@ fn trace_text(home: &Path) -> String {
 }
 
 #[tokio::test(start_paused = true)]
-async fn type_taps_the_field_pastes_and_verifies_the_text_by_reading_it_back() {
+async fn type_taps_the_field_sets_it_and_verifies_the_text_by_reading_it_back() {
     let (source, fake) = FakeSource::with(vec![
         field_tree("", false),
         field_tree("", false),
@@ -679,12 +679,12 @@ async fn type_taps_the_field_pastes_and_verifies_the_text_by_reading_it_back() {
     ok(&d, "default", "snapshot", json!({})).await;
     let r = ok(&d, "default", "act", type_params("héllo 世界", false)).await;
     assert_eq!(r["verified"], true, "{r}");
-    assert_eq!(r["via"], "paste");
+    assert_eq!(r["via"], "set");
     let calls = fake.calls();
     assert!(matches!(calls[0], Call::Gesture(_)), "{calls:?}");
     assert_eq!(
         calls[1],
-        Call::Text(phonedriver_core::device::TextInput::Paste(
+        Call::Text(phonedriver_core::device::TextInput::SetValue(
             "héllo 世界".into()
         ))
     );
@@ -863,14 +863,7 @@ async fn android_text_for_a_field_whose_tap_opened_a_window_goes_to_and_is_check
             "ymine",
             1,
         ),
-        (&into, true, vec![set(""), paste("mine")], "mine", 0),
-        (
-            &into,
-            false,
-            vec![set(""), paste("mine"), set("mine")],
-            "mine",
-            0,
-        ),
+        (&into, true, vec![set("mine")], "mine", 0),
         (&clear, true, vec![set("")], "", 0),
     ] {
         let (source, fake) = FakeSource::of(
@@ -1214,7 +1207,7 @@ async fn secret_text_never_reaches_the_trace_the_reply_or_the_debug_output() {
     assert!(!shown.to_string().contains("hunter2"), "{shown}");
     assert_eq!(
         fake.calls()[1],
-        Call::Text(phonedriver_core::device::TextInput::PasteSecret(
+        Call::Text(phonedriver_core::device::TextInput::SetSecret(
             "hunter2".into()
         ))
     );
@@ -1299,7 +1292,7 @@ async fn a_replayed_secret_is_typed_only_into_a_password_or_one_time_code_field(
     assert_eq!(r["verified"], true, "{r}");
     assert!(fake.calls().iter().any(|c| matches!(
         c,
-        Call::Text(phonedriver_core::device::TextInput::PasteSecret(_))
+        Call::Text(phonedriver_core::device::TextInput::SetSecret(_))
     )));
 }
 
@@ -1369,8 +1362,7 @@ async fn type_into_a_field_with_text_replaces_it_and_append_keeps_it() {
     let r = ok(&d, "default", "act", type_params("07", false)).await;
     assert_eq!(r["verified"], true, "{r}");
     let calls = fake.calls();
-    assert_eq!(calls[1], Call::Text(TextInput::SetValue(String::new())));
-    assert_eq!(calls[2], Call::Text(TextInput::Paste("07".into())));
+    assert_eq!(calls[1], Call::Text(TextInput::SetValue("07".into())));
 
     let (source, fake) = FakeSource::with(vec![
         field_tree("ab", false),
@@ -1523,7 +1515,7 @@ async fn plain_text_is_refused_in_a_one_time_code_field_but_a_secret_goes_in() {
         assert!(
             fake.calls().iter().any(|c| matches!(
                 c,
-                Call::Text(phonedriver_core::device::TextInput::PasteSecret(_))
+                Call::Text(phonedriver_core::device::TextInput::SetSecret(_))
             )),
             "{:?}",
             fake.calls()
