@@ -11067,3 +11067,11 @@ Issue #80: on an Android 13 head unit, with the control center open, `swipe` by 
 Red on the mini with v0.2.1 code: `cargo test -p phonedriver --test all aimed::a_swipe_by_points` failed with `RpcError { code: -32025, message: "another app took the screen (System UI); nothing was sent" }`. Green with the fix: `aimed` 68 passed, the full `--test all` 1879 passed (88 ignored), `phonedriver-core` 502 passed, and clippy on both crates printed no warnings.
 
 On the win-pc emulator-5554 (API 37 Pixel), both v0.2.1 and the fix closed an open shade with `swipe up --from 205,900` (focus `NotificationShade`, then the launcher), so the emulator does not reproduce the head unit. Nothing was run on an automotive device.
+
+## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
+
+Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.
+
+Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
+
+Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.

@@ -1344,6 +1344,16 @@ pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Che
             "ios usbmuxd",
             format!("answers; {} iPhone or iPad attached", attached.len()),
         ));
+        let remembered = phonedriver_ios::lan::remembered(home);
+        for udid in phonedriver_ios::transport::network_only()
+            .await
+            .unwrap_or_default()
+        {
+            let name = format!("ios:{udid}");
+            if wants(only, &name) && !attached.iter().any(|d| d.udid == udid) {
+                checks.push(wifi_only(&name, remembered.contains(&udid)));
+            }
+        }
     }
     if XCODE
         && attached.iter().any(|d| {
@@ -1429,6 +1439,25 @@ pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Che
         });
     }
     checks
+}
+
+/// A device usbmuxd lists on Wi-Fi that phonedriver does not list: phonedriver finds a device on Wi-Fi by its own
+/// network announcement, only after `phonedriver wifi on` ran on the cable (D47, D103; issue #81).
+fn wifi_only(name: &str, remembered: bool) -> Check {
+    match remembered {
+        false => Check::bad(
+            Status::Warn,
+            name,
+            "usbmuxd sees it on Wi-Fi, but phonedriver reaches a device on Wi-Fi only after `phonedriver wifi on` ran on the cable",
+            "Plug it in, unlock it, run `phonedriver wifi on`, then unplug it.",
+        ),
+        true => Check::bad(
+            Status::Warn,
+            name,
+            "usbmuxd sees it on Wi-Fi, but phonedriver found no announcement from it on this network within 2 s",
+            "Wake and unlock it. If it still is not listed, check that the firewall lets multicast DNS (UDP port 5353) in on this network.",
+        ),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1695,6 +1724,21 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_device_usbmuxd_sees_only_on_wifi_asks_for_wifi_on_until_it_is_remembered() {
+        let new = wifi_only("ios:A", false);
+        assert_eq!((new.status, new.name.as_str()), (Status::Warn, "ios:A"));
+        assert!(
+            new.detail.contains("`phonedriver wifi on`"),
+            "{}",
+            new.detail
+        );
+        assert!(new.fix.unwrap().contains("Plug it in"));
+        let known = wifi_only("ios:A", true);
+        assert!(known.detail.contains("no announcement"), "{}", known.detail);
+        assert!(known.fix.unwrap().contains("UDP port 5353"));
+    }
+
     #[test]
     fn a_simulator_whose_xctest_log_is_off_says_so_and_why() {
         use phonedriver_ios::device::XctestLog;
