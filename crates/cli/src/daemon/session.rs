@@ -12,15 +12,28 @@ use super::verify::same_phone_number;
 use crate::wire::{PointJson, Target};
 
 /// The screen a new one replaced, kept while the agent is still shown that new one (`covering` is its refs).
+#[derive(Clone)]
 struct Below {
     covering: Vec<Ref>,
     screen: Rendered,
 }
 
 /// A screen the agent was shown whole and then left, and the call that last showed it.
+#[derive(Clone)]
 struct Left {
     at: u32,
     screen: Rendered,
+}
+
+/// What a session remembers of the screens it showed, as it was when a call of several steps began (decision D1318).
+pub struct HistoryMark {
+    pub baseline: Option<Rendered>,
+    below: Option<Below>,
+    left: std::collections::VecDeque<Left>,
+    calls: u32,
+    shown_at: u32,
+    whole: bool,
+    came_back: bool,
 }
 
 fn refs_of(r: &Rendered) -> Vec<Ref> {
@@ -223,6 +236,43 @@ impl Session {
     /// `diff_for_reply` for `snapshot --diff`, which remembers only the one screen before the last.
     pub fn diff_for_snapshot(&mut self, now: &Rendered) -> Option<DiffOrFull> {
         self.reply_diff(now, false)
+    }
+
+    pub fn mark_history(&self) -> HistoryMark {
+        HistoryMark {
+            baseline: self.last.clone(),
+            below: self.below.clone(),
+            left: self.left.clone(),
+            calls: self.calls,
+            shown_at: self.shown_at,
+            whole: self.whole,
+            came_back: self.came_back,
+        }
+    }
+
+    /// A call of several steps showed the agent one screen, the one it ended on, against the screen the call began
+    /// on (`mark.baseline`): the screens its steps passed through leave the history, and the call counts as one reply.
+    pub fn close_history(&mut self, mark: HistoryMark, shown: bool) {
+        self.below = mark.below;
+        self.left = mark.left;
+        self.calls = mark.calls;
+        self.shown_at = mark.shown_at;
+        self.whole = mark.whole;
+        self.came_back = mark.came_back;
+        let Some(now) = self.last.clone() else {
+            return;
+        };
+        match mark.baseline {
+            Some(base) => {
+                self.last = Some(base);
+                self.reply_diff(&now, true);
+                self.last = Some(now);
+            }
+            None => self.was_shown(true),
+        }
+        if !shown {
+            self.whole_unless(false);
+        }
     }
 
     /// The agent was shown `last` by a call that did not go through `diff_for_reply`.

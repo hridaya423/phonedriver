@@ -294,3 +294,158 @@ async fn a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches() {
         assert!(plain < Duration::from_millis(1000), "{plain:?}");
     }
 }
+
+fn form(error: bool, email: &str) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.EditText","desc":"Email","text":"{email}","b":[0,100,360,160],"f":"vVeEF","a":["tap"]}}"#
+        ),
+        r#"{"p":0,"w":1,"cls":"android.widget.Button","text":"Create","b":[0,300,360,360],"f":"vVe","a":["tap"]}"#
+            .to_string(),
+    ];
+    if error {
+        nodes.push(
+            r#"{"p":0,"w":1,"cls":"android.widget.TextView","text":"Enter an email","b":[0,200,360,240],"f":"vVe"}"#
+                .to_string(),
+        );
+    }
+    RawTree::from_android_json(
+        &format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[{}]}}"#,
+            nodes.join(",")
+        ),
+        Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+async fn batch(d: &Daemon, steps: Value) -> Value {
+    d.call("default", "batch", json!({"steps": steps}))
+        .await
+        .unwrap_or_else(|e| panic!("batch failed: {e:?}"))
+}
+
+/// A step that typed something the screen shows, then a tap the app drew a press for and answered with nothing: the
+/// batch's own diff is not empty, so the tap's step carries the mark.
+#[tokio::test(start_paused = true)]
+async fn a_dead_tap_after_a_step_that_changed_the_screen_is_marked_on_its_own_step() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![form(true, "")])
+            .with_motion()
+            .with_id("android:emulator-5554"),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| {
+        let fake = weak.upgrade()?;
+        frame(&fake, 40.0);
+        None
+    });
+    fake.on_text(|_| Some(vec![form(false, "a@b.co")]));
+    let r = batch(
+        &d,
+        json!([
+            {"kind": "type", "text": "a@b.co", "into": {"text": "Email"}},
+            {"kind": "tap", "target": {"text": "Create"}},
+        ]),
+    )
+    .await;
+    assert_eq!(r["steps"][0]["redrawn"], Value::Null, "{r}");
+    assert_eq!(r["steps"][1]["redrawn"], true, "{r}");
+    assert!(
+        !r["observation"]["text"].as_str().unwrap().is_empty(),
+        "{r}"
+    );
+}
+
+fn page(name: &str, labels: [&str; 4]) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{name}","b":[0,20,360,60],"f":"vVe"}}"#
+        ),
+    ];
+    for (i, l) in labels.iter().enumerate() {
+        nodes.push(format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.Button","text":"{l}","b":[0,{},360,{}],"f":"vVe","a":["tap"]}}"#,
+            100 + i * 100,
+            160 + i * 100
+        ));
+    }
+    RawTree::from_android_json(
+        &format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[{}]}}"#,
+            nodes.join(",")
+        ),
+        Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+const A: [&str; 4] = ["Apple", "Apricot", "Avocado", "Almond"];
+const B: [&str; 4] = ["Banana", "Blueberry", "Beet", "Brioche"];
+const C: [&str; 4] = ["Cherry", "Cocoa", "Carrot", "Cashew"];
+
+/// A batch of two taps shows the agent only the screen it ended on: the screen in the middle was never seen, so a
+/// later back to it is a screen the agent has not been shown whole, not "back".
+#[tokio::test(start_paused = true)]
+async fn a_screen_only_a_batch_passed_through_is_not_told_as_back() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![page("A", A)])
+            .with_motion()
+            .with_id("android:emulator-5554"),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let weak = Arc::downgrade(&fake);
+    let taps = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |_| {
+        let fake = weak.upgrade()?;
+        frame(&fake, 40.0);
+        match taps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => Some(vec![page("B", B)]),
+            1 => Some(vec![page("C", C)]),
+            _ => None,
+        }
+    });
+    let r = batch(
+        &d,
+        json!([
+            {"kind": "tap", "target": {"text": "Apple"}},
+            {"kind": "tap", "target": {"text": "Banana"}},
+        ]),
+    )
+    .await;
+    assert_eq!(r["observation"]["kind"], "full", "{r}");
+    fake.set_tree(page("B", B));
+    frame(&fake, 800.0);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let back = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "press", "key": "back"}}),
+        )
+        .await
+        .unwrap();
+    let text = back["observation"]["text"].as_str().unwrap();
+    assert_eq!(back["observation"]["kind"], "full", "{back}");
+    assert!(!text.contains("is back"), "{back}");
+    assert!(text.contains("Banana"), "{back}");
+}

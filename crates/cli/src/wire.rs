@@ -1403,6 +1403,9 @@ pub struct StepResult {
     /// Why this step changed nothing the tree shows, as a tap's reply says it (decision D1188).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub nochange: Option<phonedriver_core::nochange::NoChange>,
+    /// This tap drew something and no listed element changed, and no reason names why (decision D1317).
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub redrawn: bool,
 }
 
 /// The step that failed: its 1-based position and the error as `Error::to_rpc` builds it.
