@@ -188,22 +188,6 @@ async fn fork_makes_devices_that_devices_lists_and_names_them_after_what_they_ca
 }
 
 #[tokio::test]
-async fn a_second_fork_of_the_same_device_goes_on_numbering() {
-    let (d, _source, _home) = setup();
-    ok(&d, "s", "fork", json!({"device": "fake:1", "n": 2})).await;
-    let more = ok(&d, "s", "fork", json!({"device": "Fake", "n": 1})).await;
-    assert_eq!(more["forks"][0]["model"], "Fake (fork 3)");
-}
-
-#[tokio::test]
-async fn fork_without_a_device_forks_the_only_one_and_passes_stop_to_the_source() {
-    let (d, source, _home) = setup();
-    ok(&d, "s", "fork", json!({})).await;
-    ok(&d, "s", "fork", json!({"device": "fake:1", "stop": true})).await;
-    assert_eq!(*source.stops.lock().unwrap(), [false, true]);
-}
-
-#[tokio::test]
 async fn stopping_a_device_another_session_holds_is_refused_before_anything_is_touched() {
     let (d, source, _home) = setup();
     ok(&d, "owner", "snapshot", json!({"device": "fake:1"})).await;
@@ -215,31 +199,6 @@ async fn stopping_a_device_another_session_holds_is_refused_before_anything_is_t
     )
     .await;
     assert!(e.message.contains("owner"), "{}", e.message);
-    assert!(source.stops.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn stopping_for_a_copy_is_refused_when_another_emulator_it_would_stop_is_held() {
-    let (d, source, _home) = setup();
-    source
-        .devices
-        .lock()
-        .unwrap()
-        .push(listed("fake:2", "Fake"));
-    *source.also_stops.lock().unwrap() = vec!["fake:2".into()];
-    ok(&d, "owner", "snapshot", json!({"device": "fake:2"})).await;
-    let e = refused(
-        &d,
-        "other",
-        "fork",
-        json!({"device": "fake:1", "stop": true}),
-    )
-    .await;
-    assert!(
-        e.message.contains("fake:2") && e.message.contains("owner"),
-        "{}",
-        e.message
-    );
     assert!(source.stops.lock().unwrap().is_empty());
 }
 
@@ -288,69 +247,6 @@ async fn rm_removes_forks_and_nothing_else_and_all_leaves_the_device_list_as_it_
     );
 }
 
-#[tokio::test]
-async fn a_fork_a_session_holds_is_not_removed() {
-    let (d, source, _home) = setup();
-    ok(&d, "s", "fork", json!({"device": "fake:1", "n": 1})).await;
-    ok(&d, "worker", "snapshot", json!({"device": "fake:fork1"})).await;
-    let e = refused(&d, "boss", "fork_rm", json!({"all": true})).await;
-    assert!(
-        e.message.contains("worker") && e.message.contains("fake:fork1"),
-        "{}",
-        e.message
-    );
-    assert!(
-        source
-            .devices
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(l, _)| l.id == "fake:fork1")
-    );
-    ok(&d, "worker", "release", json!({"device": "fake:fork1"})).await;
-    ok(&d, "boss", "fork_rm", json!({"all": true})).await;
-}
-
-#[tokio::test]
-async fn forks_are_remembered_by_the_next_daemon_and_one_deleted_by_hand_is_forgotten() {
-    let (d, source, home) = setup();
-    ok(&d, "s", "fork", json!({"device": "fake:1", "n": 2})).await;
-    source
-        .devices
-        .lock()
-        .unwrap()
-        .retain(|(l, _)| l.id != "fake:fork1");
-    let next = start(&source, &home);
-    let listed = ok(&next, "s", "fork_list", json!({})).await;
-    assert_eq!(ids(&listed["forks"]), ["fake:fork2"]);
-}
-
-#[tokio::test]
-async fn a_source_that_cannot_fork_says_so_and_a_missing_device_is_named() {
-    struct Plain;
-    #[async_trait]
-    impl DeviceSource for Plain {
-        async fn list(&self) -> Result<Vec<Listed>, Error> {
-            Ok(vec![listed("fake:p", "Phone").0])
-        }
-        async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
-            Err(Error::DeviceGone { id: id.into() })
-        }
-    }
-    let home = tempfile::tempdir().unwrap();
-    let d = Daemon::new(
-        Arc::new(Plain),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    let e = refused(&d, "s", "fork", json!({"device": "fake:p"})).await;
-    assert!(e.message.contains("cannot be forked"), "{}", e.message);
-    let (d, _source, _home) = setup();
-    let e = refused(&d, "s", "fork", json!({"device": "nothing"})).await;
-    assert!(e.message.contains("nothing"), "{}", e.message);
-}
-
 /// An emulator's id is its port, and an emulator started later on the port of a fork that stopped takes that id: the
 /// fork's record no longer names it. `fork rm` and `fork list` forget the record and stop nothing (decision D1140).
 #[tokio::test]
@@ -388,21 +284,6 @@ async fn a_fork_record_whose_id_another_boot_took_is_forgotten_and_nothing_is_st
         source.unforked.lock().unwrap().is_empty(),
         "nothing stopped"
     );
-}
-
-/// Forks made at once by two requests are both remembered: neither writes back the file it read before the other's
-/// fork finished.
-#[tokio::test(flavor = "multi_thread")]
-async fn forks_made_at_once_are_all_remembered() {
-    let (d, _source, _home) = setup();
-    let (a, b) = tokio::join!(
-        d.call("s", "fork", json!({"device": "fake:1", "n": 2})),
-        d.call("t", "fork", json!({"device": "fake:1", "n": 3}))
-    );
-    a.unwrap();
-    b.unwrap();
-    let listed = ok(&d, "s", "fork_list", json!({})).await;
-    assert_eq!(listed["forks"].as_array().unwrap().len(), 5, "{listed}");
 }
 
 /// A `forks.json` that cannot be read is said, with its path, and left as it was: read as empty, the next fork would

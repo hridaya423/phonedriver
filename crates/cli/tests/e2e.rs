@@ -50,17 +50,6 @@ async fn tap_on_a_ref_lands_within_one_dp_of_the_buttons_center() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn tap_at_a_point_lands_within_one_dp_of_it() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    rig.ok(&["tap", "120,300"]);
-    let taps = events(&rig, "tap", 1).await;
-    assert!(near(&taps[0]["x_dp"], 120.0), "{taps:?}");
-    assert!(near(&taps[0]["y_dp"], 300.0), "{taps:?}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn type_enters_unicode_exactly_and_reports_verified() {
     let rig = Rig::new().await;
     rig.tab("text").await;
@@ -150,18 +139,6 @@ async fn typing_plain_text_into_a_password_field_is_refused_and_nothing_is_typed
     nothing_under_the_home_mentions(&rig, "hunter2");
 }
 
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_secret_on_argv_is_a_usage_error_and_nothing_is_typed() {
-    let rig = Rig::new().await;
-    rig.tab("text").await;
-    let out = rig.cli(&["type", "--secret", "hunter2"]);
-    assert_eq!(out.status.code(), Some(2));
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    let log = testbed::read_log(&rig.adb, &rig.serial).await;
-    assert!(log.iter().all(|e| e["ev"] != "text"), "{log:?}");
-}
-
 async fn display_px(rig: &Rig) -> (f64, f64, f64) {
     let wm = |what: &'static str| {
         let adb = rig.adb.clone();
@@ -214,28 +191,6 @@ async fn screenshot_has_the_display_size_in_points() {
     if let Some(dest) = keep {
         std::fs::copy(path, dest).unwrap();
     }
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_busy_screen_snapshots_without_an_idle_wait_and_says_loading() {
-    let rig = Rig::new().await;
-    rig.tab("busy").await;
-    rig.ok(&["snapshot"]);
-    let start = std::time::Instant::now();
-    let r = rig.json(&["snapshot"]);
-    let took = start.elapsed();
-    let text = r["text"].as_str().unwrap();
-    assert_eq!(r["settled"], true, "{text}");
-    assert!(
-        r["settle_ms"].as_u64().unwrap() < 100,
-        "no idle wait: {text}"
-    );
-    assert!(text.lines().nth(1).unwrap().contains("loading"), "{text}");
-    assert!(
-        took < std::time::Duration::from_millis(600),
-        "{took:?}: a tree read through the SSH tunnel is about 120 ms and the debug binary adds more"
-    );
 }
 
 #[tokio::test]

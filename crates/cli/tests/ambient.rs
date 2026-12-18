@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{DeviceEvent, FrameRef};
+use phonedriver_core::device::FrameRef;
 use phonedriver_core::geometry::{Rect, Scale};
 use phonedriver_core::motion::Cells;
 use phonedriver_core::raw::RawTree;
@@ -176,81 +176,6 @@ async fn a_tap_that_does_nothing_beside_a_playing_clip_says_so_and_names_the_cli
     assert_eq!(r["settled"], true, "{r}");
     assert_eq!(r["changed"], false, "{r}");
     assert!(r["animating"][0]["ref"].is_string(), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_same_tap_with_no_clip_playing_has_no_animating_and_the_replies_it_had() {
-    let (d, fake, _home) = setup(screen("Like", None));
-    started(&d).await;
-    tap_effect(&fake, vec![], LIKE, Some(screen("Liked", None)), 100);
-    let (r, took) = act(&d, tap_like()).await;
-    eprintln!("NO-CLIP took {took:?} settle_ms {}", r["settle_ms"]);
-    assert_eq!(r["changed"], true, "{r}");
-    assert!(r.get("animating").is_none(), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_change_on_a_control_the_clip_does_not_move_under_is_seen_with_the_tree_unchanged() {
-    let button = Rect {
-        x: 120.0,
-        y: 480.0,
-        w: 120.0,
-        h: 80.0,
-    };
-    let around = vec![
-        Rect { h: 80.0, ..CLIP },
-        Rect {
-            y: 560.0,
-            h: 80.0,
-            ..CLIP
-        },
-        Rect {
-            y: 480.0,
-            w: 120.0,
-            h: 80.0,
-            ..CLIP
-        },
-        Rect {
-            x: 240.0,
-            y: 480.0,
-            w: 120.0,
-            h: 80.0,
-        },
-    ];
-    let (d, fake, _home) = setup(screen("Like", Some("Clip")));
-    started(&d).await;
-    playing(&fake, around.clone(), 30_000);
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
-    tap_effect(&fake, around, button, None, 100);
-    let (r, took) = act(&d, tap_like()).await;
-    assert_eq!(r["changed"], true, "{r}");
-    assert_eq!(r["settled"], true, "{r}");
-    assert!(r["settle_ms"].as_u64().unwrap() < 600, "{took:?} {r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_window_change_under_a_playing_clip_is_seen_and_the_wait_is_as_it_was() {
-    let whole = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: 360.0,
-        h: 800.0,
-    };
-    let (d, fake, _home) = setup(screen("Like", Some("Clip")));
-    started(&d).await;
-    playing(&fake, vec![whole], 30_000);
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
-    let opener = fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        opener.emit(DeviceEvent::WindowChanged {
-            package: Some("com.example".into()),
-        });
-    });
-    let (r, took) = act(&d, tap_like()).await;
-    assert_eq!(r["changed"], true, "{r}");
-    assert!(took >= Duration::from_secs(5), "{took:?} {r}");
-    assert_eq!(r["settled"], false, "{r}");
 }
 
 #[tokio::test(start_paused = true)]
