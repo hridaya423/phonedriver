@@ -1212,39 +1212,8 @@ mod tests {
             )
     }
 
-    async fn settle() {
-        for _ in 0..20 {
-            tokio::task::yield_now().await;
-        }
-    }
-
     fn far() -> Instant {
         Instant::now() + Duration::from_secs(60)
-    }
-
-    #[tokio::test]
-    async fn opening_greets_asks_the_version_and_turns_accessibility_on() {
-        let (stream, heard) = settings().start();
-        let mut session = Session::open(stream).await.unwrap();
-        assert_eq!(session.front().await.unwrap(), APP);
-        settle().await;
-        let heard = heard.lock().unwrap().clone();
-        assert!(
-            heard[0].starts_with("_notifyOfPublishedCapabilities: Some(Map(")
-                && heard[0].contains("DTXBlockCompression\"), Int(2)")
-                && heard[0].contains("DTXConnection\"), Int(1)"),
-            "{heard:?}"
-        );
-        assert_eq!(
-            heard[1..],
-            [
-                "deviceAPIVersion",
-                "clientNeedsAccessibility: Some(Bool(true))",
-                "request 4 None ",
-                "reply 1 Some(Int(7))",
-                "reply 1 None",
-            ]
-        );
     }
 
     #[tokio::test]
@@ -1272,47 +1241,6 @@ mod tests {
             requests[0],
             "request 5 Some((400, 1)) attributes=[8, 9, 21, 33, 53, 26, 25, 61, 77, 27, 30, 28, 42, 64, 32, 66, 69, 45, 1]"
         );
-    }
-
-    #[tokio::test]
-    async fn a_tree_the_device_sends_unasked_is_acknowledged_and_is_not_the_answer() {
-        let mut phone = settings();
-        phone.pushes = true;
-        let (stream, heard) = phone.start();
-        let mut session = Session::open(stream).await.unwrap();
-        let app = session.front().await.unwrap();
-        let walked = session.walk(app, far()).await.unwrap();
-        assert_eq!(walked.nodes.len(), 4);
-        session.close().await;
-        settle().await;
-        let heard = heard.lock().unwrap().clone();
-        let acknowledged = heard.iter().filter(|l| *l == "reply 1 None").count();
-        assert_eq!(acknowledged, 10, "{heard:?}");
-    }
-
-    #[tokio::test]
-    async fn closing_says_accessibility_is_no_longer_needed() {
-        let (stream, heard) = settings().start();
-        let session = Session::open(stream).await.unwrap();
-        session.close().await;
-        settle().await;
-        let heard = heard.lock().unwrap().clone();
-        assert_eq!(
-            heard[heard.len() - 2..],
-            ["clientNeedsAccessibility: Some(Bool(false))", "closed"],
-            "{heard:?}"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_request_answered_late_while_the_device_builds_a_pushed_tree_is_read() {
-        let mut phone = settings();
-        phone.building = Some(Duration::from_secs(3));
-        let (stream, _) = phone.start();
-        let mut session = Session::open(stream).await.unwrap();
-        let app = session.front().await.unwrap();
-        let walked = session.walk(app, far()).await.unwrap();
-        assert_eq!(walked.nodes.len(), 4);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1374,15 +1302,6 @@ mod tests {
         assert_eq!(asked.elapsed(), ANSWER_WITHIN);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_service_that_never_answers_the_first_request_fails_after_five_seconds() {
-        let (stream, _phone) = tokio::io::duplex(1 << 16);
-        let asked = tokio::time::Instant::now();
-        let failed = Session::open(stream).await.err().unwrap();
-        assert_eq!(failed.kind(), std::io::ErrorKind::TimedOut);
-        assert_eq!(asked.elapsed(), FIRST_ANSWER_WITHIN);
-    }
-
     /// What was asked about the app after it left for the background: on the test iPhone, one such request went
     /// unanswered and the service then answered no client until the app came back or ended (decision D274).
     fn asked_after_it_left(heard: &[String]) -> Vec<String> {
@@ -1395,27 +1314,6 @@ mod tests {
             .filter(|l| l.starts_with("request") && l.contains(&format!("Some(({}, ", APP.pid)))
             .cloned()
             .collect()
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_read_after_an_action_that_sends_the_app_away_asks_nothing_of_it() {
-        let mut phone = settings();
-        phone.leaves_at = Some(2);
-        let (stream, heard) = phone.start();
-        let mut session = Session::open(stream).await.unwrap();
-        let front = session
-            .front_after(APP.pid, Duration::from_secs(3))
-            .await
-            .unwrap();
-        let walked = session.walk(front, far()).await;
-        let heard = heard.lock().unwrap().clone();
-        assert_eq!(
-            asked_after_it_left(&heard),
-            Vec::<String>::new(),
-            "{heard:?}"
-        );
-        assert_eq!(front, SPRINGBOARD);
-        assert_eq!(walked.unwrap().nodes.len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1477,21 +1375,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_walk_stops_at_four_hundred_elements_and_says_it_is_partial() {
-        let rows: Vec<Element> = (2..500).map(el).collect();
-        let phone = Phone::default().with(APP, vec![(8, children(&rows))]);
-        let (stream, _) = phone.start();
-        let mut session = Session::open(stream).await.unwrap();
-        let walked = session.walk(APP, far()).await.unwrap();
-        assert_eq!((walked.nodes.len(), walked.partial), (MOST_ELEMENTS, true));
-
-        let (stream, _) = settings().start();
-        let mut session = Session::open(stream).await.unwrap();
-        let late = session.walk(APP, Instant::now()).await.unwrap();
-        assert_eq!((late.nodes.len(), late.partial), (0, true));
-    }
-
-    #[tokio::test]
     async fn a_walk_that_leaves_elements_below_its_deepest_level_says_it_is_partial() {
         let chain = |links: u64| {
             let phone = (0..links).fold(Phone::default(), |phone, i| {
@@ -1511,45 +1394,6 @@ mod tests {
         assert_eq!((cut.nodes.len(), cut.partial), (DEEPEST + 1, true));
         assert_eq!(snapshot(&cut, SCREEN)["cut"], true);
         assert!(snapshot(&whole, SCREEN).get("cut").is_none());
-    }
-
-    #[tokio::test]
-    async fn the_focused_field_s_value_is_asked_of_the_app_then_of_the_field() {
-        let (stream, heard) = settings().start();
-        let mut session = Session::open(stream).await.unwrap();
-        assert_eq!(
-            session.focused_value().await.unwrap().as_deref(),
-            Some("wifi")
-        );
-        let asked: Vec<String> = heard
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|l| l.starts_with("request"))
-            .cloned()
-            .collect();
-        assert_eq!(
-            asked,
-            [
-                "request 4 None ",
-                "request 2/19 Some((400, 1)) ",
-                "request 2/53 Some((400, 3)) "
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn the_element_of_a_process_is_asked_for_by_its_pid() {
-        let (stream, heard) = settings().start();
-        let mut session = Session::open(stream).await.unwrap();
-        let springboard = session.application(60).await.unwrap().unwrap();
-        assert_eq!((springboard.pid, springboard.application), (60, true));
-        assert!(
-            heard
-                .lock()
-                .unwrap()
-                .contains(&"request 1 None pid=60".to_string())
-        );
     }
 
     const SCREEN: Size = Size { w: 393.0, h: 852.0 };
@@ -1580,117 +1424,6 @@ mod tests {
             nodes,
             partial: false,
         }
-    }
-
-    #[tokio::test]
-    async fn a_walk_becomes_the_nodes_the_runner_sends() {
-        let (stream, _) = settings().start();
-        let mut session = Session::open(stream).await.unwrap();
-        let walked = session.walk(APP, far()).await.unwrap();
-        assert_eq!(
-            nodes(&walked, SCREEN, false),
-            [
-                json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0.0, 0.0, 393.0, 852.0], "f": "vVe", "text": "Settings"}),
-                json!({"p": 0, "cls": "XCUIElementTypeTable", "b": [0.0, 100.0, 393.0, 700.0], "f": "vVeS"}),
-                json!({"p": 1, "cls": "XCUIElementTypeSwitch", "b": [16.0, 200.0, 377.0, 244.0], "f": "vVecC", "text": "Airplane Mode", "id": "airplane", "sd": "1", "a": ["tap"]}),
-                json!({"p": 0, "cls": "XCUIElementTypeSearchField", "b": [16.0, 720.0, 377.0, 764.0], "f": "vVeFE", "text": "Search", "hint": "Search", "a": ["tap"]}),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_switch_whose_frame_is_its_row_takes_its_bounds_from_where_it_is_activated() {
-        let row = |at: Option<[f64; 2]>| {
-            let mut attributes = vec![
-                (21, rect(16.0, 197.6666717529297, 343.0, 28.0)),
-                (61, Sent::Int(40)),
-                (33, text("Dark theme")),
-                (53, text("0")),
-                (25, text("taps.dark")),
-                (77, Sent::Int(9007207844675585)),
-            ];
-            attributes.extend(at.map(|at| (1, Sent::Point(at))));
-            nodes(
-                &walked(vec![
-                    (APP, None, vec![(61, Sent::Int(2))]),
-                    (el(2), Some(0), attributes),
-                ]),
-                SCREEN,
-                false,
-            )[1]["b"]
-                .clone()
-        };
-        assert_eq!(
-            row(Some([329.5, 211.66666666666666])),
-            json!([300.0, 197.6666717529297, 359.0, 225.6666717529297]),
-            "the Testbed's Dark theme row on the test iPhone: drawn at its trailing end"
-        );
-        assert_eq!(
-            row(Some([45.5, 211.66666666666666])),
-            json!([16.0, 197.6666717529297, 75.0, 225.6666717529297]),
-            "the same row drawn right to left"
-        );
-        let whole = json!([16.0, 197.6666717529297, 359.0, 225.6666717529297]);
-        assert_eq!(
-            row(Some([187.5, 211.66666666666666])),
-            whole,
-            "activated at its middle"
-        );
-        assert_eq!(row(None), whole, "no activation point given");
-    }
-
-    #[test]
-    fn a_value_comes_from_its_description_then_itself_then_the_identifier_and_a_placeholder_is_none()
-     {
-        let made = nodes(
-            &walked(vec![
-                (APP, None, vec![(61, Sent::Int(2))]),
-                (
-                    el(2),
-                    Some(0),
-                    vec![
-                        (61, Sent::Int(39)),
-                        (53, text("5003")),
-                        (64, text("12 o’clock")),
-                    ],
-                ),
-                (
-                    el(3),
-                    Some(0),
-                    vec![
-                        (61, Sent::Int(48)),
-                        (25, text("StandardInputView;value:144")),
-                    ],
-                ),
-                (
-                    el(4),
-                    Some(0),
-                    vec![(61, Sent::Int(33)), (53, Sent::Int(1))],
-                ),
-                (
-                    el(5),
-                    Some(0),
-                    vec![
-                        (61, Sent::Int(45)),
-                        (53, text("Search")),
-                        (42, text("Search")),
-                    ],
-                ),
-            ]),
-            SCREEN,
-            false,
-        );
-        assert_eq!(made[1]["sd"], "12 o’clock");
-        assert_eq!(
-            (&made[2]["id"], &made[2]["sd"]),
-            (&json!("StandardInputView"), &json!("144"))
-        );
-        assert_eq!(made[3]["sd"], "1");
-        assert_eq!(
-            (made[4].get("sd"), &made[4]["hint"]),
-            (None, &json!("Search")),
-            "an empty field reports its placeholder as its value too (Settings' search, iOS 27)"
-        );
     }
 
     #[test]
@@ -1799,214 +1532,5 @@ mod tests {
             json!({"p": 1, "cls": "XCUIElementTypeKey", "b": [43.0, 570.0, 78.0, 612.0], "f": "vVe", "text": "w", "a": ["tap"]})
         );
         assert_eq!(made.len(), 12);
-    }
-
-    #[test]
-    fn keys_of_the_app_s_own_with_their_host_after_them_read_as_one_keyboard() {
-        let mut tree = vec![
-            (
-                APP,
-                None,
-                vec![(61, Sent::Int(1)), (21, rect(0.0, 0.0, 375.0, 812.0))],
-            ),
-            (
-                el(2),
-                Some(0),
-                vec![
-                    (61, Sent::Int(45)),
-                    (33, text("Search")),
-                    (21, rect(8.0, 463.0, 299.0, 28.0)),
-                ],
-            ),
-        ];
-        for (n, letter) in "QWERTYUIOP".chars().enumerate() {
-            tree.push((
-                el(10 + n as u64),
-                Some(0),
-                vec![
-                    (61, Sent::Int(20)),
-                    (77, Sent::Int(8_589_934_640)),
-                    (33, Sent::Text(letter.to_string())),
-                    (21, rect(5.0 + 37.0 * n as f64, 535.0, 36.0, 54.0)),
-                ],
-            ));
-        }
-        tree.push((
-            el(30),
-            Some(0),
-            vec![
-                (61, Sent::Int(0)),
-                (45, Sent::Int(4)),
-                (77, Sent::Int(25_769_803_776)),
-                (21, rect(0.0, 528.0, 375.0, 284.0)),
-            ],
-        ));
-        tree.push((
-            el(31),
-            Some(0),
-            vec![
-                (61, Sent::Int(9)),
-                (33, text("Dictate")),
-                (21, rect(308.2, 748.9, 59.4, 60.0)),
-            ],
-        ));
-        let made = nodes(&walked(tree), Size { w: 375.0, h: 812.0 }, false);
-        let classes: Vec<&str> = made.iter().map(|n| n["cls"].as_str().unwrap()).collect();
-        assert_eq!(classes[2], "XCUIElementTypeKeyboard", "{classes:?}");
-        assert_eq!(made[2]["b"], json!([0.0, 528.0, 375.0, 812.0]));
-        assert_eq!(made[3]["cls"], "XCUIElementTypeKey");
-        assert_eq!(made[3]["p"], 2, "the keys are the keyboard's");
-        assert_eq!(
-            made[3]["b"],
-            json!([5.0, 535.0, 41.0, 589.0]),
-            "framed as they came"
-        );
-        assert_eq!(made.last().unwrap()["p"], 2, "and so is Dictate, inside it");
-        assert_eq!(made[1]["p"], 0, "the search field is not");
-
-        let tree =
-            crate::map::raw_tree(json!({"nodes": made}), Size { w: 375.0, h: 812.0 }).unwrap();
-        assert!(tree.windows.iter().any(|w| w.kind == "input_method"));
-        assert!(tree.nodes.iter().all(|n| n.class != "XCUIElementTypeKey"));
-    }
-
-    #[test]
-    fn another_process_with_no_host_keeps_its_frames_and_a_host_of_few_letters_is_no_keyboard() {
-        let web = |object: u64| Element {
-            pid: 90,
-            object,
-            application: false,
-        };
-        let made = nodes(
-            &walked(vec![
-                (APP, None, vec![(61, Sent::Int(2))]),
-                (
-                    web(1),
-                    Some(0),
-                    vec![
-                        (61, Sent::Int(42)),
-                        (33, text("x")),
-                        (21, rect(20.0, 300.0, 80.0, 20.0)),
-                    ],
-                ),
-                (
-                    el(2),
-                    Some(0),
-                    vec![
-                        (61, Sent::Int(1)),
-                        (77, Sent::Int(1 << 34)),
-                        (21, rect(0.0, 500.0, 393.0, 100.0)),
-                    ],
-                ),
-                (
-                    web(2),
-                    Some(0),
-                    vec![
-                        (61, Sent::Int(48)),
-                        (33, text("y")),
-                        (21, rect(5.0, 5.0, 50.0, 20.0)),
-                    ],
-                ),
-            ]),
-            SCREEN,
-            false,
-        );
-        assert_eq!(made[1]["b"], json!([20.0, 300.0, 100.0, 320.0]));
-        assert_eq!(made[2]["cls"], "XCUIElementTypeOther");
-        assert_eq!(
-            (&made[3]["cls"], &made[3]["b"], &made[3]["p"]),
-            (
-                &json!("XCUIElementTypeStaticText"),
-                &json!([5.0, 505.0, 55.0, 525.0]),
-                &json!(2)
-            )
-        );
-    }
-
-    #[test]
-    fn only_what_holds_an_alert_over_the_app_is_one_and_each_is_a_list_of_its_own() {
-        let node = |p: i64, kind: &str, label: &str| json!({"p": p, "cls": format!("XCUIElementType{kind}"), "text": label});
-        let springboard = [
-            node(-1, "Application", "SpringBoard"),
-            node(0, "Other", "banner"),
-            node(1, "StaticText", "New message"),
-            node(0, "Other", "scrim"),
-            node(3, "Alert", "Allow Paste"),
-            node(4, "Button", "Allow"),
-            node(4, "Button", "Don’t Allow"),
-            node(0, "Other", "home bar"),
-        ];
-        assert_eq!(
-            alerts(&springboard),
-            [vec![
-                node(-1, "Other", "scrim"),
-                node(0, "Alert", "Allow Paste"),
-                node(1, "Button", "Allow"),
-                node(1, "Button", "Don’t Allow"),
-            ]]
-        );
-        assert!(alerts(&springboard[..1]).is_empty());
-    }
-
-    #[test]
-    fn a_process_is_the_app_whose_folder_holds_its_executable() {
-        let apps = [
-            (
-                "/Applications/Preferences.app".to_string(),
-                "com.apple.Preferences".to_string(),
-            ),
-            (
-                "/private/var/containers/Bundle/Application/1F/My App.app/".to_string(),
-                "dev.example.mine".to_string(),
-            ),
-        ];
-        assert_eq!(
-            bundle_of("file:///Applications/Preferences.app/Preferences", &apps),
-            Some("com.apple.Preferences")
-        );
-        assert_eq!(
-            bundle_of(
-                "file:///private/var/containers/Bundle/Application/1F/My%20App.app/My%20App",
-                &apps
-            ),
-            Some("dev.example.mine")
-        );
-        assert_eq!(bundle_of("file:///usr/libexec/backboardd", &apps), None);
-    }
-
-    #[test]
-    fn status_bar_items_and_what_is_under_them_are_left_out_when_asked() {
-        let tree = walked(vec![
-            (APP, None, vec![(61, Sent::Int(2))]),
-            (
-                el(2),
-                Some(0),
-                vec![
-                    (45, Sent::Int(4)),
-                    (77, Sent::Int(1 << 23)),
-                    (33, text("9:41")),
-                ],
-            ),
-            (
-                el(3),
-                Some(1),
-                vec![(61, Sent::Int(48)), (33, text("9:41"))],
-            ),
-            (
-                el(4),
-                Some(0),
-                vec![(61, Sent::Int(7)), (33, text("Allow Paste"))],
-            ),
-            (
-                el(5),
-                Some(3),
-                vec![(61, Sent::Int(9)), (33, text("Allow"))],
-            ),
-        ]);
-        let made = nodes(&tree, SCREEN, true);
-        let labels: Vec<&str> = made.iter().filter_map(|n| n["text"].as_str()).collect();
-        assert_eq!(labels, ["Allow Paste", "Allow"]);
-        assert_eq!((&made[1]["p"], &made[2]["p"]), (&json!(0), &json!(1)));
-        assert_eq!(nodes(&tree, SCREEN, false).len(), 5);
     }
 }

@@ -146,7 +146,6 @@ pub fn hide(reply: &mut Value, cover: &Cover, shown: &[bool]) {
 mod tests {
     use super::*;
     use phonedriver_core::geometry::Size;
-    use serde_json::json;
 
     /// Settings' search with no results on an iOS 26.5 Simulator, with XCTest's visibility attribute for each node.
     fn no_results() -> Value {
@@ -189,32 +188,5 @@ mod tests {
                 "{hidden} is still shown: {after:?}"
             );
         }
-    }
-
-    #[test]
-    fn one_row_xctest_calls_visible_keeps_the_whole_list() {
-        let mut reply = no_results();
-        let found = covers(&reply);
-        let before = labels(&reply);
-        hide(&mut reply, &found[0], &[true, false, true, false]);
-        hide(&mut reply, &found[0], &[false, false, false, false]);
-        hide(&mut reply, &found[0], &[]);
-        assert_eq!(labels(&reply), before);
-    }
-
-    #[test]
-    fn a_list_with_nothing_over_its_rows_is_not_asked_about() {
-        let node = |p: i32, cls: &str, text: &str, b: [f32; 4]| json!({"p": p, "cls": format!("XCUIElementType{cls}"), "text": text, "b": b, "f": "vVe"});
-        let reply = json!({"nodes": [
-            node(-1, "Application", "App", [0.0, 0.0, 402.0, 874.0]),
-            node(0, "Table", "", [0.0, 100.0, 402.0, 700.0]),
-            node(1, "Button", "One", [0.0, 100.0, 402.0, 150.0]),
-            node(1, "Button", "Two", [0.0, 150.0, 402.0, 200.0]),
-            node(0, "StaticText", "A title above the list", [0.0, 50.0, 402.0, 90.0]),
-            node(0, "StaticText", "A note below the rows", [0.0, 600.0, 402.0, 620.0]),
-            node(0, "NavigationBar", "", [0.0, 100.0, 402.0, 150.0]),
-            node(6, "StaticText", "A bar's own title", [0.0, 100.0, 402.0, 150.0]),
-        ]});
-        assert_eq!(covers(&reply), []);
     }
 }

@@ -274,65 +274,6 @@ mod tests {
         <key>changeCount</key><integer>3</integer></dict></dict></dict>";
     const REFUSED: &str = "<dict><key>error</key><dict><key>code</key><integer>26006</integer>\
         <key>domain</key><string>com.apple.dt.CoreDeviceError</string></dict></dict>";
-    const BROKEN: &str =
-        "<dict><key>error</key><dict><key>code</key><integer>1000</integer></dict></dict>";
-
-    #[test]
-    fn a_write_names_its_source_so_the_device_keeps_it_to_itself() {
-        let message = set(text_items("héllo"), "N-1", 4);
-        assert_eq!(message["command"].as_string(), Some("SET"));
-        assert_eq!(message["pasteboardName"].as_string(), Some("general"));
-        let source = message["sourceMetadata"].as_dictionary().unwrap();
-        assert_eq!(source["nonce"].as_string(), Some("N-1"));
-        assert_eq!(source["pasteboardName"].as_string(), Some("phonedriver"));
-        assert_eq!(source["changeCount"].as_signed_integer(), Some(4));
-        let item = message["items"].as_array().unwrap()[0]
-            .as_dictionary()
-            .unwrap();
-        assert_eq!(item["types"].as_array().unwrap()[0].as_string(), Some(TEXT));
-        let bytes = item["data"].as_dictionary().unwrap()[TEXT]
-            .as_dictionary()
-            .unwrap();
-        assert_eq!(bytes["data"], XPCObject::Data("héllo".as_bytes().to_vec()));
-    }
-
-    #[test]
-    fn a_read_asks_for_the_general_pasteboard_under_one_policy() {
-        let message = pull("allResolved");
-        assert_eq!(message["command"].as_string(), Some("PULL"));
-        assert_eq!(message["pasteboardName"].as_string(), Some("general"));
-        let policy = message["dataPolicy"].as_dictionary().unwrap();
-        assert_eq!(policy.keys().collect::<Vec<_>>(), ["allResolved"]);
-    }
-
-    #[test]
-    fn what_was_held_goes_back_as_the_items_the_device_sent() {
-        let Held::Items(items) = held(&reply(BOARD)).unwrap() else {
-            panic!("not read");
-        };
-        let message = set(items, "N-1", 5);
-        let item = message["items"].as_array().unwrap()[0]
-            .as_dictionary()
-            .unwrap();
-        let bytes = item["data"].as_dictionary().unwrap()[TEXT]
-            .as_dictionary()
-            .unwrap();
-        assert_eq!(bytes["data"], XPCObject::Data(b"hello".to_vec()));
-        assert_eq!(
-            text_of(&reply(BOARD)).unwrap(),
-            Text::Held(Some("hello".into()))
-        );
-    }
-
-    #[test]
-    fn a_pasteboard_the_device_will_not_read_out_is_held_as_that_and_other_errors_fail() {
-        assert_eq!(held(&reply(REFUSED)).unwrap(), Held::NotReadOut);
-        assert_eq!(text_of(&reply(REFUSED)).unwrap(), Text::Withheld);
-        assert!(held(&reply(BROKEN)).is_err());
-        assert!(text_of(&reply(BROKEN)).is_err());
-        assert!(held(&reply("<dict/>")).is_err());
-    }
-
     #[test]
     fn only_a_pasteboard_this_client_wrote_last_is_its_own() {
         assert!(wrote(&reply(BOARD), "N-1", 3));

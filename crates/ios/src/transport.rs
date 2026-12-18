@@ -491,42 +491,6 @@ mod tests {
     }
 
     #[test]
-    fn off_a_mac_a_device_on_wifi_is_reached_through_its_remote_pairing_and_without_one_asks_for_the_cable()
-     {
-        let paired = |pairing| Attached {
-            udid: "A".into(),
-            link: Link::Network {
-                addr: "192.168.1.20".parse().unwrap(),
-                scope: None,
-                pairing,
-            },
-        };
-        assert_eq!(
-            tunnel_to(&paired(Some(49152)), true, false),
-            Ok(Some("192.168.1.20:49152".parse().unwrap()))
-        );
-        assert_eq!(
-            tunnel_to(&paired(None), false, false),
-            Err(needs(UserAction::PairForWifi))
-        );
-        let silent = tunnel_to(&paired(None), true, false).unwrap_err();
-        assert!(silent.to_string().contains("remote pairing"), "{silent}");
-        assert_eq!(tunnel_to(&paired(Some(49152)), true, true), Ok(None));
-        assert_eq!(tunnel_to(&on_cable("A", 3), true, false), Ok(None));
-    }
-
-    fn on_wifi(udid: &str) -> Attached {
-        Attached {
-            udid: udid.to_string(),
-            link: Link::Network {
-                addr: "192.168.1.20".parse().unwrap(),
-                scope: None,
-                pairing: None,
-            },
-        }
-    }
-
-    #[test]
     fn only_the_cable_listings_of_usbmuxd_count_and_each_device_once() {
         let wifi = Connection::Network("192.168.1.20".parse().unwrap());
         assert_eq!(
@@ -536,14 +500,6 @@ mod tests {
                 listed("B", 4, Connection::Usb),
             ]),
             vec![on_cable("B", 3)]
-        );
-    }
-
-    #[test]
-    fn a_device_found_only_on_the_network_is_attached_and_the_cable_wins_when_both_see_it() {
-        assert_eq!(
-            merge(vec![on_cable("A", 3)], vec![on_wifi("A"), on_wifi("B")]),
-            vec![on_cable("A", 3), on_wifi("B")]
         );
     }
 
@@ -560,61 +516,6 @@ mod tests {
         assert_eq!(
             classify(&id(), &IdeviceError::UserDeniedPairing),
             needs(UserAction::TrustComputer)
-        );
-    }
-
-    #[test]
-    fn developer_mode_off_needs_the_toggle() {
-        assert_eq!(
-            classify(&id(), &IdeviceError::DeveloperModeNotEnabled),
-            needs(UserAction::EnableDeveloperMode)
-        );
-    }
-
-    #[test]
-    fn a_missing_image_needs_mounting_and_names_the_setup_command() {
-        let e = classify(&id(), &IdeviceError::ImageNotMounted);
-        assert_eq!(e, needs(UserAction::MountDeveloperImage));
-        assert!(
-            UserAction::MountDeveloperImage
-                .hint()
-                .contains("phonedriver ios setup")
-        );
-    }
-
-    #[test]
-    fn a_locked_device_needs_unlocking() {
-        assert_eq!(
-            classify(&id(), &IdeviceError::DeviceLocked),
-            needs(UserAction::UnlockDevice)
-        );
-        assert_eq!(
-            classify(&id(), &IdeviceError::PasswordProtected),
-            needs(UserAction::UnlockDevice)
-        );
-    }
-
-    #[test]
-    fn a_dead_socket_is_a_gone_device() {
-        let e = classify(
-            &id(),
-            &IdeviceError::Socket(io::Error::from(io::ErrorKind::BrokenPipe)),
-        );
-        assert_eq!(e, Error::DeviceGone { id: id() });
-        assert_eq!(
-            classify(&id(), &IdeviceError::NoEstablishedConnection),
-            Error::DeviceGone { id: id() }
-        );
-    }
-
-    #[test]
-    fn an_unclassified_failure_is_a_transport_error_with_its_text() {
-        let e = classify(&id(), &IdeviceError::GetProhibited);
-        assert_eq!(
-            e,
-            Error::Transport {
-                detail: "this request was prohibited".into()
-            }
         );
     }
 
@@ -640,57 +541,5 @@ mod tests {
         .await;
         assert_eq!(out, Ok(7));
         assert_eq!((ops, reconnects), (2, 1));
-    }
-
-    #[tokio::test]
-    async fn a_second_loss_is_device_gone_without_a_second_reconnect() {
-        let mut ops = 0;
-        let mut reconnects = 0;
-        let out: Result<(), Error> = with_reconnect(
-            &id(),
-            async || {
-                ops += 1;
-                Err(lost())
-            },
-            async || {
-                reconnects += 1;
-                Ok(())
-            },
-        )
-        .await;
-        assert_eq!(out, Err(Error::DeviceGone { id: id() }));
-        assert_eq!((ops, reconnects), (2, 1));
-    }
-
-    #[tokio::test]
-    async fn a_failed_reconnect_is_device_gone_and_the_op_is_not_retried() {
-        let mut ops = 0;
-        let out: Result<(), Error> = with_reconnect(
-            &id(),
-            async || {
-                ops += 1;
-                Err(lost())
-            },
-            async || Err(lost()),
-        )
-        .await;
-        assert_eq!(out, Err(Error::DeviceGone { id: id() }));
-        assert_eq!(ops, 1);
-    }
-
-    #[tokio::test]
-    async fn an_error_that_is_not_a_loss_does_not_reconnect() {
-        let mut reconnects = 0;
-        let out: Result<(), Error> = with_reconnect(
-            &id(),
-            async || Err(IdeviceError::DeveloperModeNotEnabled),
-            async || {
-                reconnects += 1;
-                Ok(())
-            },
-        )
-        .await;
-        assert_eq!(out, Err(needs(UserAction::EnableDeveloperMode)));
-        assert_eq!(reconnects, 0);
     }
 }

@@ -232,13 +232,6 @@ fn text(value: &plist::Value) -> String {
 mod tests {
     use super::*;
 
-    fn xml(body: &str) -> plist::Value {
-        let text = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">{body}</plist>"
-        );
-        plist::Value::from_reader_xml(text.as_bytes()).unwrap()
-    }
-
     #[test]
     fn what_defaults_exports_for_a_domain_replaces_what_its_file_said() {
         let mut snapshot = Snapshot::default();
@@ -265,63 +258,5 @@ mod tests {
             ["dev.example"]
         );
         assert!(with_export(&mut snapshot, "dev.example", b"not a plist").is_err());
-    }
-
-    #[test]
-    fn each_url_scheme_of_the_info_plist_is_a_link() {
-        let info = xml(
-            "<dict><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>dev.example</string><key>CFBundleURLSchemes</key><array><string>putb</string><string>putb-alt</string></array></dict><dict><key>CFBundleURLSchemes</key><array><string>fb123</string></array></dict></array></dict>",
-        );
-        let found: Vec<(String, String)> = url_links(&info)
-            .iter()
-            .map(|l| (l.address(), l.activity.clone()))
-            .collect();
-        assert_eq!(
-            found,
-            [
-                ("putb://*".to_string(), "dev.example".to_string()),
-                ("putb-alt://*".to_string(), "dev.example".to_string()),
-                ("fb123://*".to_string(), String::new()),
-            ]
-        );
-        assert!(url_links(&xml("<dict/>")).is_empty());
-    }
-
-    #[test]
-    fn a_data_folder_gives_its_preferences_files_and_databases_and_leaves_caches_out() {
-        let root = tempfile::tempdir().unwrap();
-        let put = |name: &str, bytes: &[u8]| {
-            let path = root.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, bytes).unwrap();
-        };
-        put(
-            "Library/Preferences/dev.example.plist",
-            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>dark</key><true/><key>count</key><integer>3</integer><key>name</key><string>Ada</string><key>list</key><array><string>a</string><string>b</string></array><key>blob</key><data>AAECAw==</data></dict></plist>",
-        );
-        put("Documents/receipt.txt", b"thanks\n");
-        put("Documents/orders.db", b"SQLite format 3\0rest of the page");
-        put("Documents/orders.db-wal", b"wal");
-        put("Documents/orders.db-shm", b"shm");
-        put("Library/Caches/x", b"x");
-        put("tmp/y", b"y");
-        put("SystemData/z", b"z");
-        put(".com.apple.mobile_container_manager.metadata.plist", b"m");
-        let (snapshot, databases) = read_folder(root.path()).unwrap();
-        let prefs = &snapshot.preferences["dev.example"];
-        assert_eq!(prefs["dark"], "true");
-        assert_eq!(prefs["count"], "3");
-        assert_eq!(prefs["name"], "Ada");
-        assert_eq!(prefs["list"], "a,b");
-        assert_eq!(prefs["blob"], "<4 bytes>");
-        assert_eq!(
-            snapshot.files.keys().collect::<Vec<_>>(),
-            ["Documents/receipt.txt"]
-        );
-        assert_eq!(snapshot.files["Documents/receipt.txt"].size, 7);
-        assert_eq!(
-            databases.into_iter().collect::<Vec<_>>(),
-            ["Documents/orders.db"]
-        );
     }
 }

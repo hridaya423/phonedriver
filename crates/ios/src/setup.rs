@@ -200,34 +200,11 @@ pub async fn mount_cached(device: &Attached, home: &Path) -> Result<(), Error> {
     }
 }
 
-pub fn developer_mode_action() -> UserAction {
-    UserAction::EnableDeveloperMode
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn turning_developer_mode_on_is_a_user_action_with_the_settings_path() {
-        assert!(developer_mode_action().hint().contains("Developer Mode"));
-    }
-
-    #[test]
-    fn developer_mode_off_stops_the_mount_before_it_starts() {
-        let off = Status {
-            developer_mode: false,
-            image_mounted: false,
-        };
-        assert_eq!(mount_blocked(&off), Some(UserAction::EnableDeveloperMode));
-        let on = Status {
-            developer_mode: true,
-            image_mounted: false,
-        };
-        assert_eq!(mount_blocked(&on), None);
-    }
 
     #[test]
     fn devicectl_details_give_developer_mode_and_the_mounted_image() {

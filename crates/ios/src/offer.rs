@@ -8,7 +8,6 @@ use flate2::write::ZlibEncoder;
 use phonedriver_core::error::Error;
 
 pub const H264_PAYLOAD: u64 = 123;
-pub const HEVC_PAYLOAD: u64 = 100;
 
 const MEDIA_BLOB: &str = "avcMediaStreamNegotiatorMediaBlob";
 const STREAM_GROUP: u64 = 5;
@@ -145,57 +144,4 @@ pub fn h264_only(offer: &[u8]) -> Result<Vec<u8>, Error> {
     plist::to_writer_binary(&mut out, &plist::Value::Dictionary(dict))
         .map_err(|_| bad("plist encoding"))?;
     Ok(out)
-}
-
-#[cfg(test)]
-fn banks(offer: &[u8]) -> Vec<u64> {
-    let dict: plist::Dictionary = plist::from_bytes(offer).unwrap();
-    let mut raw = Vec::new();
-    ZlibDecoder::new(dict[MEDIA_BLOB].as_data().unwrap())
-        .read_to_end(&mut raw)
-        .unwrap();
-    fields(&raw)
-        .unwrap()
-        .iter()
-        .filter(|f| f.number == STREAM_GROUP)
-        .flat_map(|g| fields(&g.bytes).unwrap())
-        .filter(|f| f.number == PAYLOAD_BANK && f.wire == 2)
-        .map(|f| payload_of(&f).unwrap())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use idevice::core_device::{CallInfoBlob, build_screen_video_offer};
-
-    use super::*;
-
-    fn default_offer() -> Vec<u8> {
-        let info = CallInfoBlob {
-            call_id: 0,
-            client_version: 1,
-            device_type: "Mac17,7".into(),
-            framework_version: "2205.3.1".into(),
-            os_version: "25F71".into(),
-            device_name: None,
-            audio_device_uid: None,
-        };
-        build_screen_video_offer("0F0F0F0F-0000-0000-0000-000000000000", &info, 7).unwrap()
-    }
-
-    #[test]
-    fn idevices_default_offer_lists_both_codecs() {
-        assert_eq!(banks(&default_offer()), [H264_PAYLOAD, HEVC_PAYLOAD]);
-    }
-
-    #[test]
-    fn the_restricted_offer_lists_only_h264() {
-        let offer = h264_only(&default_offer()).unwrap();
-        assert_eq!(banks(&offer), [H264_PAYLOAD]);
-    }
-
-    #[test]
-    fn something_that_is_not_an_offer_is_a_transport_error() {
-        assert!(matches!(h264_only(b"junk"), Err(Error::Transport { .. })));
-    }
 }

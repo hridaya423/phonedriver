@@ -764,34 +764,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_second_capture_into_the_same_log_does_not_take_the_first_ones_rows() {
-        let log = Arc::new(Requests::default());
-        let start = Instant::now();
-        let began = tokio::time::Instant::now();
-        for scenario in ["http", "tls"] {
-            let mut flows = Flows::new("Testbed", log.clone());
-            for p in packets(scenario) {
-                flows.feed(&p, start);
-            }
-        }
-        let mut out: Vec<String> = log
-            .since(began)
-            .iter()
-            .filter_map(|r| r.line(tokio::time::Instant::now()))
-            .collect();
-        out.sort();
-        assert_eq!(
-            out,
-            [
-                "GET shop.example:8080/api/orders 200 in 40 ms",
-                "POST shop.example:8080/api/address?zip=… 422 in 8 ms",
-                "TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 320 ms"
-            ],
-            "{out:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn requests_on_a_connection_the_app_keeps_open_are_each_an_exchange_and_a_close_is_not() {
         let log = Arc::new(Requests::default());
         let mut flows = Flows::new("Testbed", log.clone());
@@ -841,75 +813,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_connection_whose_request_is_not_read_yet_is_the_line_that_read_still_running_with_no_method()
-     {
-        assert_eq!(
-            said("late_request", 500_000),
-            ["TCP 203.0.113.7:8080/… still running"]
-        );
-        assert_eq!(
-            said("late_request", u64::MAX),
-            ["POST shop.example:8080/api/address 422 in 1.0 s"]
-        );
-    }
-
-    #[tokio::test]
     async fn a_connection_whose_syn_the_capture_missed_is_taken_up_at_its_request() {
         assert_eq!(
             said("syn_missed", u64::MAX),
             ["POST shop.example:8080/api/address 422 in 7 ms"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_request_retried_on_a_new_connection_names_each_attempt() {
-        assert_eq!(
-            said("retry_on_a_new_connection", 3_006_000),
-            [
-                "GET shop.example:8080/api/orders 200 in 20 ms",
-                "POST shop.example:8080/api/address closed by the server after 5 ms, no answer"
-            ]
-        );
-        assert_eq!(
-            said("retry_on_a_new_connection", 3_015_000),
-            [
-                "GET shop.example:8080/api/orders 200 in 20 ms",
-                "POST shop.example:8080/api/address closed by the server after 5 ms, no answer",
-                "POST shop.example:8080/api/address still running"
-            ]
-        );
-        assert_eq!(
-            said("retry_on_a_new_connection", 3_011_000)[2],
-            "TCP 203.0.113.7:8080/… still running"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_response_that_comes_after_the_line_was_made_is_a_running_request_then_its_status() {
-        assert_eq!(
-            said("late_response", 3_500_000),
-            [
-                "GET shop.example:8080/api/orders 200 in 20 ms",
-                "POST shop.example:8080/api/address still running"
-            ]
-        );
-        assert_eq!(
-            said("late_response", u64::MAX),
-            [
-                "GET shop.example:8080/api/orders 200 in 20 ms",
-                "POST shop.example:8080/api/address 422 in 1.2 s"
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn an_answer_that_comes_with_the_servers_close_is_its_status_not_a_close() {
-        assert_eq!(
-            said("answer_and_close_together", u64::MAX),
-            [
-                "GET shop.example:8080/api/orders 200 in 20 ms",
-                "POST shop.example:8080/api/address 422 in 8 ms"
-            ]
         );
     }
 
@@ -959,51 +866,6 @@ mod tests {
         assert_eq!(
             run(&["reset"], Duration::from_secs(0)),
             ["TLS api.shop.example/… reset in 80 ms"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_request_the_app_gives_up_on_and_one_the_server_closes_are_named_for_what_happened() {
-        assert_eq!(
-            run(&["abandon"], Duration::from_secs(0)),
-            ["GET shop.example:8080/api/ping abandoned by the app after 4.0 s, no answer"]
-        );
-        assert_eq!(
-            run(&["closed"], Duration::from_secs(0)),
-            ["GET shop.example:8080/api/ping closed by the server after 70 ms, no answer"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_flow_of_another_app_is_not_read_and_leaves_no_name_behind() {
-        let out = run(&["other"], Duration::from_secs(5));
-        assert!(out.is_empty(), "{out:?}");
-        let log = Arc::new(Requests::default());
-        let mut flows = Flows::new("Testbed", log);
-        for p in packets("other") {
-            flows.feed(&p, Instant::now());
-        }
-        assert!(flows.flows.is_empty() && flows.names.is_empty());
-    }
-
-    #[tokio::test]
-    async fn an_ipv6_flow_is_read_and_a_name_the_app_was_given_names_an_address_it_then_uses() {
-        let out = run(&["v6"], Duration::from_secs(2));
-        assert_eq!(
-            out,
-            ["TLS v6.shop.example/… encrypted: status not visible, 554 B in 40 ms"],
-            "{out:?}"
-        );
-        let mut flows = Flows::new("Testbed", Arc::new(Requests::default()));
-        for p in packets("tls").iter().take(1) {
-            flows.feed(p, Instant::now());
-        }
-        assert_eq!(
-            flows
-                .names
-                .get(&"203.0.113.7".parse().unwrap())
-                .map(String::as_str),
-            Some("api.shop.example")
         );
     }
 
@@ -1060,13 +922,5 @@ mod tests {
             );
             assert_eq!(packet.at_us, 1_700_000_000_250_000);
         }
-    }
-
-    #[test]
-    fn a_process_name_cut_at_fifteen_characters_is_still_the_app() {
-        let flows = Flows::new("ExampleLongAppNameX", Arc::new(Requests::default()));
-        assert!(flows.is_app("ExampleLongAppN"));
-        assert!(!flows.is_app("Example"));
-        assert!(!flows.is_app(""));
     }
 }

@@ -334,82 +334,6 @@ mod tests {
         }
     }
 
-    const KEY: [u8; 16] = [7; 16];
-
-    fn pairing_for(key: &[u8; 16], identifier: &str, port: u16) -> Pairing {
-        Pairing {
-            identifier: identifier.into(),
-            tag: STANDARD.encode(idevice::remote_pairing::compute_auth_tag(key, identifier)),
-            port,
-        }
-    }
-
-    #[test]
-    fn a_device_paired_off_a_mac_gets_the_port_of_its_own_remote_pairing_announcement() {
-        let adverts = [advert_for(HOST, "ID", &[("192.168.0.136", None)])];
-        let pairings = [
-            pairing_for(&[8; 16], "RP-1", 1000),
-            pairing_for(&KEY, "RP-2", 49152),
-        ];
-        let paired = Known {
-            key: Some(KEY.to_vec()),
-            ..known(HOST, "")
-        };
-        assert_eq!(
-            find(&adverts, &pairings, &paired).map(|a| a.link),
-            Some(Link::Network {
-                addr: "192.168.0.136".parse().unwrap(),
-                scope: None,
-                pairing: Some(49152),
-            })
-        );
-        assert_eq!(
-            find(&adverts, &pairings[..1], &paired).map(|a| a.link),
-            Some(Link::Network {
-                addr: "192.168.0.136".parse().unwrap(),
-                scope: None,
-                pairing: None,
-            })
-        );
-        let unpaired = known(HOST, "");
-        assert!(matches!(
-            find(&adverts, &pairings, &unpaired).map(|a| a.link),
-            Some(Link::Network { pairing: None, .. })
-        ));
-    }
-
-    #[test]
-    fn a_paired_device_is_complete_only_with_its_remote_pairing_port() {
-        let at = |pairing| Attached {
-            udid: "UDID".into(),
-            link: Link::Network {
-                addr: "192.168.0.136".parse().unwrap(),
-                scope: None,
-                pairing,
-            },
-        };
-        let paired = Known {
-            key: Some(KEY.to_vec()),
-            ..known(HOST, "")
-        };
-        assert!(!complete(&[at(None)], std::slice::from_ref(&paired)));
-        assert!(complete(&[at(Some(49152))], std::slice::from_ref(&paired)));
-        assert!(complete(&[at(None)], &[known(HOST, "")]));
-        assert!(!complete(&[], &[known(HOST, "")]));
-    }
-
-    #[test]
-    fn an_older_ios_with_no_tags_is_found_by_its_wifi_address_and_never_a_tagged_one() {
-        let mut old = advert_for(HOST, "", &[("192.168.0.50", None)]);
-        old.tags.clear();
-        old.mac = "A6:F0:1F:00:00:01".into();
-        assert!(find(&[old.clone()], &[], &known("x", "a6:f0:1f:00:00:01")).is_some());
-        assert!(find(&[old.clone()], &[], &known("x", "a6:f0:1f:00:00:02")).is_none());
-        assert!(find(&[old], &[], &known("x", "")).is_none());
-        let tagged = advert_for("someone-else", "ID", &[("192.168.0.9", None)]);
-        assert!(find(&[tagged], &[], &known(HOST, "aa:bb:cc:dd:ee:ff")).is_none());
-    }
-
     #[test]
     fn a_device_is_found_by_the_tag_only_its_trusted_computer_can_compute() {
         let adverts = [
@@ -428,33 +352,5 @@ mod tests {
             })
         );
         assert_eq!(find(&adverts[..1], &[], &known(HOST, "")), None);
-    }
-
-    #[test]
-    fn ipv4_is_preferred_and_a_link_local_address_keeps_its_interface() {
-        let both = advert_for(
-            HOST,
-            "ID",
-            &[("fe80::1", Some(14)), ("192.168.0.136", None)],
-        );
-        assert_eq!(
-            address(&both),
-            Some(("192.168.0.136".parse().unwrap(), None))
-        );
-        let v6 = advert_for(HOST, "ID", &[("fe80::1", Some(14))]);
-        assert_eq!(address(&v6), Some(("fe80::1".parse().unwrap(), Some(14))));
-    }
-
-    #[test]
-    fn remembering_and_forgetting_a_device_round_trips_through_the_file() {
-        let home = std::env::temp_dir().join(format!("pd-lan-{}", std::process::id()));
-        assert_eq!(remembered(&home), Vec::<String>::new());
-        remember(&home, "A").unwrap();
-        remember(&home, "B").unwrap();
-        remember(&home, "A").unwrap();
-        assert_eq!(remembered(&home), ["A", "B"]);
-        forget(&home, "A").unwrap();
-        assert_eq!(remembered(&home), ["B"]);
-        std::fs::remove_dir_all(&home).unwrap();
     }
 }

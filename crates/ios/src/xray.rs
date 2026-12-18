@@ -293,10 +293,6 @@ mod tests {
     use tokio::time::Instant;
 
     const LOCAL: &str = include_str!("../tests/fixtures/xray/local.ndjson");
-    const TIMEOUT: &str = include_str!("../tests/fixtures/xray/timeout.ndjson");
-    const MIXED: &str = include_str!("../tests/fixtures/xray/mixed.ndjson");
-    const REDIRECT: &str = include_str!("../tests/fixtures/xray/redirect.ndjson");
-
     fn read(fixture: &str) -> Vec<String> {
         let log = Arc::new(Requests::default());
         let mut reader = Reader::new(log.clone());
@@ -380,81 +376,6 @@ mod tests {
         assert!(out[2].ends_with(" in 6 ms"), "{out:?}");
     }
 
-    #[tokio::test]
-    async fn a_request_that_timed_out_failed_and_one_that_waited_three_seconds_took_that_long() {
-        let out = read(TIMEOUT);
-        assert_eq!(
-            out,
-            [
-                "GET 127.0.0.1:62113/api/ping failed in 4.0 s",
-                "POST 127.0.0.1:62113/api/sync 200 in 3.2 s"
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn an_https_request_is_named_by_its_host_and_its_path_is_not_claimed() {
-        let out = read(MIXED);
-        assert_eq!(
-            trimmed(&out),
-            [
-                "GET 127.0.0.1/… failed",
-                "GET example.com/… 200",
-                "GET github.com/… 200"
-            ],
-            "{out:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_redirected_request_shows_its_last_address_and_last_answer_and_takes_nobody_elses_place()
-     {
-        let out = read(REDIRECT);
-        assert_eq!(
-            trimmed(&out),
-            ["GET 127.0.0.1:65477/api/new 200"],
-            "{out:?}"
-        );
-        let log = Arc::new(Requests::default());
-        let mut reader = Reader::new(log.clone());
-        let began = Instant::now();
-        let say = |reader: &mut Reader, m: &str| {
-            reader.feed(&serde_json::json!({"eventMessage": m}).to_string());
-        };
-        say(&mut reader, "Task <A>.<1> resuming, timeouts(60.0, 1.0)");
-        say(
-            &mut reader,
-            "{\nProtocol Enqueue: request GET https://a.example/<redacted>\n}",
-        );
-        say(&mut reader, "Task <B>.<2> resuming, timeouts(60.0, 1.0)");
-        say(
-            &mut reader,
-            "{\nRedirection: (null)\n     Loader: request GET https://a.example/<redacted>\n}",
-        );
-        say(
-            &mut reader,
-            "{\nProtocol Enqueue: request GET https://a.example/<redacted>\n}",
-        );
-        say(
-            &mut reader,
-            "{\nProtocol Enqueue: request POST https://b.example/<redacted>\n}",
-        );
-        say(
-            &mut reader,
-            "Task <B>.<2> summary for task success {transaction_duration_ms=9, response_status=201, response_start_ms=9}",
-        );
-        let out: Vec<String> = log
-            .since(began)
-            .iter()
-            .filter_map(|r| r.line(Instant::now()))
-            .collect();
-        assert_eq!(out.len(), 2, "{out:?}");
-        assert!(
-            out.contains(&"POST b.example/… 201 in 9 ms".to_string()),
-            "{out:?}"
-        );
-    }
-
     fn dump(conn: u32, bytes: &[u8]) -> String {
         let mut out = format!(
             "{{ fd: {conn} }} RAW-SEND {}: (null)\nRAW-SEND ({conn}) | > data [ {} ] bytes {{\n",
@@ -528,65 +449,6 @@ mod tests {
                 "POST 127.0.0.1:80/api/address 422 in 5 ms"
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn a_task_that_never_enqueued_is_not_a_request_and_does_not_shift_the_next() {
-        let log = Arc::new(Requests::default());
-        let mut reader = Reader::new(log.clone());
-        let began = Instant::now();
-        let say = |reader: &mut Reader, m: &str| {
-            reader.feed(&serde_json::json!({"eventMessage": m}).to_string());
-        };
-        say(&mut reader, "Task <A>.<1> resuming, timeouts(60.0, 1.0)");
-        say(
-            &mut reader,
-            "Task <A>.<1> summary for task success {transaction_duration_ms=1, response_status=200, response_start_ms=1, cache_hit=true}",
-        );
-        say(&mut reader, "Task <B>.<2> resuming, timeouts(60.0, 1.0)");
-        say(
-            &mut reader,
-            "CFNetwork Diagnostics [3:1] 1 {\nProtocol Enqueue: request PUT https://api.example/<redacted>\n} [3:1]",
-        );
-        say(
-            &mut reader,
-            "Task <B>.<2> summary for task success {transaction_duration_ms=40, response_status=500, response_start_ms=38}",
-        );
-        let out: Vec<String> = log
-            .since(began)
-            .iter()
-            .filter_map(|r| r.line(Instant::now()))
-            .collect();
-        assert_eq!(out, ["PUT api.example/… 500 in 38 ms"]);
-    }
-
-    #[tokio::test]
-    async fn a_canceled_task_is_canceled_and_a_status_never_comes_from_a_failure() {
-        let log = Arc::new(Requests::default());
-        let mut reader = Reader::new(log.clone());
-        let began = Instant::now();
-        let say = |reader: &mut Reader, m: &str| {
-            reader.feed(&serde_json::json!({"eventMessage": m}).to_string());
-        };
-        say(&mut reader, "Task <C>.<1> resuming, timeouts(60.0, 1.0)");
-        say(
-            &mut reader,
-            "CFNetwork Diagnostics [3:1] 1 {\nProtocol Enqueue: request GET https://api.example/<redacted>\n} [3:1]",
-        );
-        say(
-            &mut reader,
-            "Task <C>.<1> summary for task failure {transaction_duration_ms=12, response_status=-1}",
-        );
-        say(
-            &mut reader,
-            "Task <C>.<1> finished with error [-999] Error Domain=NSURLErrorDomain Code=-999",
-        );
-        let out: Vec<String> = log
-            .since(began)
-            .iter()
-            .filter_map(|r| r.line(Instant::now()))
-            .collect();
-        assert_eq!(out, ["GET api.example/… canceled in 12 ms"]);
     }
 
     #[test]

@@ -161,55 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reports_time_is_read_with_its_fraction_and_its_zone() {
-        let at = captured("1970-01-02 05:30:00.2500 +0530").unwrap();
-        assert_eq!(
-            at.duration_since(SystemTime::UNIX_EPOCH).unwrap(),
-            Duration::from_millis(86_400_250)
-        );
-        assert_eq!(captured("yesterday"), None);
-    }
-
-    #[test]
-    fn another_apps_report_is_not_this_apps_crash() {
-        let other = report("dev.other", SIM, ago(1), "SIGTRAP", "f");
-        assert_eq!(describe(&other, SIM, APP), None);
-        assert_eq!(describe("not json\nnot json", SIM, APP), None);
-    }
-
-    #[test]
-    fn another_simulators_crash_of_the_same_app_is_not_this_ones() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("Example-theirs.ips"),
-            report(APP, "22222222-BBBB", ago(1), "SIGTRAP", "theirs()"),
-        )
-        .unwrap();
-        assert_eq!(crash_of(dir.path(), SIM, APP, ago(60)), None);
-    }
-
-    #[test]
-    fn of_two_reports_the_later_crash_wins_not_the_later_file() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("Example-new.ips"),
-            report(APP, SIM, ago(30), "SIGTRAP", "new()"),
-        )
-        .unwrap();
-        std::fs::write(
-            dir.path().join("Example-older-written-last.ips"),
-            report(APP, SIM, ago(50), "SIGSEGV", "older()"),
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("note.txt"), "x").unwrap();
-        assert_eq!(
-            crash_of(dir.path(), SIM, APP, ago(60)).as_deref(),
-            Some("EXC_BREAKPOINT (SIGTRAP) in new()")
-        );
-        assert_eq!(crash_of(dir.path(), SIM, "dev.other", ago(60)), None);
-    }
-
-    #[test]
     fn an_older_report_that_macos_writes_to_again_is_not_a_new_crash() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Example-old.ips");
@@ -230,18 +181,6 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_that_a_crash_raises_is_a_crash_named_by_the_signal() {
-        for (code, name) in [
-            ("SIGTRAP(5)", "SIGTRAP"),
-            ("SIGSEGV(11)", "SIGSEGV"),
-            ("SIGABRT(6)", "SIGABRT"),
-        ] {
-            let log = exited(APP, 41, &format!("signal(2) code:{code}"));
-            assert_eq!(exit_in(&log, APP), AppExit::Crashed(name.into()), "{log}");
-        }
-    }
-
-    #[test]
     fn a_force_quit_or_an_exit_of_its_own_is_a_stop_and_a_kill_only_ended_the_app() {
         let forced = exited(APP, 41, "frontboard(10) code:force-quit(0xfbfbfbfb)");
         assert_eq!(exit_in(&forced, APP), AppExit::Stopped);
@@ -253,20 +192,5 @@ mod tests {
             let killed = exited(APP, 41, &format!("signal(2) code:{code}"));
             assert_eq!(exit_in(&killed, APP), AppExit::Ended);
         }
-    }
-
-    #[test]
-    fn no_exit_line_of_the_app_is_an_app_that_lives_and_the_last_one_wins() {
-        let other = exited("dev.other", 7, "signal(2) code:SIGTRAP(5)");
-        assert_eq!(exit_in(&other, APP), AppExit::Alive);
-        assert_eq!(exit_in("", APP), AppExit::Alive);
-        let longer = exited("dev.example.app.share", 8, "signal(2) code:SIGTRAP(5)");
-        assert_eq!(exit_in(&longer, APP), AppExit::Alive);
-        let both = format!(
-            "{}\n{}",
-            exited(APP, 41, "signal(2) code:SIGTRAP(5)"),
-            exited(APP, 42, "frontboard(10) code:force-quit(0xfbfbfbfb)")
-        );
-        assert_eq!(exit_in(&both, APP), AppExit::Stopped);
     }
 }

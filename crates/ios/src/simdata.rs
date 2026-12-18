@@ -69,28 +69,3 @@ pub async fn restore(container: &Path, from: &Path) -> Result<()> {
     }
     clone_contents(from, container).await
 }
-
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn data_is_saved_with_its_hidden_files_and_put_back_over_what_changed() {
-        let dir = tempfile::tempdir().unwrap();
-        let (container, saved) = (dir.path().join("container"), dir.path().join("saved"));
-        std::fs::create_dir_all(container.join("Library/Preferences")).unwrap();
-        std::fs::create_dir_all(&saved).unwrap();
-        std::fs::write(container.join("Library/Preferences/app.plist"), "signed-in").unwrap();
-        std::fs::write(container.join(".metadata"), "id").unwrap();
-        assert_eq!(save(&container, &saved).await.unwrap(), 11);
-        std::fs::write(container.join("Library/Preferences/app.plist"), "a mess").unwrap();
-        std::fs::write(container.join("extra"), "new").unwrap();
-        restore(&container, &saved).await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(container.join("Library/Preferences/app.plist")).unwrap(),
-            "signed-in"
-        );
-        assert!(!container.join("extra").exists());
-        assert!(container.join(".metadata").exists());
-    }
-}

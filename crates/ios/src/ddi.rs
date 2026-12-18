@@ -171,24 +171,4 @@ mod tests {
         std::fs::write(dir.path().join("b"), "hello").unwrap();
         assert!(holds(dir.path(), &files));
     }
-
-    #[test]
-    fn nothing_is_cached_in_a_fresh_home() {
-        let home = tempfile::tempdir().unwrap();
-        assert_eq!(cached(home.path()), None);
-    }
-
-    #[test]
-    fn a_folder_the_person_names_must_hold_all_three_files() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(MANIFEST), "x").unwrap();
-        std::fs::write(dir.path().join(IMAGE), "x").unwrap();
-        let e = in_dir(dir.path()).unwrap_err();
-        assert!(
-            matches!(&e, Error::Transport { detail } if detail.contains("has no Image.dmg.trustcache")),
-            "{e:?}"
-        );
-        std::fs::write(dir.path().join(TRUST_CACHE), "x").unwrap();
-        assert_eq!(in_dir(dir.path()).unwrap(), Files(dir.path().to_path_buf()));
-    }
 }

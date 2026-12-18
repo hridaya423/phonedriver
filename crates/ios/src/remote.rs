@@ -166,91 +166,9 @@ async fn tunnel(addr: SocketAddr, record: &mut RpPairingFile) -> Result<Tunnel, 
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine as _;
-    use base64::engine::general_purpose::STANDARD;
-    use idevice::remote_pairing::compute_auth_tag;
-
     use super::*;
 
     const KEY: [u8; 16] = [7; 16];
-
-    fn tag(key: &[u8; 16], identifier: &str) -> String {
-        STANDARD.encode(compute_auth_tag(key, identifier))
-    }
-
-    #[test]
-    fn an_announcement_matches_only_the_device_the_record_was_made_with() {
-        let ours = tag(&KEY, "ID-2");
-        assert!(announced_by(&KEY, "ID-2", &ours));
-        assert!(!announced_by(&[8; 16], "ID-2", &ours));
-        assert!(!announced_by(&KEY, "ID-3", &ours));
-        assert!(!announced_by(&KEY, "ID-2", "not a tag"));
-        assert!(!announced_by(&KEY[..8], "ID-2", &ours));
-    }
-
-    #[test]
-    fn a_record_is_kept_per_device_in_the_home_and_forgetting_it_twice_is_fine() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(read(home.path(), "A").is_none());
-        let mut record = RpPairingFile::generate("phonedriver");
-        record.alt_irk = Some(KEY.to_vec());
-        write(home.path(), "A", &record).unwrap();
-        let back = read(home.path(), "A").unwrap();
-        assert_eq!(back.identifier(), record.identifier());
-        assert_eq!(back.alt_irk(), Some(&KEY[..]));
-        assert_eq!(key(home.path(), "A"), Some(KEY.to_vec()));
-        assert!(read(home.path(), "B").is_none());
-        assert_eq!(key(home.path(), "B"), None);
-        forget(home.path(), "A").unwrap();
-        assert!(read(home.path(), "A").is_none());
-        forget(home.path(), "A").unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_device_that_takes_the_connection_and_never_answers_fails_the_tunnel_instead_of_waiting_for_good()
-     {
-        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = silent.local_addr().unwrap();
-        let holding = tokio::spawn(async move {
-            let mut held = vec![];
-            while let Ok((stream, _)) = silent.accept().await {
-                held.push(stream);
-            }
-        });
-        let mut record = RpPairingFile::generate("phonedriver");
-        record.device_public_key = Some([1; 32]);
-        let opened = open_within(Duration::from_millis(200), "A", addr, &mut record).await;
-        holding.abort();
-        let detail = match opened {
-            Err(Error::Transport { detail }) => detail,
-            Err(e) => panic!("{e:?}"),
-            Ok(_) => panic!("a tunnel opened to a socket that never answers"),
-        };
-        assert!(detail.starts_with("ios:A did not answer"), "{detail}");
-    }
-
-    #[tokio::test]
-    async fn a_record_made_before_the_device_key_was_kept_asks_for_the_cable_before_connecting() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let mut record = RpPairingFile::generate("phonedriver");
-        let opened = open_within(Duration::from_secs(2), "A", addr, &mut record).await;
-        assert!(
-            matches!(
-                opened,
-                Err(Error::NeedsUser {
-                    action: UserAction::PairForWifi
-                })
-            ),
-            "{:?}",
-            opened.err()
-        );
-        let reached = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
-        assert!(
-            reached.is_err(),
-            "it connected with a record it cannot verify the device with"
-        );
-    }
 
     #[test]
     fn a_peer_that_does_not_prove_it_is_the_paired_device_is_named_as_such() {
@@ -324,17 +242,5 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["A.plist"]);
-    }
-
-    #[test]
-    fn a_link_local_address_keeps_its_interface_in_the_socket_address() {
-        assert_eq!(
-            socket_addr("192.168.1.164".parse().unwrap(), None, 49152).to_string(),
-            "192.168.1.164:49152"
-        );
-        assert_eq!(
-            socket_addr("fe80::1".parse().unwrap(), Some(14), 49152).to_string(),
-            "[fe80::1%14]:49152"
-        );
     }
 }

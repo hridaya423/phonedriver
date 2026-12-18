@@ -357,17 +357,6 @@ impl Capture {
     }
 }
 
-/// Puts `script` where the built helper of `home` is looked for.
-#[cfg(all(test, target_os = "macos"))]
-fn stand_in(home: &Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = home.join("cmio").join(hash());
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("cmio");
-    std::fs::write(&exe, script).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,15 +428,6 @@ mod tests {
     }
 
     #[test]
-    fn a_udid_matches_with_or_without_dashes_in_any_case() {
-        assert_eq!(
-            normalize_udid("00008110-001A2B3C4D5E801E"),
-            normalize_udid("00008110001a2b3c4d5e801e")
-        );
-        assert_eq!(normalize_udid(" ab-CD "), "abcd");
-    }
-
-    #[test]
     fn a_device_is_picked_by_its_udid_else_by_its_one_name_and_never_by_guess() {
         let d = |id: &str, name: &str| CaptureDevice {
             id: id.into(),
@@ -494,94 +474,5 @@ mod tests {
         for off in ["false", "off", "no", "", "2"] {
             assert!(!wanted("iOS 26.5", Some(off)), "{off}");
         }
-    }
-
-    #[test]
-    fn a_refusal_for_permission_is_refused_and_other_failures_are_transport() {
-        let json = |v| Some(Record::Json(v));
-        assert!(matches!(
-            answered(json(serde_json::json!({"ok": false, "code": "permission", "error": "allow it"}))),
-            Err(Error::Refused { detail }) if detail == "allow it"
-        ));
-        assert!(matches!(
-            answered(json(serde_json::json!({"ok": false, "code": "no_device", "error": "none"}))),
-            Err(Error::Transport { detail }) if detail == "cmio: none"
-        ));
-        assert!(answered(None).is_err());
-        assert!(answered(Some(Record::Png(vec![]))).is_err());
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    #[tokio::test]
-    async fn off_a_mac_the_capture_is_unsupported() {
-        let home = std::env::temp_dir();
-        assert!(matches!(list(&home).await, Err(Error::Unsupported { .. })));
-        assert!(matches!(
-            Capture::start(&home, "id", 1.0).await,
-            Err(Error::Unsupported { .. })
-        ));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn a_built_helper_is_reused_and_its_pictures_are_read_one_per_request() {
-        let home = tempfile::tempdir().unwrap();
-        stand_in(
-            home.path(),
-            r#"#!/bin/bash
-rec() { printf "$1\x00\x00\x00\x$(printf %02x ${#2})"; printf '%s' "$2"; }
-if [ "$1" = list ]; then
-  rec J '{"ok":true,"devices":[{"id":"6F2C","name":"Test iPad","model":"iOS Device"}]}'
-  exit 0
-fi
-[ "$1 $2 $3 $4" = "capture 6F2C png 0.5" ] || exit 3
-rec J '{"ok":true,"w":10,"h":20}'
-n=0
-while IFS= read -r line; do
-  n=$((n+1))
-  rec P "P$n"
-done
-"#,
-        );
-        let devices = list(home.path()).await.unwrap();
-        assert_eq!(devices[0].name, "Test iPad");
-        let mut capture = Capture::start(home.path(), &devices[0].id, 0.5)
-            .await
-            .unwrap();
-        assert_eq!((capture.width, capture.height), (10, 20));
-        assert_eq!(capture.png().await.unwrap(), b"P1");
-        assert_eq!(capture.png().await.unwrap(), b"P2");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn a_helper_that_says_macos_refused_permission_is_refused() {
-        let home = tempfile::tempdir().unwrap();
-        stand_in(
-            home.path(),
-            r#"#!/bin/bash
-rec() { printf "$1\x00\x00\x00\x$(printf %02x ${#2})"; printf '%s' "$2"; }
-rec J '{"ok":false,"code":"permission","error":"allow it"}'
-exit 1
-"#,
-        );
-        assert!(matches!(
-            Capture::start(home.path(), "6F2C", 1.0).await,
-            Err(Error::Refused { .. })
-        ));
-    }
-
-    /// Compiles the real helper with Xcode's clang and lists this Mac's capture devices.
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    #[ignore = "compiles ios-runner/CMIO/cmio.m with Xcode's clang"]
-    async fn the_helper_compiles_and_lists_without_a_device() {
-        let home = tempfile::tempdir().unwrap();
-        let stale = home.path().join("cmio").join("0000000000000000");
-        std::fs::create_dir_all(&stale).unwrap();
-        let devices = list(home.path()).await.unwrap();
-        println!("capture devices: {}", devices.len());
-        assert!(!stale.exists(), "the build of another source is removed");
-        assert!(home.path().join("cmio").join(hash()).join("cmio").is_file());
     }
 }

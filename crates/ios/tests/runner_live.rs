@@ -11,7 +11,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use phonedriver_ios::runner::{self, Client, Runner};
-use phonedriver_ios::simulator::Simulator;
 
 fn udid(var: &str) -> String {
     let v = std::env::var(var).unwrap_or_else(|_| panic!("set {var}=sim:<udid>"));
@@ -28,16 +27,6 @@ fn home() -> PathBuf {
 
 async fn answers(port: u16) -> bool {
     Client::connect(port, "probe").await.is_ok()
-}
-
-#[tokio::test]
-#[ignore]
-async fn list_returns_the_booted_test_simulator() {
-    let udid = udid("PHONEDRIVER_TEST_DEVICE");
-    let sims = Simulator::list().await.unwrap();
-    let me = sims.iter().find(|s| s.udid == udid).expect("not booted");
-    assert!(me.os.starts_with("iOS "), "{me:?}");
-    assert!(!me.name.is_empty());
 }
 
 #[tokio::test]

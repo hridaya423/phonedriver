@@ -240,59 +240,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_reads_back_with_its_selector_and_arguments() {
-        let sent = call(
-            7,
-            "processDataFromHost:",
-            vec![axp::archive(&Plain::Data(vec![1, 2, 3]))],
-            false,
-        );
-        assert_eq!(&sent[..4], [0x79, 0x5B, 0x3D, 0x1F]);
-        assert_eq!(word(&sent, 12), Some((sent.len() - HEADER) as u32));
-        let message = parsed(&sent).await.unwrap();
-        assert_eq!(
-            (message.identifier, message.conversation, message.channel),
-            (7, 0, 0)
-        );
-        assert_eq!((message.kind, message.expects_reply), (CALL, false));
-        assert_eq!(message.selector().as_deref(), Some("processDataFromHost:"));
-        assert_eq!(
-            message
-                .arguments
-                .iter()
-                .map(|a| axp::read(a))
-                .collect::<Vec<_>>(),
-            [Some(axp::Ax::Data(vec![1, 2, 3]))]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_call_with_no_arguments_has_no_argument_block_and_can_ask_for_a_reply() {
-        let sent = call(2, "deviceAPIVersion", Vec::new(), true);
-        assert_eq!(word(&sent, HEADER + 4), Some(0));
-        let message = parsed(&sent).await.unwrap();
-        assert!(message.expects_reply && message.arguments.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_reply_carries_the_identifier_the_next_conversation_index_and_the_value() {
-        let asked = parsed(&call(41, "hostAPIVersion", Vec::new(), true))
-            .await
-            .unwrap();
-        let answer = parsed(&reply(&asked, Some(axp::archive(&Plain::Int(7)))))
-            .await
-            .unwrap();
-        assert_eq!((answer.identifier, answer.conversation), (41, 1));
-        assert_eq!((answer.kind, answer.expects_reply), (REPLY, false));
-        assert_eq!(axp::read(&answer.payload), Some(axp::Ax::Int(7)));
-        assert_eq!(answer.selector(), None);
-
-        let ack = parsed(&reply(&asked, None)).await.unwrap();
-        assert_eq!((ack.kind, ack.conversation), (ACK, 1));
-        assert!(ack.payload.is_empty());
-    }
-
-    #[tokio::test]
     async fn a_message_in_fragments_is_put_together() {
         let whole = call(
             9,

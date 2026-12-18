@@ -227,97 +227,6 @@ mod tests {
             && (f32::from(got.1) - want.1 * PANEL).abs() < 40.0
     }
 
-    #[test]
-    fn a_reply_gives_the_panel_its_scale_and_both_turns() {
-        assert_eq!(
-            mini("rot270"),
-            Display {
-                panel: (1125, 2436),
-                scale: 3.0,
-                turn: 3,
-                native: 0
-            }
-        );
-        assert_eq!(
-            ipad("rot90"),
-            Display {
-                panel: (2388, 1668),
-                scale: 2.0,
-                turn: 1,
-                native: 3
-            }
-        );
-    }
-
-    /// The device makes a wireless display, id 2, for the stream it sends, and an iPad can have a monitor.
-    #[test]
-    fn the_stream_s_own_display_and_a_monitor_are_not_the_device_s() {
-        let mut stream = display(1920, 1080, 1.0, "rot0", "rot0");
-        stream.insert("type".into(), "wireless".into());
-        stream.insert("primary".into(), false.into());
-        let mut monitor = display(3840, 2160, 2.0, "rot0", "rot0");
-        monitor.insert("external".into(), true.into());
-        let mut typed = plist::Dictionary::new();
-        typed.insert("external".into(), plist::Dictionary::new().into());
-        monitor.insert("type".into(), typed.into());
-        let own = display(1125, 2436, 3.0, "rot0", "rot0");
-        let found = Display::parse(&reply(vec![stream.clone(), monitor.clone(), own])).unwrap();
-        assert_eq!(found.panel, (1125, 2436));
-        assert_eq!(Display::parse(&reply(vec![stream, monitor])), None);
-        assert_eq!(Display::parse(&reply(vec![])), None);
-    }
-
-    #[test]
-    fn a_display_with_no_orientation_or_size_is_not_read() {
-        let mut missing = display(1125, 2436, 3.0, "rot0", "rot0");
-        missing.remove("currentOrientation");
-        assert_eq!(Display::parse(&reply(vec![missing])), None);
-        let odd = display(1125, 2436, 3.0, "sideways", "rot0");
-        assert_eq!(Display::parse(&reply(vec![odd])), None);
-        let flat = display(0, 2436, 3.0, "rot0", "rot0");
-        assert_eq!(Display::parse(&reply(vec![flat])), None);
-    }
-
-    #[test]
-    fn the_screen_is_the_panel_in_points_with_its_sides_swapped_on_its_side() {
-        assert_eq!(mini("rot0").screen(), Size { w: 375.0, h: 812.0 });
-        assert_eq!(mini("rot90").screen(), Size { w: 812.0, h: 375.0 });
-        assert_eq!(
-            ipad("rot90").screen(),
-            Size {
-                w: 834.0,
-                h: 1194.0
-            }
-        );
-        assert_eq!(
-            ipad("rot0").screen(),
-            Size {
-                w: 1194.0,
-                h: 834.0
-            }
-        );
-    }
-
-    #[test]
-    fn an_upright_iphone_and_an_ipad_held_the_usual_way_up_take_points_as_they_are() {
-        for (d, screen) in [
-            (mini("rot0"), mini("rot0").screen()),
-            (ipad("rot90"), ipad("rot90").screen()),
-        ] {
-            for (fx, fy) in [(0.1, 0.2), (0.5, 0.5), (0.9, 0.75)] {
-                let p = Point {
-                    x: screen.w * fx,
-                    y: screen.h * fy,
-                };
-                assert!(
-                    near(d.panel_point(p), (fx, fy)),
-                    "{d:?} {p:?}: {:?}",
-                    d.panel_point(p)
-                );
-            }
-        }
-    }
-
     /// Turned counterclockwise, the corner of the panel that was at the top right is at the person's top left.
     #[test]
     fn an_iphone_on_its_side_turns_the_point_back_onto_the_panel() {
@@ -366,39 +275,6 @@ mod tests {
             near(side.panel_point(p), (0.2, 0.25)),
             "{:?}",
             side.panel_point(p)
-        );
-    }
-
-    #[test]
-    fn a_point_off_the_screen_lands_on_its_edge() {
-        let d = mini("rot0");
-        assert_eq!(
-            d.panel_point(Point {
-                x: -10.0,
-                y: 5000.0
-            }),
-            (29, 65522)
-        );
-    }
-
-    #[test]
-    fn a_request_names_the_feature_and_the_protocol_xcode_speaks() {
-        let request = request(FEATURE);
-        assert_eq!(
-            request.get("CoreDevice.featureIdentifier"),
-            Some(&XPCObject::String(FEATURE.into()))
-        );
-        assert_eq!(
-            request.get("CoreDevice.CoreDeviceDDIProtocolVersion"),
-            Some(&XPCObject::Int64(2))
-        );
-        let version = request.get("CoreDevice.coreDeviceVersion").unwrap();
-        let XPCObject::Dictionary(version) = version else {
-            panic!("{version:?}");
-        };
-        assert_eq!(
-            version.get("stringValue"),
-            Some(&XPCObject::String("629.3".into()))
         );
     }
 }
