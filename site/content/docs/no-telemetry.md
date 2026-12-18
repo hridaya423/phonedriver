@@ -74,7 +74,7 @@ PROFILE
 sandbox-exec -f /tmp/local-only.sb phonedriver snapshot
 ```
 
-This website is not the tool. It sets no cookies and stores nothing in your browser. It counts visits with PostHog in cookieless mode: the page, where you came from (for example a search engine or an AI answer), and a visitor count that PostHog makes from a daily hash on its servers, through phonedriver.dev itself. No session recordings, no profiles, nothing you type.
+This website is not the tool. It sets no cookies and stores nothing in your browser, and it measures itself with PostHog in cookieless mode, through phonedriver.dev itself: pages viewed, where you came from (for example a search engine or an AI answer), clicks, scrolling, page speed, script errors, which command you copied, and links you follow to GitHub or npm. PostHog counts unique visitors from a daily hash on its servers and discards your IP address. Text you type into the page is masked and never recorded.
 
 ## Questions
 

@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { VERSION } from "../lib/site.ts";
 import { classify } from "../components/figures/guard-rules.ts";
 import { readLists } from "../components/figures/guard-lists.ts";
-import { classify as traffic } from "../lib/traffic.ts";
+import { classify as traffic, commandKind } from "../lib/traffic.ts";
 
 const OUT = join(import.meta.dirname, "../out");
 const TYPES = new Set(["SoftwareApplication", "SoftwareSourceCode", "WebSite", "FAQPage", "Question", "Answer", "BreadcrumbList", "ListItem", "BlogPosting", "TechArticle", "Article", "Blog", "Dataset", "DataDownload", "Person", "Organization", "Offer", "VideoObject", "CollectionPage", "WebPage", "ItemList"]);
@@ -95,6 +95,19 @@ for (const [f, p] of pages) {
 }
 const ROOT = join(import.meta.dirname, "../..");
 const lists = readLists(ROOT);
+for (const [text, want] of [
+  ["npx -y phonedriver start", "start"],
+  ["claude mcp add phonedriver -- npx -y phonedriver mcp", "mcp_add"],
+  ["codex mcp add phonedriver -- npx -y phonedriver mcp", "mcp_add"],
+  ["npx -y phonedriver init --dry-run", "init"],
+  ["brew install hridaya423/tap/phonedriver", "install"],
+  ["Set up phonedriver so you can use my phone. Run `npx -y phonedriver start`", "agent_prompt"],
+  ["phonedriver snapshot", "other_phonedriver"],
+  ["adb devices", "other"],
+]) {
+  const got = commandKind(text);
+  if (got !== want) fail("COMMAND KIND", JSON.stringify(text), "GOT", got, "WANT", want);
+}
 for (const [ref, utm, want] of [
   ["https://chatgpt.com/", null, "ai chatgpt"],
   ["", "chatgpt.com", "ai chatgpt"],

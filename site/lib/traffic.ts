@@ -54,3 +54,16 @@ export function classify(referrer: string, utmSource: string | null, ownHost: st
   if (social) return { channel: "social", source: social };
   return { channel: "referral", source: host };
 }
+
+export type CommandKind = "start" | "mcp_add" | "init" | "install" | "agent_prompt" | "other_phonedriver" | "other";
+
+export function commandKind(text: string): CommandKind {
+  const t = text.trim();
+  if (/^Set up phonedriver so you can use my phone/i.test(t)) return "agent_prompt";
+  if (/phonedriver\s+start\b/.test(t)) return "start";
+  if (/\bmcp add\b[^\n]*phonedriver/.test(t)) return "mcp_add";
+  if (/phonedriver\s+init\b/.test(t)) return "init";
+  if (/brew install [^\n]*phonedriver|phonedriver-installer|cargo install [^\n]*phonedriver/.test(t)) return "install";
+  if (/phonedriver/.test(t)) return "other_phonedriver";
+  return "other";
+}
