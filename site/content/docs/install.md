@@ -2,13 +2,13 @@
 title: How to install phonedriver
 nav: Install
 description: Set up phonedriver in one command with npx, Homebrew, a plugin, or a single prompt pasted into your agent—then check your machine with phonedriver doctor.
-updated: 2026-12-04
+updated: 2026-12-18
 seo: Install phonedriver: npx, Homebrew, plugin or one prompt
 ---
 
 phonedriver ships as one self-contained binary: CLI, daemon, MCP server, and the Android helper jar packed inside. Nothing extra to download on the phone.
 
-> The current release is phonedriver 0.2.0, on npm, Homebrew and GitHub Releases. You only need to build from source if you want to change it.
+> The current release is phonedriver 0.2.1, on npm, Homebrew and GitHub Releases. You only need to build from source if you want to change it.
 
 ## The one-command setup
 

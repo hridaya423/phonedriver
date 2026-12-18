@@ -94,6 +94,11 @@ for (const [f, p] of pages) {
 }
 const ROOT = join(import.meta.dirname, "../..");
 const lists = readLists(ROOT);
+const cargo = /^version = "([^"]+)"/m.exec(readFileSync(join(ROOT, "Cargo.toml"), "utf8"))?.[1];
+if (cargo !== VERSION) fail("site/lib/site.ts VERSION", VERSION, "BUT Cargo.toml SAYS", cargo);
+const defaultTools = (readFileSync(join(ROOT, "crates/cli/src/mcp.rs"), "utf8").match(/#\[tool\(/g) ?? []).length - 1;
+const homeTools = /<b>(\d+)<\/b> tools, as an MCP server/.exec(pages.get(join(OUT, "index.html"))?.html ?? "")?.[1];
+if (Number(homeTools) !== defaultTools) fail("HOME SAYS", homeTools, "TOOLS BUT mcp.rs LISTS", defaultTools, "BY DEFAULT");
 const cases = JSON.parse(readFileSync(join(ROOT, "crates/cli/src/daemon/guard/cases.json"), "utf8"));
 for (const c of cases) {
   const got = classify(lists, c.label).category;

@@ -99,7 +99,7 @@ Clients: Claude Code, Codex, Cursor, VS Code and any MCP client that starts a st
 
 ## Tools
 
-Nineteen MCP tools, each also a CLI command: `devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `clipboard`, `shell`, `setting`, `network` (`sensor network` on the command line), `logs`, `replay`, `files`.
+Twenty MCP tools by default, each also a CLI command: `devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `shell`, `setting`, `network` (`sensor network` on the command line), `logs`, `replay`. A 21st, `files`, is listed when `PHONEDRIVER_FILES` is set.
 
 ## Safety
 

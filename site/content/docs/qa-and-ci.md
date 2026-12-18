@@ -4,7 +4,7 @@ seo: Assertions, self-healing replays and build diffs for mobile CI
 nav: QA and CI
 meta: Turn a phonedriver run into a repeatable test. Check assertions, replay across locales and themes, capture store images and compare two builds.
 description: A saved run becomes a test with no model in it. assert holds the screen to a condition, replay --heal rebinds a renamed control, matrix runs one file under every setting, and diff-builds compares two builds.
-updated: 2026-12-04
+updated: 2026-12-18
 date: 2026-12-04
 ---
 
@@ -115,7 +115,7 @@ Each round plays the file on the old build and then the new, removing the app an
 In the GitHub Action, `pr-visuals: true` with `app` and `base-app` runs `diff-builds` on the pull request's two builds and keeps one comment on the pull request, with each differing step's two screens side by side:
 
 ```yaml
-- uses: hridaya423/phonedriver@v0.2.0
+- uses: hridaya423/phonedriver@v0.2.1
   with:
     app: app/build/outputs/apk/debug/app-debug.apk
     base-app: base/app/build/outputs/apk/debug/app-debug.apk
