@@ -2,6 +2,10 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **`type` into a Simulator field sets the value where it is** (D1313) instead of typing it after the keyboard comes back; a field that cannot be set, `--mode`, and text with a tab or line break still go through keys. The keyboard wait reads the screen every 25 ms (D1314).
+
 ## 0.2.1
 
 ### Safety and secrets

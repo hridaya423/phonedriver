@@ -285,7 +285,7 @@ fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
 /// detached (3 of 3, iPhone 17 Pro Simulator, iOS 26.5), so keys typed into a focused field wait for it, as the
 /// runner's typing leaves it up (decision D1155).
 const KEYBOARD_BACK_WAIT: Duration = Duration::from_secs(2);
-const KEYBOARD_BACK_POLL: Duration = Duration::from_millis(100);
+const KEYBOARD_BACK_POLL: Duration = Duration::from_millis(25);
 
 /// XCTest ends a tap answered at its lift within 10 s of it (the runner's own deadline), so a `landed` that has not
 /// come 5 s after that is from a runner that hangs, and the next input is not held behind it (decision D1170).

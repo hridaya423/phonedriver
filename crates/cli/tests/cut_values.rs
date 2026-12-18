@@ -217,7 +217,7 @@ async fn a_field_ios_reads_only_the_start_of_is_not_emptied_one_backspace_at_a_t
     let r = rig(&long);
     let done = r.act(into_note("new")).await;
     assert_eq!(done["verified"], true, "{done}");
-    assert_eq!(r.sent(), ["set:", "new"]);
+    assert_eq!(r.sent(), ["set:new"]);
     let r = phone(&long);
     let done = r.act(into_note("new")).await;
     assert_eq!(done["verified"], true, "{done}");
