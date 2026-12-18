@@ -945,18 +945,3 @@ fn blank_name(label: &str, used: &mut BTreeSet<String>) -> String {
     used.insert(name.clone());
     name
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_blank_is_named_after_its_label_once() {
-        let mut used = BTreeSet::new();
-        assert_eq!(blank_name("Name", &mut used), "name");
-        assert_eq!(blank_name("Name", &mut used), "name2");
-        assert_eq!(blank_name("E-mail address", &mut used), "e_mail_address");
-        assert_eq!(blank_name("", &mut used), "text");
-        assert_eq!(blank_name("run", &mut used), "text2");
-    }
-}

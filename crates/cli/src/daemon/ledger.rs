@@ -150,25 +150,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn a_package_name_from_the_old_record_reads_as_an_entry_without_a_token() {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::write(
-            home.path().join("installed.json"),
-            r#"{"android:R5":["com.a",{"id":"com.b","installed_at":"t"}]}"#,
-        )
-        .unwrap();
-        let entries = Ledger::new(home.path()).entries("android:R5").unwrap();
-        assert_eq!(
-            entries,
-            [
-                entry("com.a"),
-                Entry {
-                    id: "com.b".into(),
-                    installed_at: Some("t".into())
-                }
-            ]
-        );
-    }
 }

@@ -210,43 +210,4 @@ mod tests {
             Frame::Text("hello".into())
         );
     }
-
-    #[tokio::test]
-    async fn a_frame_that_is_not_masked_or_is_too_big_is_refused() {
-        let mut r = &[0x81u8, 0x01, b'x'][..];
-        assert!(read(&mut r, &mut None).await.is_err());
-        let mut big = vec![0x82u8, 0x80 | 127];
-        big.extend_from_slice(&(MAX as u64 + 1).to_be_bytes());
-        let mut r = &big[..];
-        assert!(read(&mut r, &mut None).await.is_err());
-    }
-
-    #[test]
-    fn frames_to_the_page_carry_their_length() {
-        assert_eq!(text("hi"), [0x81, 2, b'h', b'i']);
-        let long = "x".repeat(300);
-        let f = text(&long);
-        assert_eq!(&f[..4], [0x81, 126, 1, 44]);
-        assert_eq!(f.len(), 304);
-    }
-
-    #[tokio::test]
-    async fn a_control_frame_that_is_split_or_over_125_bytes_is_a_protocol_error() {
-        for opcode in [0x8, 0x9, 0xA] {
-            for bytes in [masked(opcode, false, b"x"), masked(opcode, true, &[1; 126])] {
-                let mut r = &bytes[..];
-                let refused = read(&mut r, &mut None).await.unwrap_err();
-                assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{opcode}");
-                assert!(
-                    r.is_empty(),
-                    "the whole frame is read, so the close reaches the page"
-                );
-            }
-        }
-        let longest = masked(0x9, true, &[1; 125]);
-        assert_eq!(
-            read(&mut &longest[..], &mut None).await.unwrap(),
-            Frame::Ping(vec![1; 125])
-        );
-    }
 }

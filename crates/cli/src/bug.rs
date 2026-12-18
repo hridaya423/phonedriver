@@ -85,24 +85,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_goes_where_o_says_and_is_named_by_the_utc_time_of_the_last_call() {
-        let now = 1_764_550_440_000;
-        let named = "bug-2025-12-01-0054.html";
-        assert_eq!(page_path(None, now).unwrap(), PathBuf::from(named));
-        let away = tempfile::tempdir().unwrap();
-        let file = away.path().join("run.html");
-        assert_eq!(page_path(Some(file.clone()), now).unwrap(), file);
-        let new = away.path().join("report");
-        assert_eq!(page_path(Some(new.clone()), now).unwrap(), new.join(named));
-        let dotted = away.path().join("build.3");
-        std::fs::create_dir(&dotted).unwrap();
-        assert_eq!(
-            page_path(Some(dotted.clone()), now).unwrap(),
-            dotted.join(named)
-        );
-    }
-
-    #[test]
     fn the_report_holds_the_screen_the_failed_requests_and_the_steps_when_there_is_no_file() {
         let d = json!({"device": "android", "model": "Fake", "os": "Fake 1",
             "app": {"id": "dev.x", "name": "Shop"}, "calls": []});

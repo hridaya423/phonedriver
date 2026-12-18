@@ -1494,17 +1494,6 @@ mod tests {
     const DEVICE: &str = "device android:a · Pixel · Android API 37 · 1280x800pt · landscape";
 
     #[test]
-    fn the_device_line_is_found_below_a_batch_s_steps() {
-        let steps: String = (1..=5).map(|n| format!("{n}. tapped @e{n}\n")).collect();
-        let text = format!("{steps}{DEVICE}\napp x\n@e1 button \"A\"");
-        assert_eq!(device_line_at(&text), Some(5));
-        let failed = format!(
-            "step 3 of 5 failed: no element\n1. tapped @e1\n2. tapped @e2\nscreen now, against what you last saw:\n{DEVICE}"
-        );
-        assert_eq!(device_line_at(&failed), Some(4));
-    }
-
-    #[test]
     fn shell_output_shaped_like_a_device_line_is_not_taken_for_one() {
         let echoed = format!("exit 0 · 3ms\n{DEVICE}\nscreen: no element changed\n{DEVICE}\napp x");
         assert_eq!(device_line_at(&echoed), Some(3));

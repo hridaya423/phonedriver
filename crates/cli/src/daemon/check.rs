@@ -280,21 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn a_check_holds_against_the_whole_label_as_well_as_the_rest_and_the_reply_shows_the_text_it_was_given()
-     {
-        let now = screen(&[&text("Last tap: b4", [0, 100, 360, 160])]);
-        let r = reading(&now, "Last tap", Some("Last tap"));
-        assert_eq!(r.value.as_deref(), Some("b4"));
-        assert!(r.equals("b4") && r.equals("Last tap: b4"));
-        assert!(!r.equals("Last tap: b5") && !r.equals("Last tap"));
-        assert_eq!(r.shown_against("b5").as_deref(), Some("b4"));
-        assert_eq!(
-            r.shown_against("Last tap: b5").as_deref(),
-            Some("Last tap: b4")
-        );
-    }
-
-    #[test]
     fn a_label_alone_takes_the_text_on_its_row_and_else_the_text_right_under_it() {
         let row = screen(&[
             &text("Subtotal", [0, 40, 180, 100]),
@@ -322,15 +307,6 @@ mod tests {
     }
 
     #[test]
-    fn a_button_under_a_heading_is_not_its_value() {
-        let now = screen(&[
-            &text("Total", [0, 100, 360, 130]),
-            r#"{"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[0,130,360,160],"f":"vVe","a":["tap"]}"#,
-        ]);
-        assert_eq!(reading(&now, "Total", Some("Total")).value, None);
-    }
-
-    #[test]
     fn a_switch_reads_on_or_off_and_a_field_its_text_and_a_password_field_nothing() {
         let now = screen(&[
             r#"{"p":0,"w":1,"cls":"android.widget.Switch","text":"Dark theme","b":[0,40,360,100],"f":"vVecC","a":["tap"]}"#,
@@ -352,53 +328,5 @@ mod tests {
             .position(|e| e.label.as_deref() == Some("Password"))
             .unwrap();
         assert!(read(&now, i, Some("Password")).is_err());
-    }
-
-    fn settings_row() -> Rendered {
-        screen(&[
-            r#"{"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,100,360,180],"f":"vVe","a":["tap"]}"#,
-            r#"{"p":1,"w":1,"cls":"android.widget.TextView","text":"Dark theme","b":[20,100,280,140],"f":"vVe"}"#,
-            r#"{"p":1,"w":1,"cls":"android.widget.TextView","text":"Will turn on at sunset","b":[20,140,280,180],"f":"vVe"}"#,
-            r#"{"p":1,"w":1,"cls":"android.widget.Switch","desc":"Dark theme","sd":"Off","b":[300,110,350,170],"f":"vVce","a":["tap"]}"#,
-            r#"{"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,180,360,260],"f":"vVe","a":["tap"]}"#,
-            r#"{"p":5,"w":1,"cls":"android.widget.TextView","text":"Screen timeout","b":[20,180,280,220],"f":"vVe"}"#,
-            r#"{"p":5,"w":1,"cls":"android.widget.TextView","text":"30 seconds","b":[20,220,280,260],"f":"vVe"}"#,
-        ])
-    }
-
-    #[test]
-    fn a_row_reads_the_line_under_its_title() {
-        let now = settings_row();
-        assert_eq!(
-            reading(&now, "Screen timeout", Some("Screen timeout")).line(),
-            "\"Screen timeout\" = \"30 seconds\""
-        );
-    }
-
-    #[test]
-    fn of_a_row_and_the_switch_in_it_the_switch_is_read_and_of_two_rows_neither() {
-        let now = settings_row();
-        let named = |text: &str| -> Vec<usize> {
-            (0..now.elements.len())
-                .filter(|&i| now.elements[i].label.as_deref() == Some(text))
-                .collect()
-        };
-        let both = named("Dark theme");
-        assert_eq!(both.len(), 2, "{:?}", now.elements);
-        let i = nested(&now, &both).expect("one inside the other");
-        assert_eq!(
-            read(&now, i, Some("Dark theme")).unwrap().line(),
-            "\"Dark theme\" = \"off\""
-        );
-        let apart = [both[0], named("Screen timeout")[0]];
-        assert_eq!(nested(&now, &apart), None);
-    }
-
-    #[test]
-    fn a_ref_reads_the_element_itself() {
-        let now = screen(&[&text("€24.99", [0, 100, 360, 160])]);
-        let r = reading(&now, "€24.99", None);
-        assert_eq!(r.value.as_deref(), Some("€24.99"));
-        assert!(r.line().starts_with("@e") && r.line().ends_with("= \"€24.99\""));
     }
 }

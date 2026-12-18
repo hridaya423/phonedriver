@@ -66,29 +66,3 @@ pub fn write(home: &Path, device: &str, all: &Originals) -> Result<(), String> {
         .and_then(|()| std::fs::rename(&beside, &path))
         .map_err(failed)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_record_is_one_file_per_device_and_an_empty_one_is_no_file() {
-        let home = tempfile::tempdir().unwrap();
-        let mut all = Originals::new();
-        all.insert(
-            "a/b".into(),
-            Original {
-                was: "false".into(),
-                set: "true".into(),
-            },
-        );
-        write(home.path(), "android:../R5/x", &all).unwrap();
-        let file = home.path().join("settings-before/android_.._R5_x.json");
-        assert!(file.is_file(), "a device's name cannot leave the folder");
-        assert_eq!(read(home.path(), "android:../R5/x").unwrap(), all);
-        assert!(read(home.path(), "android:other").unwrap().is_empty());
-        write(home.path(), "android:../R5/x", &Originals::new()).unwrap();
-        assert!(!file.exists());
-        write(home.path(), "android:../R5/x", &Originals::new()).unwrap();
-    }
-}

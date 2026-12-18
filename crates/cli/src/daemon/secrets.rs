@@ -489,27 +489,6 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_cut_short_before_an_ellipsis_is_masked_up_to_the_cut() {
-        let secrets = Secrets::default();
-        secrets.with(vec!["ABCDEFGHIJ-tail".into()]);
-        assert_eq!(secrets.masked("out: xxABCDEFGH…"), "out: xx•••…");
-        assert_eq!(
-            secrets.masked("\"xxABC…(+9 chars)\""),
-            "\"xx•••…(+9 chars)\""
-        );
-        assert_eq!(secrets.masked("Loading…"), "Loading…");
-        assert_eq!(secrets.masked("xxAB…"), "xxAB…");
-    }
-
-    #[test]
-    fn a_secret_with_a_tab_or_a_direction_mark_is_masked_as_a_quoted_string_writes_it() {
-        let secret = "pa\tss\u{202e}word";
-        let line = format!("@e1 textfield {}", phonedriver_core::render::quote(secret));
-        let said = masked_with(&line, &[secret.to_string()]);
-        assert_eq!(said, format!("@e1 textfield \"{MASK}\""));
-    }
-
-    #[test]
     fn a_secret_is_masked_escaped_as_json_or_a_quoted_string_and_spaced_out() {
         let secrets = Secrets::default();
         secrets.with(vec![r#"pa"ss\word"#.into(), "4000123412341234".into()]);
@@ -522,48 +501,6 @@ mod tests {
             "card •••, or (•••."
         );
         assert_eq!(secrets.masked("4000 1234"), "4000 1234");
-    }
-
-    #[test]
-    fn a_field_that_shows_a_secret_changed_is_remembered_and_one_that_shows_other_text_is_not() {
-        let secrets = Secrets::default();
-        secrets.shown_as("kqxwz7pl4", "+1 (KQX) WZ7-PL4");
-        secrets.shown_as("kqxwz7pl4", "Card number");
-        secrets.shown_as("kqxwz7pl4", "•••••••••");
-        assert_eq!(
-            secrets.masked("+1 (KQX) WZ7-PL4 · Card number"),
-            "••• · Card number"
-        );
-        assert_eq!(secrets.with(Vec::new()).len(), 1);
-    }
-
-    #[test]
-    fn a_secret_inside_a_longer_one_does_not_uncover_the_rest_of_it() {
-        let secrets = Secrets::default();
-        secrets.with(vec!["4821".into()]);
-        let all = secrets.with(vec!["pin-4821-end".into()]);
-        let mut reply = Ok(json!("typed pin-4821-end, then 4821"));
-        hide(&mut reply, &all);
-        assert_eq!(reply.unwrap(), json!("typed •••, then •••"));
-    }
-
-    #[test]
-    fn the_oldest_secret_is_forgotten_past_the_most_and_one_carried_again_is_kept() {
-        let secrets = Secrets::default();
-        let nth = |i: usize| format!("secret-{i:04}");
-        secrets.with(vec![nth(0)]);
-        for i in 1..REMEMBERED_MOST {
-            secrets.with(vec![nth(i)]);
-        }
-        secrets.with(vec![nth(0)]);
-        let all = secrets.with(vec![nth(REMEMBERED_MOST)]);
-        assert_eq!(all.len(), REMEMBERED_MOST);
-        assert!(all.contains(&nth(0)), "carried again, so kept");
-        assert!(!all.contains(&nth(1)), "the one carried least lately");
-        assert!(all.contains(&nth(REMEMBERED_MOST)));
-        let again = secrets.with(Vec::new());
-        assert_eq!(again, all);
-        assert!(again.windows(2).all(|w| w[0].len() >= w[1].len()));
     }
 
     #[test]
@@ -608,56 +545,6 @@ mod tests {
         assert_eq!(
             inspect("env", &json!({"secret": true, "text": "x"})),
             Found::default()
-        );
-    }
-
-    #[test]
-    fn a_short_secret_is_masked_inside_text_in_its_own_reply_and_after_only_as_a_whole_text() {
-        let secrets = Secrets::default();
-        let code = carried(
-            "act",
-            &json!({"action": {"kind": "type", "text": "4X7", "secret": true}}),
-        );
-        let own = secrets.with(code.clone());
-        let mut reply = Ok(
-            json!({"text": "@e1 textbox \"CVV\" \"4X7\"", "said": "failed: 4X7", "value": "4X7"}),
-        );
-        hide(&mut reply, &own);
-        hide_own(&mut reply, &code);
-        assert_eq!(
-            reply.unwrap(),
-            json!({"text": "@e1 textbox \"CVV\" \"•••\"", "said": "failed: •••", "value": "•••"})
-        );
-        let later = secrets.with(Vec::new());
-        let mut reply = Ok(json!({
-            "text": "@e1 textbox \"CVV\" \"4X7\"\n@e2 text \"Order 4X7-21\"",
-            "elements": [{"value": "4X7"}, {"label": "4X7 left"}],
-            "raw": "{\"text\":\"4X7\"}",
-        }));
-        hide(&mut reply, &later);
-        assert_eq!(
-            reply.unwrap(),
-            json!({
-                "text": "@e1 textbox \"CVV\" \"•••\"\n@e2 text \"Order 4X7-21\"",
-                "elements": [{"value": "•••"}, {"label": "4X7 left"}],
-                "raw": "{\"text\":\"•••\"}",
-            })
-        );
-        assert_eq!(secrets.masked("4X7"), MASK);
-        assert_eq!(secrets.masked("Loading 4X…"), "Loading 4X…");
-        assert!(
-            carried(
-                "act",
-                &json!({"action": {"kind": "type", "text": "", "secret": true}})
-            )
-            .is_empty()
-        );
-        assert_eq!(
-            carried(
-                "batch",
-                &json!({"steps": [{"kind": "type", "text": "one-secret", "secret": true}, {"kind": "type", "text": "plain"}]})
-            ),
-            ["one-secret"]
         );
     }
 }

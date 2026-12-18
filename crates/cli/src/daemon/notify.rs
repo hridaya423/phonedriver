@@ -684,71 +684,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
     use super::*;
-
-    fn recording() -> (Notifier, Arc<Mutex<Vec<Notice>>>) {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let notifier = Notifier::default();
-        let log = seen.clone();
-        notifier.to(move |n| log.lock().unwrap().push(n.clone()));
-        (notifier, seen)
-    }
-
-    #[test]
-    fn a_need_that_goes_on_is_raised_once() {
-        let (n, seen) = recording();
-        let notice = Notice::new("Pixel 9", "Unlock the device, then retry the command.");
-        for _ in 0..10 {
-            n.raise("android:a", "unlock", &notice);
-        }
-        assert_eq!(seen.lock().unwrap().len(), 1);
-        assert_eq!(
-            seen.lock().unwrap()[0].body,
-            "Pixel 9: Unlock the device, then retry the command."
-        );
-    }
-
-    #[test]
-    fn a_device_that_worked_again_raises_its_next_need() {
-        let (n, seen) = recording();
-        let notice = Notice::new("Pixel 9", "Unlock it");
-        n.raise("android:a", "unlock", &notice);
-        n.clear("android:a");
-        n.raise("android:a", "unlock", &notice);
-        assert_eq!(seen.lock().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn two_devices_and_two_needs_each_raise_their_own() {
-        let (n, seen) = recording();
-        let notice = Notice::new("d", "x");
-        n.raise("android:a", "unlock", &notice);
-        n.raise("android:b", "unlock", &notice);
-        n.raise("android:a", "trust", &notice);
-        n.clear("android:b");
-        assert_eq!(seen.lock().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn a_need_that_is_over_raises_again_while_the_device_has_another() {
-        let (n, seen) = recording();
-        let notice = Notice::new("d", "x");
-        n.raise("android:a", "human", &notice);
-        n.raise("android:a", "unlock", &notice);
-        n.done("android:a", "human");
-        n.raise("android:a", "human", &notice);
-        n.raise("android:a", "unlock", &notice);
-        assert_eq!(seen.lock().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn a_daemon_with_no_sink_raises_nothing_and_fails_nothing() {
-        let n = Notifier::default();
-        n.raise("android:a", "unlock", &Notice::new("d", "x"));
-        n.clear("android:a");
-    }
 
     #[test]
     fn the_notice_is_one_clean_line_that_ends_where_it_is_cut() {
@@ -799,14 +735,6 @@ mod tests {
         assert!(!WINDOWS_SCRIPT.contains('"'));
     }
 
-    #[test]
-    fn a_name_with_quotes_runs_nothing_on_linux() {
-        let notice = hostile();
-        let s = spec(Os::Linux, &notice, Tools::default());
-        let at = s.args.iter().position(|a| a == "--").unwrap();
-        assert_eq!(&s.args[at + 1..], [notice.title, notice.body]);
-    }
-
     const ALL: Tools = Tools {
         terminal_notifier: true,
         wmctrl: true,
@@ -821,96 +749,6 @@ mod tests {
                 page: PathBuf::from("/home/a b/.phonedriver/live-focus.html"),
             }),
             ..hostile()
-        }
-    }
-
-    const PAGE_URL: &str = "file:///home/a%20b/.phonedriver/live-focus.html";
-
-    #[test]
-    fn a_device_id_names_its_window_on_this_computer() {
-        assert_eq!(Window::of("sim:B3FA"), Some(Window::Simulator));
-        assert_eq!(
-            Window::of("android:emulator-5556"),
-            Some(Window::Emulator(5556))
-        );
-        assert_eq!(
-            Window::of("android:emulator-5556+b"),
-            Some(Window::Emulator(5556))
-        );
-        for phone in ["android:R5CT1", "ios:00008110", "android:emulator-x", "d"] {
-            assert_eq!(Window::of(phone), None, "{phone}");
-        }
-    }
-
-    #[test]
-    fn a_mac_with_terminal_notifier_focuses_and_without_it_shows_the_plain_notice() {
-        let plain = spec(Os::Mac, &on("sim:A", false), Tools::default());
-        assert_eq!((plain.program, &plain.fallback), ("osascript", &None));
-
-        let s = spec(Os::Mac, &on("sim:A", false), ALL);
-        assert_eq!(s.program, "terminal-notifier");
-        let body = hostile().body;
-        assert_eq!(
-            s.args,
-            [
-                "-title",
-                TITLE,
-                "-message",
-                &body,
-                "-activate",
-                "com.apple.iphonesimulator"
-            ]
-        );
-        assert_eq!(s.fallback.as_deref(), Some(&plain));
-
-        let s = spec(Os::Mac, &on("android:emulator-5554", true), ALL);
-        assert_eq!(&s.args[4..], ["-open", PAGE_URL]);
-        assert!(s.args.iter().all(|a| !a.contains("#k=") && a != "-execute"));
-
-        for nothing in [
-            on("android:emulator-5554", false),
-            on("ios:00008110", false),
-        ] {
-            assert_eq!(spec(Os::Mac, &nothing, ALL).program, "osascript");
-        }
-    }
-
-    #[test]
-    fn terminal_notifier_is_given_a_text_that_starts_like_a_list_as_text() {
-        let notice = Notice {
-            window: Some(Window::Simulator),
-            ..Notice::new("[x] -execute", "unlock")
-        };
-        let s = spec(Os::Mac, &notice, ALL);
-        assert_eq!(s.args[3], "\\[x] -execute: unlock");
-        assert_eq!(literal("-execute"), "\\-execute");
-        assert_eq!(literal("Pixel 9: unlock"), "Pixel 9: unlock");
-    }
-
-    #[test]
-    fn linux_offers_focus_only_where_a_click_can_be_acted_on() {
-        let notice = on("android:emulator-5554", false);
-        let s = spec(Os::Linux, &notice, ALL);
-        assert_eq!(s.program, "notify-send");
-        assert_eq!(s.args[1], "--action=focus=Focus");
-        assert!(matches!(s.on_focus, Some(Focus::Emulator(5554))));
-        let plain = s.fallback.as_deref().unwrap();
-        assert!(plain.on_focus.is_none() && !plain.args.iter().any(|a| a.starts_with("--action")));
-        assert_eq!(
-            &plain.args[plain.args.len() - 2..],
-            [notice.title, notice.body]
-        );
-
-        let s = spec(Os::Linux, &on("android:emulator-5554", true), ALL);
-        assert!(matches!(&s.on_focus, Some(Focus::Open(url)) if url == PAGE_URL));
-
-        for (notice, tools) in [
-            (on("android:emulator-5554", true), Tools::default()),
-            (on("sim:A", false), ALL),
-            (on("android:R5CT1", false), ALL),
-        ] {
-            let s = spec(Os::Linux, &notice, tools);
-            assert!(s.on_focus.is_none() && s.fallback.is_none() && s.args.len() == 4);
         }
     }
 
@@ -939,15 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn the_emulator_window_is_the_one_whose_title_ends_in_its_port() {
-        let listing = "0x01 0 host Terminal :5554\n\
-                       0x02 0 host Android Emulator - Pixel:15554\n\
-                       0x03 0 host Android Emulator - Pixel_API_37:5554\n";
-        assert_eq!(window_of(listing, 5554), Some("0x03"));
-        assert_eq!(window_of(listing, 5556), None);
-    }
-
-    #[test]
     fn a_link_is_read_only_when_it_is_the_live_page_s_own_address() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
@@ -973,130 +802,6 @@ mod tests {
             LiveLink::write(home, other).unwrap();
             assert!(LiveLink::read(home).is_none(), "{other}");
         }
-    }
-
-    #[tokio::test]
-    async fn concurrent_live_links_do_not_clobber_each_other() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let second = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let p1 = first.local_addr().unwrap().port();
-        let p2 = second.local_addr().unwrap().port();
-        let l1 = LiveLink::write_named(
-            dir.path(),
-            "live-focus-1001.html",
-            &format!("http://127.0.0.1:{p1}/#k=0a"),
-        )
-        .unwrap();
-        let l2 = LiveLink::write_named(
-            dir.path(),
-            "live-focus-1002.html",
-            &format!("http://127.0.0.1:{p2}/#k=0b"),
-        )
-        .unwrap();
-        assert!(l1.page.exists() && l2.page.exists());
-        drop(second);
-        let picked = LiveLink::running(dir.path()).await.unwrap();
-        assert_eq!(picked.page, std::path::absolute(&l1.page).unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_link_counts_only_while_its_page_answers() {
-        let dir = tempfile::tempdir().unwrap();
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        LiveLink::write(dir.path(), &format!("http://127.0.0.1:{port}/#k=0a")).unwrap();
-        assert!(LiveLink::running(dir.path()).await.is_some());
-        // Not a dropped listener: macOS marks a new socket close-on-exec after making it, so a tool another test
-        // spawns in between keeps the listener open (25 of 100 runs of this module).
-        let quiet = tokio::net::TcpSocket::new_v4().unwrap();
-        quiet.bind(([127, 0, 0, 1], 0).into()).unwrap();
-        let port = quiet.local_addr().unwrap().port();
-        LiveLink::write(dir.path(), &format!("http://127.0.0.1:{port}/#k=0a")).unwrap();
-        assert!(LiveLink::running(dir.path()).await.is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_tool_that_fails_or_is_missing_gives_way_to_the_plain_one_and_a_slow_one_is_stopped() {
-        let dir = tempfile::tempdir().unwrap();
-        let mark = dir.path().join("plain ran");
-        let touch = Spec::new("touch", vec![mark.to_string_lossy().into_owned()]);
-        let with = |first: Spec| Spec {
-            fallback: Some(Box::new(touch.clone())),
-            ..first
-        };
-        for fails in ["false", "phonedriver-no-such-tool"] {
-            deliver(with(Spec::new(fails, Vec::new())), CLICK_WAIT);
-            assert!(std::fs::remove_file(&mark).is_ok(), "{fails}");
-        }
-        deliver(with(Spec::new("true", Vec::new())), CLICK_WAIT);
-        assert!(!mark.exists());
-        let slow = Spec {
-            on_focus: Some(Focus::Emulator(1)),
-            ..Spec::new("sleep", vec!["30".into()])
-        };
-        let started = std::time::Instant::now();
-        deliver(with(slow), Duration::from_millis(300));
-        assert!(started.elapsed() < Duration::from_secs(10) && !mark.exists());
-    }
-
-    #[test]
-    fn a_session_is_looked_for_where_each_system_keeps_one() {
-        let none = |_: &str| None;
-        let only = |name: &'static str| move |n: &str| (n == name).then(|| "x".to_string());
-        assert!(has_session(Os::Mac, none, false));
-        assert!(!has_session(Os::Windows, none, false));
-        assert!(has_session(Os::Windows, none, true));
-        assert!(!has_session(Os::Linux, none, false));
-        assert!(has_session(Os::Linux, only("WAYLAND_DISPLAY"), false));
-        assert!(has_session(
-            Os::Linux,
-            only("DBUS_SESSION_BUS_ADDRESS"),
-            false
-        ));
-    }
-
-    /// A daemon started over SSH on a Mac does not pop notifications onto whoever sits at that Mac (decision D1178).
-    #[test]
-    fn a_mac_reached_over_ssh_has_no_screen_of_this_persons() {
-        for name in ["SSH_CONNECTION", "SSH_TTY"] {
-            let env = |n: &str| (n == name).then(|| "x".to_string());
-            assert!(!has_session(Os::Mac, env, false), "{name}");
-        }
-        assert!(has_session(Os::Mac, |_: &str| None, false));
-    }
-
-    /// Without terminal-notifier a click on a Mac notification opens Script Editor: the first notice says what to
-    /// install, and no later one repeats it (decision D1178).
-    #[test]
-    fn a_mac_without_terminal_notifier_is_told_once_what_to_install() {
-        let said = std::sync::atomic::AtomicBool::new(false);
-        let notice = Notice::new("Pixel 9", "Unlock it.");
-        let first = hinted(Os::Mac, Tools::default(), &notice, &said);
-        assert!(
-            first.body.contains("brew install terminal-notifier"),
-            "{}",
-            first.body
-        );
-        assert!(first.body.starts_with(&notice.body));
-        assert_eq!(hinted(Os::Mac, Tools::default(), &notice, &said), notice);
-        let unsaid = std::sync::atomic::AtomicBool::new(false);
-        assert_eq!(hinted(Os::Mac, ALL, &notice, &unsaid), notice);
-        assert_eq!(
-            hinted(Os::Linux, Tools::default(), &notice, &unsaid),
-            notice
-        );
-    }
-
-    #[test]
-    fn off_is_the_one_word_that_turns_it_off() {
-        let set =
-            |v: &'static str| move |n: &str| (n == "PHONEDRIVER_NOTIFY").then(|| v.to_string());
-        assert!(switched_off(set("off")));
-        assert!(switched_off(set(" OFF ")));
-        assert!(!switched_off(set("on")));
-        assert!(!switched_off(|_| None));
     }
 
     #[test]

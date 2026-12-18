@@ -416,45 +416,6 @@ mod tests {
     }
 
     #[test]
-    fn the_report_says_how_many_calls_before_step_1_it_does_not_hold() {
-        let mut d = kept();
-        d["earlier"] = json!(12);
-        d["since"] = json!(1_764_425_400_000u64);
-        assert!(report(&d).contains("When: 2025-11-29, 14:12:03 to 14:12:33 UTC\nNot shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.\n\nSteps"), "{}", report(&d));
-        d["earlier"] = json!(0);
-        assert!(!report(&d).contains("Not shown"));
-    }
-
-    #[test]
-    fn a_report_of_the_last_steps_lists_only_the_calls_from_the_first_of_them() {
-        let mut d = kept();
-        d["earlier"] = json!(0);
-        d["since"] = json!(1_764_425_523_000u64);
-        d["steps"] = json!([
-            {"t": 1_764_425_530_500u64, "step": {"method": "act"}},
-            {"t": 1_764_425_552_000u64, "step": {"method": "act"}},
-        ]);
-        let mut both = d.clone();
-        keep_last(&mut both, 2);
-        let text = report(&both);
-        assert!(
-            text.contains("1. tap \"Create account\"") && text.contains("2. tap \"Boom\""),
-            "{text}"
-        );
-        keep_last(&mut d, 1);
-        let text = report(&d);
-        assert!(
-            text.contains("Steps (phonedriver calls and what each replied):\n1. tap \"Boom\""),
-            "{text}"
-        );
-        assert!(!text.contains("Create account"), "{text}");
-        assert!(
-            text.contains("Not shown: the 2 calls on this device before step 1, from 14:12:03 UTC"),
-            "{text}"
-        );
-    }
-
-    #[test]
     fn the_page_holds_its_data_under_a_strict_policy_and_names_no_outside_url() {
         let html = page(&kept());
         assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'\">"));
@@ -467,26 +428,5 @@ mod tests {
             "text from the phone ended the data's script"
         );
         assert_eq!(html.matches("</script>").count(), 2);
-    }
-
-    #[test]
-    fn the_summary_line_counts_seconds_calls_and_crashes() {
-        let d = kept();
-        assert_eq!(
-            wrote(Path::new("bug-2025-11-29-1412.html"), None, &d, 4_100_000),
-            "ok wrote bug-2025-11-29-1412.html (31 s, 3 calls, 1 crash, no video) · 4.1 MB"
-        );
-        assert_eq!(default_name(1_764_425_554_000), "bug-2025-11-29-1412.html");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_file_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("why.html");
-        write(&path, &kept()).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
     }
 }

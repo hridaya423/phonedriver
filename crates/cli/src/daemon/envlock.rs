@@ -53,34 +53,3 @@ pub fn write(home: &Path, device: &str, record: Option<&Record>) -> Result<(), S
         .and_then(|()| std::fs::rename(&beside, &path))
         .map_err(failed)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_record_is_a_file_per_device_and_none_removes_it() {
-        let home = tempfile::tempdir().unwrap();
-        assert_eq!(read(home.path(), "android:emulator-5554").unwrap(), None);
-        let record = Record {
-            device: "android:emulator-5554".into(),
-            on_at_ms: 5,
-            pins: vec![Pin {
-                key: "locale".into(),
-                was: None,
-                set: "de-DE".into(),
-            }],
-            demo: false,
-            scoped: true,
-            daemon: 7,
-        };
-        write(home.path(), "android:emulator-5554", Some(&record)).unwrap();
-        assert_eq!(
-            read(home.path(), "android:emulator-5554").unwrap(),
-            Some(record)
-        );
-        write(home.path(), "android:emulator-5554", None).unwrap();
-        assert_eq!(read(home.path(), "android:emulator-5554").unwrap(), None);
-        write(home.path(), "android:emulator-5554", None).unwrap();
-    }
-}

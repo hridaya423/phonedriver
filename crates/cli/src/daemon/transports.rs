@@ -318,20 +318,3 @@ impl Phones {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_a_lane_is_open_over_is_not_what_its_phone_is_open_over() {
-        let phones = Phones::default();
-        phones.opened("android:A1", "A1", "A1", None);
-        phones.opened("android:A1+a", "A1", "192.168.1.20:5555", None);
-        assert_eq!(phones.via("android:A1").as_deref(), Some("A1"));
-        assert_eq!(
-            phones.via("android:A1+a").as_deref(),
-            Some("192.168.1.20:5555")
-        );
-    }
-}

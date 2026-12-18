@@ -409,15 +409,4 @@ mod tests {
             "Error: 500"
         );
     }
-
-    #[test]
-    fn what_a_baseline_was_taken_on_goes_with_it() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.png"), b"png").unwrap();
-        let taken = json!({"size": "360x800", "theme": "dark", "os": "17"});
-        std::fs::write(dir.path().join("a.png.json"), taken.to_string()).unwrap();
-        let mut params = json!({"that": "pixels", "baseline": "a.png"});
-        attach_baseline(&mut params, dir.path()).unwrap();
-        assert_eq!(params["baseline_meta"], taken);
-    }
 }

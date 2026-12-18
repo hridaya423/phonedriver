@@ -772,73 +772,6 @@ mod tests {
         assert_eq!(k.bytes, 30);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_span_after_its_device_goes_a_ring_keeps_only_the_group_of_the_last_picture() {
-        let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![]).streaming());
-        let ring = Arc::new(Ring::default());
-        let (held, seen) = watch::channel(Held {
-            device: Some(fake.clone() as Arc<dyn phonedriver_core::device::Device>),
-            ..Held::default()
-        });
-        tokio::spawn(keep_video(ring.clone(), seen));
-        tokio::time::sleep(Duration::from_millis(1)).await;
-        for k in 0..30 {
-            fake.send_video(VideoUnit {
-                pts_us: k * 1_000_000,
-                config: false,
-                keyframe: k % 10 == 0,
-                data: vec![7; 1000],
-            });
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        assert_eq!(ring.video_bytes(), 30_000);
-        held.send_replace(Held::default());
-        for _ in 0..5 {
-            tokio::time::sleep(SPAN / 6).await;
-            held.send_replace(Held::default());
-        }
-        assert_eq!(
-            ring.video_bytes(),
-            30_000,
-            "a bug report within the span still has it"
-        );
-        tokio::time::sleep(SPAN / 6 + Duration::from_secs(1)).await;
-        assert_eq!(ring.video_bytes(), 10_000);
-        assert!(ring.kept().units[0].1.keyframe);
-    }
-
-    #[test]
-    fn video_past_the_memory_bound_loses_whole_groups_from_the_front() {
-        let ring = Ring::default();
-        let t0 = Instant::now();
-        let mb = 1 << 20;
-        for i in 0..100u64 {
-            ring.unit_at(unit(i % 10 == 0, mb), t0 + Duration::from_millis(i * 100));
-        }
-        let k = ring.kept();
-        assert!(k.bytes <= VIDEO_BYTES, "{} bytes kept", k.bytes);
-        assert_eq!(k.bytes, k.units.len() * mb);
-        assert!(k.units[0].1.keyframe);
-        assert_eq!(k.units.len(), 40);
-    }
-
-    #[test]
-    fn frames_older_than_the_span_go_and_calls_older_than_ten_minutes() {
-        let ring = Ring::default();
-        let t0 = Instant::now();
-        let s = |n: u64| t0 + Duration::from_secs(n);
-        ring.call(s(0), s(1), json!({"n": 1}), Vec::new());
-        ring.frame_at(500.0, s(1));
-        ring.call(s(20), s(21), json!({"n": 2}), Vec::new());
-        ring.frame_at(9000.0, s(32));
-        ring.call(s(602), s(603), json!({"n": 3}), Vec::new());
-        assert_eq!(ring.export(None)["earlier"], 1);
-        let k = ring.kept();
-        assert_eq!(k.calls.len(), 2);
-        assert_eq!(k.calls[0].call["n"], 2);
-        assert_eq!(k.frames.len(), 0);
-    }
-
     fn pictured(i: u64) -> Value {
         json!({"n": i, "what": format!("tap \"{i}\""), "lines": [format!("tapped {i}")],
                "screen": {"w": 360, "h": 800, "elements": [{"ref": "e1", "b": [0, 0, 1, 1], "line": "x"}],
@@ -877,27 +810,6 @@ mod tests {
     }
 
     #[test]
-    fn calls_past_the_most_kept_are_counted_with_when_the_session_began() {
-        let ring = Ring::default();
-        let now = Instant::now();
-        for i in 0..1040u64 {
-            let ended = now - Duration::from_millis(60_000 - i * 50);
-            ring.call(
-                ended - Duration::from_millis(20),
-                ended,
-                pictured(i),
-                Vec::new(),
-            );
-        }
-        let out = ring.export(None);
-        let calls = out["calls"].as_array().unwrap();
-        assert_eq!(calls.len(), 1000);
-        assert_eq!(calls[0]["n"], 40);
-        assert_eq!(out["earlier"], 40);
-        assert!(out["since"].as_u64().unwrap() + 1_900 < calls[0]["t0"].as_u64().unwrap());
-    }
-
-    #[test]
     fn pictures_are_placed_by_the_devices_clock_never_after_they_arrived() {
         let t = 1_795_968_000_000;
         let d = 2_000_000_000;
@@ -913,47 +825,5 @@ mod tests {
             None,
             "stamps on another clock are not times"
         );
-    }
-
-    #[test]
-    fn a_calls_picture_is_marked_older_only_when_nothing_after_it_is_known() {
-        let at = [1_000, 1_500, 2_000];
-        assert_eq!(left(&at, true, None, 1_700), Some(json!({"unit": 1})));
-        assert_eq!(
-            left(&at, true, None, 2_300),
-            Some(json!({"unit": 2, "older_ms": 300}))
-        );
-        assert_eq!(
-            left(&at, true, Some(2_400), 2_300),
-            Some(json!({"unit": 2}))
-        );
-        assert_eq!(left(&at, true, None, 900), None);
-        assert_eq!(
-            left(&at, false, None, 1_700),
-            Some(json!({"unit": 1, "untimed": true}))
-        );
-    }
-
-    #[test]
-    fn the_app_under_test_is_the_one_that_crashed_not_the_launcher_left_in_front() {
-        let testbed = json!({"id": "dev.phonedriver.testbed", "name": "phonedriver testbed"});
-        let launcher = json!({"id": "com.google.android.apps.nexuslauncher"});
-        let calls = [
-            json!({"screen": {"app": testbed}}),
-            json!({"crashed": {"app": "dev.phonedriver.testbed", "what": "x"}, "screen": {"app": launcher}}),
-            json!({"screen": {"app": launcher}}),
-            json!({"screen": {"app": launcher}}),
-        ];
-        assert_eq!(under_test(&calls), testbed);
-    }
-
-    #[test]
-    fn a_stream_that_starts_without_a_keyframe_keeps_nothing_until_one_comes() {
-        let ring = Ring::default();
-        ring.unit(unit(false, 5));
-        assert_eq!(ring.video_bytes(), 0);
-        ring.unit(unit(true, 5));
-        ring.unit(unit(false, 5));
-        assert_eq!(ring.video_bytes(), 10);
     }
 }

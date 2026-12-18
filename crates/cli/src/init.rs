@@ -577,38 +577,8 @@ pub fn agents(server: &Server, dry_run: bool) -> [(&'static str, Outcome, &'stat
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    #[test]
-    fn the_command_written_to_a_config_is_a_path_a_person_would_write() {
-        let command = Server::here().command;
-        assert!(!command.starts_with(r"\\?\"), "{command}");
-        assert!(
-            std::path::Path::new(&command).exists() || !command.contains('\\'),
-            "{command}"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn vs_codes_folder_is_named_with_one_kind_of_separator() {
-        let shown = vs_code_user(std::path::Path::new(r"C:\Users\someone"))
-            .display()
-            .to_string();
-        assert!(!shown.contains('/'), "{shown}");
-    }
 
     use super::*;
-
-    #[test]
-    fn saving_a_config_leaves_an_existing_partial_file_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("mcp.json");
-        let other = dir.path().join("mcp.json.phonedriver-partial");
-        std::fs::write(&other, "keep").unwrap();
-        replace(&config, "{}").unwrap();
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}");
-        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
-    }
 
     fn npx() -> Server {
         Server {

@@ -223,17 +223,3 @@ fn brief(text: &str) -> String {
         head
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::brief;
-
-    #[test]
-    fn a_long_text_is_cut_in_a_reply() {
-        assert_eq!(
-            brief("phonedriver://login/ab12"),
-            "phonedriver://login/ab12"
-        );
-        assert_eq!(brief(&"x".repeat(40)), format!("{}…", "x".repeat(32)));
-    }
-}

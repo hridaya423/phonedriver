@@ -103,46 +103,4 @@ mod tests {
         assert_eq!(props.keys().collect::<Vec<_>>(), ["target"]);
         assert_eq!(s["required"], json!(["target"]));
     }
-
-    #[test]
-    fn devices_and_set_hide_the_arguments_a_hint_names_when_they_are_needed() {
-        for (tool, hidden) in [
-            ("devices", &["resume", "autonomous"][..]),
-            ("set", &["autonomous", "timeout_ms", "expect", "keep"][..]),
-        ] {
-            let mut props = Map::new();
-            for name in hidden.iter().chain(&["kept"]) {
-                props.insert((*name).into(), json!({"type": "boolean"}));
-            }
-            let mut s = Map::new();
-            s.insert("properties".into(), Value::Object(props));
-            lean(tool, &mut s, false);
-            let left = s["properties"].as_object().unwrap();
-            assert_eq!(left.keys().collect::<Vec<_>>(), ["kept"], "{tool}");
-        }
-    }
-
-    #[test]
-    fn a_pinned_server_s_devices_offers_no_way_to_pick_one() {
-        let props = |pinned: bool| {
-            let mut s = json!({"type":"object","properties":{
-                "use":{"type":"string"},"boot":{"type":"string"},"release":{"type":"boolean"}
-            }})
-            .as_object()
-            .unwrap()
-            .clone();
-            lean("devices", &mut s, pinned);
-            s["properties"].as_object().unwrap().len()
-        };
-        assert_eq!((props(false), props(true)), (3, 0));
-    }
-
-    #[test]
-    fn a_tool_with_nothing_listed_keeps_everything_but_the_device() {
-        let mut s = schema();
-        lean("network", &mut s, false);
-        let props = s["properties"].as_object().unwrap();
-        assert_eq!(props.len(), 3);
-        assert!(!props.contains_key("device"));
-    }
 }

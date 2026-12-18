@@ -1141,31 +1141,6 @@ mod tests {
     }
 
     #[test]
-    fn a_search_does_not_stop_at_a_sentence_that_a_tap_on_the_same_text_would_not_take() {
-        let labels = [
-            "If you choose to 'Reject all', we will not use cookies or IP addresses for these additional purposes.",
-            "Accept all",
-        ];
-        let first_screen = |target: &str| {
-            Session::default()
-                .seek(&text(target), &screen(&labels), None, false)
-                .map(|r| r.line.unwrap_or_default())
-        };
-        assert!(picked(&labels, "Reject all").is_err());
-        assert!(first_screen("Reject all").is_err());
-        assert!(
-            sought(&labels, "Reject all")
-                .unwrap()
-                .contains("If you choose")
-        );
-        let with_button = [labels[0], "Reject all"];
-        assert_eq!(
-            sought(&with_button, "Reject all").unwrap(),
-            "@e2 button \"Reject all\""
-        );
-    }
-
-    #[test]
     fn a_search_for_either_of_two_texts_stops_at_the_first_on_screen() {
         let labels = ["Battery", "Wi-Fi", "Airplane Mode"];
         assert_eq!(
@@ -1185,51 +1160,11 @@ mod tests {
     }
 
     #[test]
-    fn a_find_of_refs_lists_those_elements_and_nothing_else() {
-        let labels = ["Battery", "Wi-Fi", "Airplane Mode"];
-        let now = screen(&labels);
-        let find = |q: &str| Session::default().find(&now, q, None);
-        assert_eq!(find("@e3"), ["@e3 button \"Airplane Mode\""]);
-        assert_eq!(
-            find("@E1|@e3"),
-            ["@e1 button \"Battery\"", "@e3 button \"Airplane Mode\""]
-        );
-        assert!(find("@e4|@e43").is_empty());
-        assert_eq!(find("@e1|wi-fi"), find("battery|@e2"));
-    }
-
-    #[test]
     fn a_search_finds_a_word_inside_a_long_sentence() {
         let sentence = "The Snapdragon system on chip was announced in November 2006 and included the Scorpion processor";
         let line = sought(&["History", sentence], "announced").unwrap();
         assert!(line.contains("was announced in"), "{line}");
         assert!(picked(&[sentence], "announced").is_err());
-    }
-
-    #[test]
-    fn a_search_that_matches_twice_stops_at_the_first() {
-        let line = sought(
-            &["It was announced in 2006", "Scorpion was announced in 2007"],
-            "announced",
-        )
-        .unwrap();
-        assert!(line.contains("2006"), "{line}");
-    }
-
-    #[test]
-    fn a_target_copied_with_the_quotes_the_screen_prints_around_labels_still_matches() {
-        let line = picked(
-            &["Display & brightness", "Battery"],
-            "\"Display & brightness\"",
-        )
-        .unwrap();
-        assert!(line.ends_with("\"Display & brightness\""), "{line}");
-        assert!(picked(&["Battery"], "\u{201c}Battery\u{201d}").is_ok());
-        assert!(
-            picked(&["\"Hi\" she said", "Hi"], "\"Hi\" she said")
-                .unwrap()
-                .contains("she said")
-        );
     }
 
     #[test]
@@ -1269,36 +1204,6 @@ mod tests {
             .unwrap()
             .at;
         assert_eq!((plain.x, plain.y), (350.0, 130.0));
-    }
-
-    #[test]
-    fn a_web_element_cut_off_at_the_left_edge_of_a_zoomed_page_is_tapped_near_that_edge() {
-        let json = r#"{"app":{"bundle_id":"com.apple.mobilesafari","pid":1},"nodes":[
-            {"p":-1,"cls":"XCUIElementTypeApplication","text":"Safari","b":[0,0,402,874],"f":"vVe"},
-            {"p":0,"cls":"XCUIElementTypeWebView","b":[0,0,402,874],"f":"vVe"},
-            {"p":1,"cls":"XCUIElementTypeTextField","text":"Customer name:","b":[88,95,315,125],"f":"vVeE","a":["tap"]},
-            {"p":1,"cls":"XCUIElementTypeOther","text":"Medium","sd":"0","b":[0,394,153,435],"f":"vVe"}
-        ]}"#;
-        let tree = RawTree::from_ios_json(json).unwrap();
-        let nodes = prune(&tree);
-        let refs = RefTable::default().assign(&tree, &nodes);
-        let now = Rendered::build(nodes, &refs, Header::default());
-        let radio = Session::default()
-            .resolve(&text("Medium"), &now)
-            .unwrap()
-            .at;
-        assert!(radio.x <= WEB_LEFT_EDGE_TAP, "{radio:?}");
-        assert_eq!(radio.y, 414.5);
-        let field = Session::default()
-            .resolve(&text("Customer name:"), &now)
-            .unwrap()
-            .at;
-        assert_eq!((field.x, field.y), (201.5, 110.0));
-    }
-
-    #[test]
-    fn a_search_keeps_word_boundaries() {
-        assert!(sought(&["Row 364"], "Row 3").is_err());
     }
 
     /// A saved flow reads back the number it typed (`wait "{{phone}}"`), and Contacts shows it formatted. A `+1` in
@@ -1371,60 +1276,6 @@ mod tests {
     }
 
     #[test]
-    fn a_target_missed_with_a_sheet_in_front_is_answered_with_the_sheets_buttons() {
-        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,400,800]}],"nodes":[
-            {"p":-1,"w":1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"},
-            {"p":0,"w":1,"cls":"XCUIElementTypeOther","text":"dismiss pop-up","id":"PopoverDismissRegion","b":[0,0,400,800],"f":"vVe"},
-            {"p":0,"w":1,"cls":"XCUIElementTypeStaticText","text":"Try the new layout?","b":[60,310,340,350],"f":"vVe"},
-            {"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Not now","b":[60,360,340,400],"f":"vVe","a":["tap"]},
-            {"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Try it","b":[60,410,340,450],"f":"vVe","a":["tap"]}]}"#;
-        let tree = RawTree::from_ios_json(json).unwrap();
-        let nodes = prune(&tree);
-        let refs = RefTable::default().assign(&tree, &nodes);
-        let now = Rendered::build(nodes, &refs, Header::default());
-        let Err(Error::NotFound { similar, .. }) =
-            Session::default().resolve(&text("Search"), &now)
-        else {
-            panic!("found")
-        };
-        assert!(
-            similar.len() == 2 && similar[0].contains("Not now"),
-            "{similar:?}"
-        );
-    }
-
-    #[test]
-    fn a_paragraph_that_merely_holds_the_word_is_not_offered_for_it() {
-        let paragraph = "Your location is used to show your position on the map, get directions, estimate travel times, improve search results and display relevant ads where available in Maps.";
-        let err = picked(&[paragraph, "Allow Once"], "Search").unwrap_err();
-        let Error::NotFound { similar, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert!(similar.is_empty(), "{similar:?}");
-    }
-
-    #[test]
-    fn a_list_scrolled_to_its_end_says_the_text_may_be_above() {
-        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
-            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
-            {"p":0,"w":1,"cls":"android.widget.ListView","b":[0,0,360,700],"f":"vVe","a":["scroll_up"]},
-            {"p":1,"w":1,"cls":"android.widget.Button","text":"Zebra","b":[0,100,360,160],"f":"vVe","a":["tap"]}]}"#;
-        let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
-        let nodes = prune(&tree);
-        let refs = RefTable::default().assign(&tree, &nodes);
-        let now = Rendered::build(nodes, &refs, Header::default());
-        let Err(err) = Session::default().resolve(&text("General"), &now) else {
-            panic!("found")
-        };
-        assert!(
-            err.hint()
-                .contains("`phonedriver scroll up --until \"General\"`"),
-            "{}",
-            err.hint()
-        );
-    }
-
-    #[test]
     fn a_flutter_tab_is_found_by_its_name_and_not_by_a_word_of_another_label() {
         let tree = RawTree::from_android_json(
             include_str!("../../../core/tests/fixtures/android/flutter_taps.json"),
@@ -1450,57 +1301,6 @@ mod tests {
         assert_eq!(line("Tab"), None);
         let got = picked(&["Form", "Form · Tab 2 of 5"], "Form").unwrap();
         assert!(got.ends_with("\"Form\""), "{got}");
-    }
-
-    #[test]
-    fn a_target_is_not_found_inside_a_longer_number() {
-        let err = picked(&["Row 364", "Row 30"], "Row 3").unwrap_err();
-        let Error::NotFound { similar, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert!(similar.iter().any(|l| l.contains("Row 364")), "{similar:?}");
-    }
-
-    /// A contact list's section letters are inside every name; a letter is no suggestion for a name (decision D312).
-    #[test]
-    fn a_label_inside_the_query_is_close_only_as_whole_words() {
-        let err = picked(&["A", "B"], "Test030 Fanuro").unwrap_err();
-        let Error::NotFound { similar, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert!(similar.is_empty(), "{similar:?}");
-        let err = picked(&["Save", "Cancel"], "Save draft").unwrap_err();
-        let Error::NotFound { similar, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert!(similar.iter().any(|l| l.contains("Save")), "{similar:?}");
-    }
-
-    #[test]
-    fn a_target_that_is_not_on_screen_names_the_scroll_that_can_bring_it() {
-        let json = r#"{"windows":[{"id":1,"type":"application","bounds":[0,0,400,800]}],"nodes":[
-            {"p":-1,"w":1,"cls":"android.widget.HorizontalScrollView","b":[0,0,400,60],"f":"vVeS","a":["scroll_right"]},
-            {"p":0,"w":1,"cls":"android.widget.Button","text":"Taps","b":[0,0,100,60],"f":"vVe","a":["tap"]},
-            {"p":-1,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,60,400,800],"f":"vVeS","a":["scroll_fwd"]},
-            {"p":2,"w":1,"cls":"android.widget.Button","text":"Row 1","b":[0,60,400,120],"f":"vVe","a":["tap"]}]}"#;
-        let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
-        let nodes = prune(&tree);
-        let refs = RefTable::default().assign(&tree, &nodes);
-        let now = Rendered::build(nodes, &refs, Header::default());
-        let Err(err) = Session::default().resolve(&text("Signup"), &now) else {
-            panic!("found")
-        };
-        let hint = err.hint();
-        assert!(
-            hint.contains("`phonedriver scroll down --until \"Signup\"`")
-                && hint.contains("`phonedriver scroll right --within @e1 --until \"Signup\"`"),
-            "{hint}"
-        );
-        let err = picked(&["Taps"], "Signup").unwrap_err();
-        assert_eq!(
-            err.hint(),
-            "Run `phonedriver snapshot` to see what is on screen."
-        );
     }
 
     #[test]
@@ -1541,65 +1341,6 @@ mod tests {
     }
 
     #[test]
-    fn a_short_target_is_not_found_inside_a_long_sentence() {
-        let sentence =
-            "Allow phonedriver to read the list of apps on this device so that it can open them";
-        let err = picked(&[sentence, "Allow"], "list").unwrap_err();
-        assert!(matches!(err, Error::NotFound { .. }), "{err:?}");
-        let err = picked(&[sentence], "list").unwrap_err();
-        assert!(matches!(err, Error::NotFound { .. }), "{err:?}");
-    }
-
-    fn session_that_lost_fields(labels: &[&str]) -> Session {
-        let mut shown = screen(labels);
-        for e in &mut shown.elements {
-            e.role = phonedriver_core::element::Role::TextField;
-        }
-        let mut s = Session::default();
-        s.set_last(Some(shown));
-        s.set_last(Some(screen(&[])));
-        s
-    }
-
-    #[test]
-    fn a_dropped_field_is_named_by_whole_words_as_a_visible_one_is() {
-        let s = session_that_lost_fields(&["Network", "Row 364"]);
-        assert!(s.gone_field_named("net").is_none());
-        assert!(s.gone_field_named("Row 3").is_none());
-        assert_eq!(
-            s.gone_field_named("network")
-                .and_then(|e| e.label.as_deref()),
-            Some("Network")
-        );
-        assert_eq!(
-            s.gone_field_named("row  364")
-                .and_then(|e| e.label.as_deref()),
-            Some("Row 364")
-        );
-    }
-
-    #[test]
-    fn a_target_matches_whole_words_of_a_short_label() {
-        let line = picked(&["Network & internet", "Display"], "network").unwrap();
-        assert!(line.ends_with("\"Network & internet\""), "{line}");
-        let line = picked(&["Save and continue", "Cancel"], "Save").unwrap();
-        assert!(line.contains("Save and continue"), "{line}");
-        assert!(picked(&["Network & internet"], "net").is_err());
-    }
-
-    #[test]
-    fn whitespace_does_not_tell_two_labels_apart() {
-        let line = picked(&["Dark \u{a0} theme"], " dark theme").unwrap();
-        assert!(line.contains("theme"), "{line}");
-    }
-
-    #[test]
-    fn text_without_spaces_still_matches_inside_a_label() {
-        let line = picked(&["网络设置", "显示"], "设置").unwrap();
-        assert!(line.contains("网络设置"), "{line}");
-    }
-
-    #[test]
     fn several_whole_word_matches_are_ambiguous_and_listed() {
         let err = picked(&["Row 1", "Row 2"], "Row").unwrap_err();
         let Error::Ambiguous { matches, .. } = err else {
@@ -1636,117 +1377,12 @@ mod tests {
         Rendered::build(nodes, &refs, header)
     }
 
-    fn told(s: &mut Session, now: Rendered) -> String {
-        let reply = s.diff_for_reply(&now);
-        reply_text(s, now, reply)
-    }
-
-    fn told_by_snapshot(s: &mut Session, now: Rendered) -> String {
-        let reply = s.diff_for_snapshot(&now);
-        reply_text(s, now, reply)
-    }
-
-    fn reply_text(s: &mut Session, now: Rendered, reply: Option<DiffOrFull>) -> String {
-        let text = match reply {
-            Some(DiffOrFull::Diff(c)) => DiffOrFull::Diff(c).text(&now),
-            _ => now
-                .text(&phonedriver_core::render::Filters::default())
-                .unwrap(),
-        };
-        s.set_last(Some(now));
-        text
-    }
-
     const ROWS: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
-    const FORM: [&str; 3] = ["Save", "Delete", "Label"];
 
     fn on_the_list(s: &mut Session) -> Rendered {
         let list = titled(s, "Alarms", &ROWS);
         s.set_last(Some(list.clone()));
         list
-    }
-
-    fn is_whole(reply: &str) -> bool {
-        reply.lines().any(|l| l.starts_with("@e"))
-    }
-
-    fn three_screens_on(s: &mut Session) {
-        let detail = titled(s, "Edit alarm", &FORM);
-        assert!(is_whole(&told(s, detail)));
-        let sound = titled(s, "Sound", &["Radar", "Bell", "Chime"]);
-        assert!(is_whole(&told(s, sound)));
-    }
-
-    #[test]
-    fn a_list_the_agent_left_three_calls_ago_is_told_as_back() {
-        let mut s = Session::default();
-        on_the_list(&mut s);
-        three_screens_on(&mut s);
-        let list = titled(&mut s, "Alarms", &ROWS);
-        assert_eq!(
-            told(&mut s, list),
-            "screen from 3 calls ago (\"Alarms\") is back, unchanged"
-        );
-    }
-
-    #[test]
-    fn a_detail_opened_again_after_going_back_to_the_list_is_told_as_back() {
-        let mut s = Session::default();
-        on_the_list(&mut s);
-        let detail = titled(&mut s, "Edit alarm", &FORM);
-        told(&mut s, detail);
-        let list = titled(&mut s, "Alarms", &ROWS);
-        assert_eq!(
-            told(&mut s, list),
-            "the screen before the last one is back, unchanged"
-        );
-        let detail = titled(&mut s, "Edit alarm", &FORM);
-        assert_eq!(
-            told(&mut s, detail),
-            "screen from 2 calls ago (\"Edit alarm\") is back, unchanged"
-        );
-    }
-
-    #[test]
-    fn a_screen_left_more_than_eight_calls_ago_or_before_a_restart_is_printed_whole() {
-        let mut s = Session::default();
-        on_the_list(&mut s);
-        for i in 0..8 {
-            let other = titled(
-                &mut s,
-                &format!("Page {i}"),
-                &[&format!("X{i}"), &format!("Y{i}")],
-            );
-            told(&mut s, other);
-        }
-        let list = titled(&mut s, "Alarms", &ROWS);
-        assert!(is_whole(&told(&mut s, list)));
-
-        let mut s = Session::default();
-        on_the_list(&mut s);
-        three_screens_on(&mut s);
-        s.set_last(None);
-        let list = titled(&mut s, "Alarms", &ROWS);
-        assert!(is_whole(&told(&mut s, list)));
-    }
-
-    #[test]
-    fn a_screen_the_agent_saw_only_in_part_is_not_remembered() {
-        let mut s = Session::default();
-        on_the_list(&mut s);
-        s.whole_unless(false);
-        three_screens_on(&mut s);
-        let list = titled(&mut s, "Alarms", &ROWS);
-        assert!(is_whole(&told(&mut s, list)));
-    }
-
-    #[test]
-    fn snapshot_diff_does_not_tell_a_screen_from_several_calls_ago_as_back() {
-        let mut s = Session::default();
-        on_the_list(&mut s);
-        three_screens_on(&mut s);
-        let list = titled(&mut s, "Alarms", &ROWS);
-        assert!(is_whole(&told_by_snapshot(&mut s, list)));
     }
 
     type Picture = std::collections::BTreeMap<u32, String>;

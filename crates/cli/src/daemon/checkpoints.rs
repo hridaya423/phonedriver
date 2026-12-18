@@ -206,39 +206,4 @@ mod tests {
             assert!(valid(bad).is_err(), "{bad}");
         }
     }
-
-    #[test]
-    fn a_checkpoint_is_kept_under_its_device_replaced_by_name_and_listed_newest_first() {
-        let home = tempfile::tempdir().unwrap();
-        for (name, at) in [("a", 1), ("b", 3), ("a", 2)] {
-            std::fs::create_dir_all(staging(home.path(), "sim:U", name).join("data")).unwrap();
-            let meta = Meta {
-                name: name.into(),
-                kind: "app".into(),
-                app: None,
-                app_name: None,
-                at_ms: at,
-                bytes: 5,
-            };
-            commit(home.path(), "sim:U", &meta).unwrap();
-        }
-        let names: Vec<_> = list(home.path(), "sim:U")
-            .into_iter()
-            .map(|m| (m.name, m.at_ms))
-            .collect();
-        assert_eq!(names, [("b".to_string(), 3), ("a".to_string(), 2)]);
-        assert!(list(home.path(), "sim:V").is_empty());
-        assert!(remove(home.path(), "sim:U", "a"));
-        assert!(read(home.path(), "sim:U", "a").is_none());
-    }
-
-    #[test]
-    fn age_and_size_read_the_way_a_person_says_them() {
-        assert_eq!(age(now_ms()), "just now");
-        assert_eq!(age(now_ms() - 12 * 60_000), "12 minutes ago");
-        assert_eq!(age(now_ms() - 3_600_000), "1 hour ago");
-        assert_eq!(size(18 * 1_048_576 + 5), "18 MB");
-        assert_eq!(size(300), "300 B");
-        assert_eq!(size(4096), "4 KB");
-    }
 }

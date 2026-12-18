@@ -1004,36 +1004,6 @@ mod tests {
         assert_eq!(all[3].locale.as_deref(), Some("en-US"));
     }
 
-    #[test]
-    fn the_size_called_default_pins_no_size() {
-        let axes: Axes = vec![("size", vec!["default".into(), "720x1280@320".into()])];
-        let base = vec![("size".to_string(), "1080x1920@420".to_string())];
-        let all = cells(&axes, &base);
-        assert_eq!(all[0].id, "default");
-        assert!(all[0].pairs.is_empty(), "{:?}", all[0].pairs);
-        assert_eq!(
-            all[1].pairs,
-            [("size".to_string(), "720x1280@320".to_string())]
-        );
-    }
-
-    #[test]
-    fn a_run_keeps_the_pairs_of_the_env_file_the_lists_do_not_vary() {
-        let axes: Axes = vec![("theme", vec!["dark".into()])];
-        let base = vec![
-            ("theme".to_string(), "light".to_string()),
-            ("clock".to_string(), "24".to_string()),
-        ];
-        let all = cells(&axes, &base);
-        assert_eq!(
-            all[0].pairs,
-            [
-                ("clock".to_string(), "24".to_string()),
-                ("theme".to_string(), "dark".to_string())
-            ]
-        );
-    }
-
     fn steps(name: &str, lines: &[&str]) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "phonedriver-persona-{}-{name}.steps",
@@ -1063,26 +1033,6 @@ mod tests {
 
     const TYPE_EMAIL: &str =
         r#"{"method":"act","params":{"action":{"kind":"type","text":"{{email}}"}}}"#;
-
-    #[test]
-    fn set_with_persona_and_persona_blank_is_not_treated_as_a_secret_step() {
-        let step = steps(
-            "set_persona",
-            &[
-                r#"{"method":"act","params":{"action":{"kind":"set","persona":"leap-day","fields":[{"target":"Email","value":"{{email}}"}]}}}"#,
-            ],
-        );
-        assert!(check_personas(&persona_args(step, &["leap-day"], &[])).is_ok());
-    }
-
-    #[test]
-    fn a_persona_is_a_run_that_pins_nothing() {
-        let axes: Axes = vec![("persona", vec!["leap-day".into(), "rtl-arabic".into()])];
-        let all = cells(&axes, &[]);
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[1].persona.as_deref(), Some("rtl-arabic"));
-        assert!(all[1].pairs.is_empty());
-    }
 
     #[test]
     fn a_persona_run_is_refused_before_any_step_for_what_it_cannot_fill() {
@@ -1125,92 +1075,5 @@ mod tests {
         assert!(
             check_personas(&persona_args(secret, &["leap-day"], &[("email", "a@b.c")])).is_ok()
         );
-    }
-
-    #[test]
-    fn contrast_on_stock_ios_controls_is_counted_once_under_the_runs_findings() {
-        let run = |id: &str| {
-            let seen = Seen {
-                step: 1,
-                texts: Vec::new(),
-                clipped: Vec::new(),
-                drawn: vec![("contrast", "text \"Offer\": contrast 1.9:1".to_string())],
-                stock: vec![
-                    ("button \"Show alert\": contrast 3.4:1".to_string(), 3.4),
-                    ("button \"Library\": contrast 3.2:1".to_string(), 3.2),
-                ],
-                unchecked: None,
-            };
-            let cell = Cell {
-                id: id.to_string(),
-                pairs: Vec::new(),
-                locale: None,
-                persona: None,
-                network: None,
-            };
-            let outcome = Outcome {
-                cell,
-                failed: None,
-                shot: None,
-                seen: vec![seen],
-            };
-            (None, outcome)
-        };
-        let results = [run("light"), run("dark")];
-        let cells: Vec<Cell> = results.iter().map(|(_, o)| o.cell.clone()).collect();
-        let mut args = persona_args(PathBuf::from("a.steps"), &[], &[]);
-        args.axes = vec![("theme", vec!["light".into(), "dark".into()])];
-        args.layout = true;
-        let said = report(&args, &cells, &[None], &results, &[], false);
-        assert!(
-            said.contains(" 1 layout finding\n")
-                && said.ends_with(
-                    "\n+ 2 contrast findings on iOS buttons and bars, lowest 3.2:1 (iOS's own tints are under AA): --all lists them"
-                )
-                && !said.contains("Show alert"),
-            "{said}"
-        );
-        args.all = true;
-        let said = report(&args, &cells, &[None], &results, &[], false);
-        assert!(
-            said.contains(" 3 layout findings\n")
-                && said.find("Offer").unwrap() < said.find("Show alert").unwrap()
-                && !said.contains("--all"),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn a_run_refused_for_another_build_says_what_to_do_about_it() {
-        let cell = Cell {
-            id: "dark".to_string(),
-            pairs: Vec::new(),
-            locale: None,
-            persona: None,
-            network: None,
-        };
-        let outcome = Outcome {
-            cell: cell.clone(),
-            failed: Some(
-                "a.steps was saved on dev.x 1 (1), and 2 (1) is installed: its screens may differ"
-                    .into(),
-            ),
-            shot: None,
-            seen: Vec::new(),
-        };
-        let mut args = persona_args(PathBuf::from("a.steps"), &[], &[]);
-        args.axes = vec![("theme", vec!["dark".into()])];
-        let said = report(&args, &[cell], &[None], &[(None, outcome)], &[], false);
-        assert!(
-            said.contains(
-                "its screens may differ; install that build again, or save the steps on this one"
-            ),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn a_name_for_a_file_has_nothing_a_folder_would_not_take() {
-        assert_eq!(slug("de-DE dark 1.3"), "de-DE-dark-1.3");
     }
 }

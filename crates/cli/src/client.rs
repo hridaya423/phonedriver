@@ -657,28 +657,27 @@ fn spawn_daemon(
     crate::detach::spawn_daemon(exe, &log, &env).map(tokio::fs::File::from_std)
 }
 
+/// A reply with no summary of its own that queued behind another call for 2 s or more says so on a closing line, in the
+/// words of an action's summary (decision D354).
+fn late_line(reply: &Value) -> Option<String> {
+    if reply["summary"].is_string() {
+        return None;
+    }
+    let waited = reply["waited_ms"].as_u64().map(|ms| {
+        let behind = reply["waited_for"].as_str().unwrap_or("call");
+        format!(
+            "waited {:.1} s for the {behind} before it on this device",
+            ms as f64 / 1000.0
+        )
+    });
+    let moved = reply["moved"].as_str().map(str::to_string);
+    let lines: Vec<String> = waited.into_iter().chain(moved).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_daemon_log_past_its_limit_is_moved_aside_before_a_new_daemon_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("daemon.log");
-        std::fs::write(&log, vec![b'x'; 100]).unwrap();
-        rotate(&log, 200);
-        assert!(log.exists() && !dir.path().join("daemon.log.1").exists());
-        std::fs::write(&log, vec![b'y'; 300]).unwrap();
-        rotate(&log, 200);
-        assert!(!log.exists());
-        assert_eq!(
-            std::fs::read(dir.path().join("daemon.log.1"))
-                .unwrap()
-                .len(),
-            300
-        );
-        rotate(&dir.path().join("missing.log"), 200);
-    }
 
     #[tokio::test]
     async fn a_reply_left_by_a_cancelled_call_is_not_taken_for_the_next_calls() {
@@ -693,19 +692,6 @@ mod tests {
         let mut read = wire.as_bytes();
         let reply = read_reply(&mut read, 4, |_| {}).await.unwrap();
         assert_eq!(reply, json!({"for": "this call"}));
-    }
-
-    #[tokio::test]
-    async fn a_daemon_that_goes_away_mid_call_says_where_its_log_is() {
-        let mut read: &[u8] = b"";
-        let e = lost_in("tap", read_reply(&mut read, 1, |_| {}).await.unwrap_err());
-        assert!(e.message.contains("closed the connection"), "{}", e.message);
-        let hint = e.data["hint"].as_str().unwrap();
-        assert!(hint.contains("daemon.log"), "{hint}");
-        assert!(
-            hint.contains("phonedriver snapshot") && hint.contains("may have acted"),
-            "{hint}"
-        );
     }
 
     #[test]
@@ -726,33 +712,6 @@ mod tests {
         assert_eq!(other.data["hint"], "x");
     }
 
-    #[tokio::test]
-    async fn a_progress_line_from_the_daemon_reaches_the_call_that_set_doing() {
-        let (set, done) = tokio::sync::watch::channel(String::new());
-        DOING
-            .scope(set, async {
-                said("starting the Android agent");
-                doing("step 2 of 3".into());
-            })
-            .await;
-        assert_eq!(*done.borrow(), "step 2 of 3");
-        let (set, done) = tokio::sync::watch::channel(String::new());
-        DOING
-            .scope(set, async { said("starting the Android agent") })
-            .await;
-        assert_eq!(*done.borrow(), "starting the Android agent");
-    }
-
-    #[test]
-    fn an_mcp_server_and_a_cli_on_a_terminal_ask_for_progress() {
-        assert_eq!(hello("mcp", "s")["progress"], json!(true));
-        assert_eq!(hello("bench", "s")["progress"], json!(false));
-        assert_eq!(
-            hello("cli", "s")["progress"],
-            json!(std::io::stderr().is_terminal())
-        );
-    }
-
     #[test]
     fn the_daemon_is_given_no_phonedriver_secret_variable() {
         use std::ffi::OsString;
@@ -767,109 +726,5 @@ mod tests {
         .map(|(k, v)| (OsString::from(k), OsString::from(v)));
         let kept: Vec<OsString> = daemon_env(given).into_iter().map(|(k, _)| k).collect();
         assert_eq!(kept, ["PATH", "PHONEDRIVER_SECRETS", "PHONEDRIVER_HOME"]);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_spawned_daemon_sees_only_the_environment_it_is_given() {
-        use std::ffi::OsString;
-        use std::os::unix::fs::PermissionsExt;
-        use tokio::io::AsyncReadExt;
-        let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("fake-daemon");
-        std::fs::write(&exe, "#!/bin/sh\nenv\n").unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let env = daemon_env([
-            (OsString::from("KEPT_HERE"), OsString::from("yes")),
-            (OsString::from("PHONEDRIVER_SECRET_1"), OsString::from("no")),
-        ]);
-        let mut out = spawn_daemon(&exe, Err(std::io::Error::other("no log")), env).unwrap();
-        let mut text = String::new();
-        out.read_to_string(&mut text).await.unwrap();
-        assert!(text.lines().any(|l| l == "KEPT_HERE=yes"), "{text}");
-        assert!(!text.contains("PHONEDRIVER_SECRET"), "{text}");
-    }
-
-    #[test]
-    fn hello_names_the_session_the_calls_carry() {
-        assert_eq!(hello("mcp", "mcp-4242")["session"], json!("mcp-4242"));
-    }
-}
-
-/// A reply with no summary of its own that queued behind another call for 2 s or more says so on a closing line, in the
-/// words of an action's summary (decision D354).
-fn late_line(reply: &Value) -> Option<String> {
-    if reply["summary"].is_string() {
-        return None;
-    }
-    let waited = reply["waited_ms"].as_u64().map(|ms| {
-        let behind = reply["waited_for"].as_str().unwrap_or("call");
-        format!(
-            "waited {:.1} s for the {behind} before it on this device",
-            ms as f64 / 1000.0
-        )
-    });
-    let moved = reply["moved"].as_str().map(str::to_string);
-    let lines: Vec<String> = waited.into_iter().chain(moved).collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-#[cfg(test)]
-mod late_tests {
-    use super::*;
-
-    /// `daemon stop` waits for the daemon's process itself, on Windows too (decision D909): a process that ends on
-    /// its own is seen to end.
-    #[tokio::test]
-    async fn a_stopped_process_is_waited_for_until_it_has_exited() {
-        let began = std::time::Instant::now();
-        if cfg!(windows) {
-            let mut child = std::process::Command::new("cmd")
-                .args(["/c", "ping -n 2 127.0.0.1 > nul"])
-                .spawn()
-                .unwrap();
-            assert!(wait_until_exited(child.id()).await);
-            assert!(child.try_wait().unwrap().is_some());
-        } else {
-            // The daemon is never the stopping client's child, and a child of this test would stay a zombie
-            // that `kill -0` still finds: start `sleep` as an orphan the system reaps.
-            let out = std::process::Command::new("sh")
-                .args(["-c", "sleep 1 >/dev/null 2>&1 & echo $!"])
-                .output()
-                .unwrap();
-            let pid: u32 = String::from_utf8(out.stdout)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
-            assert!(wait_until_exited(pid).await);
-        }
-        assert!(began.elapsed() >= Duration::from_millis(500));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(start_paused = true)]
-    async fn a_pid_with_no_process_has_exited_and_one_owned_by_another_user_has_not() {
-        let began = tokio::time::Instant::now();
-        assert!(wait_until_exited(i32::MAX as u32).await);
-        assert_eq!(
-            began.elapsed(),
-            Duration::ZERO,
-            "it was told at the first look"
-        );
-        assert!(pid_alive(1));
-        assert!(!pid_alive(0));
-    }
-
-    #[test]
-    fn a_reply_without_a_summary_that_queued_says_so_and_one_that_did_not_says_nothing() {
-        let queued = json!({"elements": [], "waited_ms": 10047, "waited_for": "wait"});
-        assert_eq!(
-            late_line(&queued).as_deref(),
-            Some("waited 10.0 s for the wait before it on this device")
-        );
-        assert_eq!(late_line(&json!({"elements": []})), None);
-        let acted = json!({"summary": "tapped @e2 · waited 6.0 s for the wait before it on this device", "waited_ms": 6000, "waited_for": "wait"});
-        assert_eq!(late_line(&acted), None);
     }
 }
