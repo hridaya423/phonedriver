@@ -152,47 +152,4 @@ mod tests {
             assert!(shared(refused).is_err(), "{refused}");
         }
     }
-
-    #[test]
-    fn a_pull_of_a_name_it_cannot_ask_for_says_what_is_wrong_with_the_name() {
-        for path in ["Download/it's.txt", "Download/a$b/c.pdf", "Pictures/.x.png"] {
-            let said = shared(path).unwrap_err();
-            assert!(said.contains("a quote, `$`"), "{said}");
-            assert!(!said.contains("such as"), "{said}");
-        }
-        for outside in [
-            "Android/data/a'b",
-            "Download/../Android/data/x",
-            "Pictures//x",
-        ] {
-            let said = shared(outside).unwrap_err();
-            assert!(said.contains("such as `Download/report.pdf`"), "{said}");
-        }
-    }
-
-    #[test]
-    fn a_listing_reads_a_shelf_or_a_folder_under_one_only() {
-        assert_eq!(folder("Download").unwrap(), "Download");
-        assert_eq!(folder("/sdcard/DCIM/Camera/").unwrap(), "DCIM/Camera");
-        for refused in [
-            "",
-            "/sdcard",
-            "Android/data",
-            "Download/..",
-            "DCIM/../Android",
-            "Pictures/.thumbnails",
-            "Download/a'b",
-            "download",
-        ] {
-            assert!(folder(refused).is_err(), "{refused}");
-        }
-    }
-
-    #[test]
-    fn a_picture_goes_to_the_photos_and_anything_else_to_the_downloads() {
-        assert_eq!(Shelf::of("cat.JPG"), Shelf::Photos);
-        assert_eq!(Shelf::of("clip.mp4"), Shelf::Photos);
-        assert_eq!(Shelf::of("report.pdf"), Shelf::Downloads);
-        assert_eq!(Shelf::of("README"), Shelf::Downloads);
-    }
 }

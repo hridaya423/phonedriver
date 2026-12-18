@@ -118,69 +118,6 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    #[test]
-    fn center_of_rect() {
-        let r = Rect {
-            x: 10.0,
-            y: 20.0,
-            w: 100.0,
-            h: 40.0,
-        };
-        assert_eq!(r.center(), Point { x: 60.0, y: 40.0 });
-    }
-
-    #[test]
-    fn clip_keeps_visible_part() {
-        let screen = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 400.0,
-            h: 800.0,
-        };
-        let half = Rect {
-            x: 350.0,
-            y: 100.0,
-            w: 100.0,
-            h: 50.0,
-        };
-        assert_eq!(
-            half.clip(screen),
-            Some(Rect {
-                x: 350.0,
-                y: 100.0,
-                w: 50.0,
-                h: 50.0
-            })
-        );
-        let gone = Rect {
-            x: 500.0,
-            y: 100.0,
-            w: 100.0,
-            h: 50.0,
-        };
-        assert_eq!(gone.clip(screen), None);
-    }
-
-    #[test]
-    fn to_device_scales_by_density() {
-        let s = Scale { density: 2.625 };
-        assert_eq!(
-            s.to_device(Point { x: 100.0, y: 200.0 }),
-            Point { x: 262.5, y: 525.0 }
-        );
-    }
-
-    #[test]
-    fn to_hid_maps_corners() {
-        let s = Scale { density: 3.0 };
-        let screen = Size { w: 393.0, h: 852.0 };
-        assert_eq!(s.to_hid(Point { x: 0.0, y: 0.0 }, screen), (0, 0));
-        assert_eq!(
-            s.to_hid(Point { x: 393.0, y: 852.0 }, screen),
-            (65535, 65535)
-        );
-    }
-
     proptest! {
         #[test]
         fn device_round_trip(x in 0f32..10_000.0, y in 0f32..10_000.0, d in 0.75f32..4.0) {

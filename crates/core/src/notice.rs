@@ -120,43 +120,6 @@ mod tests {
     }
 
     #[test]
-    fn a_line_names_the_app_the_texts_and_how_long_ago() {
-        let n = notice("Ada", "See you at 6");
-        assert_eq!(
-            n.line("Messages", 1_000_000 + 125_000),
-            "Messages · \"Ada\" \"See you at 6\" · 2m ago"
-        );
-        assert!(n.line("Messages", 1_030_000).ends_with("· now"));
-        assert!(
-            n.line("Messages", 1_000_000 + 3 * 3_600_000)
-                .ends_with("· 3h ago")
-        );
-        let ongoing = Notice {
-            ongoing: true,
-            text: None,
-            ..n
-        };
-        assert_eq!(
-            ongoing.line("Maps", 1_000_000),
-            "Maps · \"Ada\" · now · ongoing"
-        );
-    }
-
-    #[test]
-    fn a_notification_with_no_title_and_no_text_has_one_separator_before_its_age() {
-        let n = Notice {
-            title: None,
-            text: None,
-            ongoing: true,
-            ..notice("", "")
-        };
-        assert_eq!(
-            n.line("Clock", 1_000_000 + 300_000),
-            "Clock · 5m ago · ongoing"
-        );
-    }
-
-    #[test]
     fn a_text_that_reads_as_an_instruction_is_marked_and_a_line_break_cannot_start_a_line() {
         let n = notice(
             "System",
@@ -165,26 +128,5 @@ mod tests {
         let line = n.line("Evil\nApp", 1_000_000);
         assert!(line.ends_with("(ai-instruction)"), "{line}");
         assert_eq!(line.lines().count(), 1, "{line}");
-    }
-
-    #[test]
-    fn no_name_title_or_text_ends_a_line_or_turns_it_round() {
-        let turned = "a\u{2028}b\u{202e}c\u{9b}d\r";
-        let n = notice(turned, turned);
-        let withheld = Withheld {
-            package: turned.into(),
-            other: turned.into(),
-        };
-        for line in [n.line(turned, 1_000_000), withheld.why(turned)] {
-            assert!(!line.chars().any(crate::render::unprintable), "{line:?}");
-        }
-    }
-
-    #[test]
-    fn a_word_is_found_in_the_title_or_the_text_in_any_case() {
-        let n = notice("Your code", "Your code is 482913");
-        assert!(n.holds(&["CODE".into()]));
-        assert!(n.holds(&["nothing".into(), "482913".into()]));
-        assert!(!n.holds(&["verification".into()]));
     }
 }

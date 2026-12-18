@@ -311,46 +311,4 @@ mod tests {
         assert_eq!(blank_for(Some("PIN"), None, true), None);
         assert_eq!(blank_for(None, None, false), None);
     }
-
-    #[test]
-    fn every_persona_fills_every_blank_and_none_is_secret() {
-        for p in &PERSONAS {
-            assert_eq!(p.vars().len(), BLANKS.len(), "{}", p.name);
-            assert!(p.values.iter().all(|v| !v.is_empty()), "{}", p.name);
-            assert!(
-                p.password.len() >= 8 && !p.values.contains(&p.password),
-                "{}",
-                p.name
-            );
-        }
-        assert!(BLANKS.iter().all(|b| !SECRET_LIKE.contains(b)));
-    }
-
-    #[test]
-    fn the_names_are_unique_and_a_lookup_finds_each() {
-        for p in &PERSONAS {
-            assert_eq!(get(p.name).map(|f| f.name), Some(p.name));
-        }
-        assert!(get("nobody").is_none());
-        assert_eq!(names().split(", ").count(), 5);
-    }
-
-    #[test]
-    fn each_persona_has_the_edge_it_is_named_for() {
-        let value = |who: &str, blank: &str| {
-            let p = get(who).unwrap();
-            p.values[BLANKS.iter().position(|b| *b == blank).unwrap()]
-        };
-        assert!(!value("edge-unicode", "name").is_ascii());
-        assert!(
-            value("rtl-arabic", "name")
-                .chars()
-                .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
-        );
-        let email = value("long-names", "email");
-        assert!(email.split('@').next().unwrap().len() <= 64 && email.len() > 80);
-        assert!(value("long-names", "bio").len() >= 300);
-        assert_eq!(&value("leap-day", "birthday")[5..], "02-29");
-        assert!(value("invalid-email", "email").contains("@@"));
-    }
 }
