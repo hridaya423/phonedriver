@@ -7,6 +7,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 ### Agents: fewer calls and clearer replies
 
 - `type --into` sets a whole native field's text on a visible Android display instead of pasting it, which spares the clipboard round trip (D1315).
+- **`type` into a Simulator field sets the value where it is** (D1313) instead of typing it after the keyboard comes back; a field that cannot be set, `--mode`, and text with a tab or line break still go through keys. The keyboard wait reads the screen every 25 ms (D1314).
 
 ### Fixes
 

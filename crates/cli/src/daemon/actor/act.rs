@@ -2448,10 +2448,31 @@ impl Actor {
                 {
                     return Err(may_replace(f.r#ref));
                 }
-                let mut emptied_in_place = false;
-                if let (true, false, Some(f), Some(app)) =
-                    (wipe && can_place, web, &field, &meant_for)
-                {
+                let mut replaced_in_place = false;
+                if let (true, Some(f), Some(app)) = (
+                    replace
+                        && !placed
+                        && !chosen
+                        && can_place
+                        && !web
+                        && !secure
+                        && !text.is_empty()
+                        && !text.contains(['\n', '\t']),
+                    &field,
+                    &meant_for,
+                ) {
+                    replaced_in_place = self.replace_in_place(s, f, app, &text).await?;
+                    if !replaced_in_place {
+                        self.still_typing_into(s).await?;
+                    }
+                }
+                let mut emptied_in_place = replaced_in_place;
+                if let (true, false, Some(f), Some(app)) = (
+                    wipe && can_place && !replaced_in_place,
+                    web,
+                    &field,
+                    &meant_for,
+                ) {
                     let empty = TextInput::SetValue(String::new());
                     emptied_in_place = match self.set_where_it_is(s, f, app, &empty).await {
                         Err(Error::Unsupported { .. }) => false,
@@ -2517,7 +2538,7 @@ impl Actor {
                     (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
                     (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
                 };
-                let mut written = false;
+                let mut written = replaced_in_place;
                 if let (true, Some(f), Some(app)) = (place_addition, &field, &meant_for) {
                     let whole = TextInput::SetValue(format!("{before}{text}"));
                     let t = Instant::now();

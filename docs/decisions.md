@@ -12628,3 +12628,19 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Proof.** `deadtaps::a_screen_only_a_batch_passed_through_is_not_told_as_back` answered `the screen before the last one is back, unchanged` before and a full screen of the middle screen after.
 
 **Cost.** A step that shows the agent a screen on its own inside one call (a `snapshot` step) is not remembered as shown either; the call's last screen is.
+
+## D1313. A plain replacement into a native Simulator field is a value set (2026-12-18, amends D625, D1155)
+
+**Problem.** `type --into` on a Simulator emptied a field with a value set (D1241, about 2 ms) and then typed the new text through simio's HID keyboard and waited about 1.1 s for the software keyboard to come back (D1155). The 0.2.0 Simulator run put `type` at a median of 869 ms, against 546 ms for simulator-use.
+
+**Choice.** A `type` into a field that replaces its text, with no `--mode`, no `--append`, no secret, a native (not web) field that is not a password field and text with no tab or line break, sets the field's value where it is (`PUSetValue`, the call `place_addition` and the secret path already use) and sends no key. When the set returns false (the field did not stay where it was read) or `Unsupported` (a multi-line text view, which never tells its app about a set value), the call goes on as before: the field is emptied and the text is typed. An explicit `--mode paste` or `--mode keys` keeps the HID path, and so does text with a tab or line break, which a set would put into the field as characters where a key would move on or send. The helper is `replace_in_place` in `daemon/actor/typing.rs`; the Type arm gains one block before the wipe.
+
+**Proof.** `aimed_ios::a_plain_replacement_into_a_native_field_is_one_value_set_and_no_key` failed before the change (a paste after an empty set) and passes after. `a_replacement_the_field_does_not_take_by_set_is_typed_with_keys` covers the false and `Unsupported` answers, `a_chosen_mode_or_text_with_a_return_in_it_stays_on_keys` the explicit mode and the line break. Four older tests that tested the run and wipe paths by typing plain text now pass `--mode paste`, which still takes those paths. `verify-secrets`: `secret_property::` 5 passed and the unit tests in `daemon/secrets.rs` 10 passed; break B10 fails the property as it should. Removing the new block's `!secure` guard alone does not fail the property, because `placed` and the password-field refusal in `may_take` stop a secret and plain text before it.
+
+**Cost.** The new time of `type` was not measured on a Simulator: a Simulator created on the Mac mini for the run never finished booting (SpringBoard waited on the address-book migrator for 12 minutes, four times). The testbed's event log was not read for Plain, Search, SwiftUI and a Settings field.
+
+## D1314. The wait for the Simulator keyboard reads the screen every 25 ms (2026-12-18, amends D1155)
+
+**Choice.** After a key on a Simulator whose keyboard was up, the wait for it to come back reads the screen every 25 ms, not every 100 ms. The software keyboard returns 1.04 to 1.13 s after simio's hardware keyboard is detached, so the old step could add up to 100 ms after the keyboard was already there. The two-second limit is unchanged.
+
+**Proof.** `device::tests::keys_typed_into_a_focused_field_wait_for_its_keyboard_to_come_back` passes on the Mac mini. The saved time was not measured.

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::device::{AppExit, AppId, Capabilities, DeviceApps, TextInput};
+use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -350,6 +351,47 @@ async fn a_secret_the_aimed_apps_field_does_not_take_is_not_typed_with_keys() {
     assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
 }
 
+/// Decision D1313: a replacement the field does not take by a value set still lands, through keys.
+#[tokio::test(start_paused = true)]
+async fn a_replacement_the_field_does_not_take_by_set_is_typed_with_keys() {
+    for refusal in [
+        || Ok(false),
+        || {
+            Err(Error::Unsupported {
+                op: Op::Text,
+                reason: "a multi-line text view does not tell its app about a value set on it",
+            })
+        },
+    ] {
+        let (d, fake, _home) = setting("old");
+        front(&fake, "com.example").await;
+        fake.on_field(move |_, _| (refusal(), None));
+        fake.on_text(|_| Some(vec![form("com.example", "new")]));
+        let r = act(
+            &d,
+            json!({"action": {"kind": "type", "text": "new", "into": {"text": "Name"}}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r["verified"], true, "{r:#}");
+        assert_eq!(keyed(&fake).last().unwrap(), "Paste(3 chars)");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chosen_mode_or_text_with_a_return_in_it_stays_on_keys() {
+    for step in [
+        json!({"kind": "type", "text": "new", "mode": "keys", "into": {"text": "Name"}}),
+        json!({"kind": "type", "text": "one\ntwo", "into": {"text": "Name"}}),
+    ] {
+        let (d, fake, _home) = setting("old");
+        front(&fake, "com.example").await;
+        fake.on_text(|_| Some(vec![form("com.example", "x")]));
+        act(&d, json!({ "action": step })).await.unwrap();
+        assert!(!keyed(&fake).is_empty(), "{step}");
+    }
+}
+
 /// Decision D626: keys that follow each other fast can all arrive in an app that comes up, so long text goes in
 /// runs, and the next is sent only once the field shows the last.
 #[tokio::test(start_paused = true)]
@@ -369,7 +411,7 @@ async fn long_text_goes_in_runs_of_sixteen_each_sent_after_the_field_shows_the_l
     });
     let r = act(
         &d,
-        json!({"action": {"kind": "type", "text": text, "into": {"text": "Name"}}}),
+        json!({"action": {"kind": "type", "text": text, "mode": "paste", "into": {"text": "Name"}}}),
     )
     .await
     .unwrap();

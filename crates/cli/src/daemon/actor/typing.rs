@@ -230,6 +230,26 @@ impl Actor {
         }
     }
 
+    /// Replaces what `field` of `app` holds with `text` by setting its value where it is, with no key sent and no
+    /// wait for the keyboard. `false` when the field cannot take a set, so the caller types it.
+    pub(super) async fn replace_in_place(
+        &mut self,
+        s: &mut Session,
+        field: &Element,
+        app: &str,
+        text: &str,
+    ) -> Result<bool, Error> {
+        let t = Instant::now();
+        let set = self
+            .set_where_it_is(s, field, app, &TextInput::SetValue(text.to_string()))
+            .await;
+        self.lap("text", t);
+        match set {
+            Err(Error::Unsupported { .. }) => Ok(false),
+            set => set,
+        }
+    }
+
     /// Types `text` into the field `field` of `app`, which held `held` characters, in short runs: each run after
     /// the first is sent only once the field has grown by the one before. Keys that went to another app do not show
     /// there, so an app that comes up takes one run at most. A field cannot be read past a tab or a line end, which
