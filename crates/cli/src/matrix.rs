@@ -1004,18 +1004,18 @@ mod tests {
         assert_eq!(all[3].locale.as_deref(), Some("en-US"));
     }
 
-    fn steps(name: &str, lines: &[&str]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "phonedriver-persona-{}-{name}.steps",
-            std::process::id()
-        ));
-        std::fs::write(&path, lines.join("\n")).unwrap();
-        path
+    fn steps(lines: &[&str]) -> tempfile::TempPath {
+        let file = tempfile::Builder::new()
+            .suffix(".steps")
+            .tempfile()
+            .unwrap();
+        std::fs::write(file.path(), lines.join("\n")).unwrap();
+        file.into_temp_path()
     }
 
-    fn persona_args(file: PathBuf, personas: &[&str], vars: &[(&str, &str)]) -> Args {
+    fn persona_args(file: &std::path::Path, personas: &[&str], vars: &[(&str, &str)]) -> Args {
         Args {
-            file,
+            file: file.to_path_buf(),
             axes: Vec::new(),
             on: Vec::new(),
             text: false,
@@ -1036,36 +1036,29 @@ mod tests {
 
     #[test]
     fn a_persona_run_is_refused_before_any_step_for_what_it_cannot_fill() {
-        let ok = steps("ok", &[TYPE_EMAIL]);
-        assert!(
-            check_personas(&persona_args(ok.clone(), &["leap-day", "rtl-arabic"], &[])).is_ok()
-        );
-        let why = check_personas(&persona_args(ok.clone(), &["nobody"], &[]))
+        let ok = steps(&[TYPE_EMAIL]);
+        assert!(check_personas(&persona_args(&ok, &["leap-day", "rtl-arabic"], &[])).is_ok());
+        let why = check_personas(&persona_args(&ok, &["nobody"], &[]))
             .unwrap_err()
             .message();
         assert!(
             why.contains("`nobody` is not a persona") && why.contains("edge-unicode"),
             "{why}"
         );
-        let blank = steps(
-            "blank",
-            &[r#"{"method":"act","params":{"action":{"kind":"type","text":"{{promo}}"}}}"#],
-        );
-        let why = check_personas(&persona_args(blank.clone(), &["leap-day"], &[]))
+        let blank =
+            steps(&[r#"{"method":"act","params":{"action":{"kind":"type","text":"{{promo}}"}}}"#]);
+        let why = check_personas(&persona_args(&blank, &["leap-day"], &[]))
             .unwrap_err()
             .message();
         assert!(
             why.contains("persona `leap-day` does not give {{promo}}"),
             "{why}"
         );
-        assert!(check_personas(&persona_args(blank, &["leap-day"], &[("promo", "X")])).is_ok());
-        let secret = steps(
-            "secret",
-            &[
-                r#"{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"{{email}}"}}}}"#,
-            ],
-        );
-        let why = check_personas(&persona_args(secret.clone(), &["leap-day"], &[]))
+        assert!(check_personas(&persona_args(&blank, &["leap-day"], &[("promo", "X")])).is_ok());
+        let secret = steps(&[
+            r#"{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"{{email}}"}}}}"#,
+        ]);
+        let why = check_personas(&persona_args(&secret, &["leap-day"], &[]))
             .unwrap_err()
             .message();
         assert!(
@@ -1073,7 +1066,7 @@ mod tests {
             "{why}"
         );
         assert!(
-            check_personas(&persona_args(secret, &["leap-day"], &[("email", "a@b.c")])).is_ok()
+            check_personas(&persona_args(&secret, &["leap-day"], &[("email", "a@b.c")])).is_ok()
         );
     }
 }
