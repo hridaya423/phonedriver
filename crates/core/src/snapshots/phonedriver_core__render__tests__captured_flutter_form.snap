@@ -1,0 +1,20 @@
+---
+source: crates/core/src/render.rs
+expression: text
+---
+device android:emulator-5554 · Pixel 9 · Android 17 · 360x800pt · portrait
+app com.android.settings (Settings)
+@e1 group "Form"
+@e2 textbox hint "Name"
+@e3 password hint "Password"
+@e4 switch "Notifications" off
+@e5 checkbox "Accept terms" off
+@e6 cell "Volume 3"
+@e7 slider "30%"
+@e8 button "Apple"
+@e9 group "Date"
+@e10 button "Taps · Tab 1 of 5"
+@e11 button "Form · Tab 2 of 5" selected
+@e12 button "List · Tab 3 of 5"
+@e13 button "Sheet · Tab 4 of 5"
+@e14 button "Deep · Tab 5 of 5"

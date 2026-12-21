@@ -79,3 +79,25 @@ fn golden_testbed_main() {
         rendered().text(&Filters::default()).unwrap()
     );
 }
+
+#[test]
+fn golden_safari_and_testbed_forms() {
+    for (name, json) in [
+        (
+            "ios_safari_form",
+            include_str!("fixtures/ios/safari_form.json"),
+        ),
+        (
+            "ios_testbed_form",
+            include_str!("fixtures/ios/testbed_form.json"),
+        ),
+    ] {
+        let tree = RawTree::from_ios_json(json).unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let text = Rendered::build(nodes, &refs, header())
+            .text(&Filters::default())
+            .unwrap();
+        insta::assert_snapshot!(name, text);
+    }
+}

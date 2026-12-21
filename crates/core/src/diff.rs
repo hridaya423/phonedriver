@@ -571,11 +571,11 @@ impl DiffOrFull {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::Scale;
+    use crate::geometry::{Rect, Scale};
     use crate::prune::prune;
     use crate::raw::RawTree;
     use crate::refs::RefTable;
-    use crate::render::{Header, Rendered};
+    use crate::render::{Filters, Header, Rendered};
 
     fn screen(table: &mut RefTable, nodes: &[String]) -> Rendered {
         let json = format!(
@@ -626,10 +626,22 @@ mod tests {
         let a = screen(&mut t, &[cell("General", long)]);
         let b = screen(&mut t, &[cell(long, "")]);
         assert_eq!(diff(&a, &b).text(&b), format!("~ @e1 button \"{long}\""));
+        let list = |rows: u32| {
+            let mut nodes = vec![node(
+                0,
+                "list",
+                "androidx.recyclerview.widget.RecyclerView",
+                &format!(r#""f":"vVe","a":["scroll_fwd"],"coll":{{"rows":{rows},"cols":1}}"#),
+            )];
+            nodes.extend(buttons(&TEN));
+            nodes
+        };
+        let (a, b) = (screen(&mut t, &list(12)), screen(&mut t, &list(13)));
+        assert_eq!(diff(&a, &b).text(&b), "~ @e2 list 12 rows → 13 rows");
     }
 
     #[test]
-    fn navigation_returns_full() {
+    fn navigation_returns_full_and_a_closed_dialog_is_the_screen_before_it_back() {
         let mut t = RefTable::default();
         let a = screen(
             &mut t,
@@ -640,10 +652,17 @@ mod tests {
             &buttons(&["A", "B", "C", "P", "Q", "R", "S", "T", "U", "V"]),
         );
         assert_eq!(diff(&a, &b), DiffOrFull::Full);
+        let dialog = screen(&mut t, &buttons(&["OK", "Cancel"]));
+        let back = screen(&mut t, &buttons(&TEN));
+        assert_eq!(diff(&dialog, &back), DiffOrFull::Full);
+        assert_eq!(
+            diff_below(&dialog, &back, Some(&a)).text(&back),
+            "the screen before the last one is back, unchanged"
+        );
     }
 
     #[test]
-    fn secure_edit_hides_values() {
+    fn an_edit_shows_old_and_new_but_a_secure_field_only_that_it_changed() {
         let mut t = RefTable::default();
         let field = |text: &str| {
             node(
@@ -658,6 +677,30 @@ mod tests {
         let d = diff(&a, &b);
         assert_eq!(d.text(&b), "~ @e1 secure field changed");
         assert!(!format!("{d:?}").contains("hunter"));
+        let mut t = RefTable::default();
+        let name = |text: &str| {
+            node(
+                1,
+                "name",
+                "android.widget.EditText",
+                &format!(
+                    r#""desc":"Search Wikipedia","text":"{text}","f":"vVeE","a":["set_text"]"#
+                ),
+            )
+        };
+        let (bo, bob, own) = (
+            screen(&mut t, &[name("Bo")]),
+            screen(&mut t, &[name("Bob")]),
+            screen(&mut t, &[name("Search Wikipedia")]),
+        );
+        assert_eq!(
+            diff(&bo, &bob).text(&bob),
+            "~ @e1 textbox \"Search Wikipedia\" \"Bo\" → \"Bob\""
+        );
+        assert_eq!(
+            diff(&own, &bob).text(&bob),
+            "~ @e1 textbox \"Search Wikipedia\" → \"Bob\""
+        );
     }
 
     #[test]
@@ -703,6 +746,14 @@ mod tests {
         assert_eq!(diff(&e, &f).text(&f), "~ @e1 list \"Chats\" reordered");
         let d = screen(&mut t, &list(&["Carol", "Alice", "Dan"]));
         assert_eq!(diff(&b, &d).text(&d), "- @e3");
+        let mut t = RefTable::default();
+        let rows: Vec<String> = (b'A'..=b'T').map(|c| (c as char).to_string()).collect();
+        let all: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let (full, rest) = (
+            screen(&mut t, &list(&all)),
+            screen(&mut t, &list(&all[5..])),
+        );
+        assert_eq!(diff(&full, &rest).text(&rest), "- @e2 @e3 @e4 @e5 @e6");
     }
 
     const TEN: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
@@ -736,6 +787,122 @@ mod tests {
         assert_eq!(
             back_to(&same, &[(4, &back)]).unwrap().1.text(&same),
             "screen from 4 calls ago (\"Alarms\") is back, unchanged"
+        );
+        let mut elsewhere = titled(&mut t, "Alarms", &later);
+        elsewhere.header.app = Some(crate::render::AppLine {
+            id: "com.other".into(),
+            name: None,
+        });
+        assert!(back_to(&elsewhere, &[(4, &back)]).is_none());
+    }
+
+    #[test]
+    fn a_verified_type_does_not_repeat_its_field_taking_focus_or_a_secure_field_changing() {
+        let mut t = RefTable::default();
+        let field = |id: &str, slot: usize, text: &str, f: &str| {
+            node(
+                slot,
+                id,
+                "android.widget.EditText",
+                &format!(r#""text":"{text}","f":"{f}","a":["tap","set_text"]"#),
+            )
+        };
+        let before = screen(
+            &mut t,
+            &[field("email", 1, "", "vVeE"), field("pw", 2, "", "vVeEP")],
+        );
+        let typed = screen(
+            &mut t,
+            &[
+                field("email", 1, "gary@example.com", "vVeEF"),
+                field("pw", 2, "", "vVeEP"),
+            ],
+        );
+        let DiffOrFull::Diff(changes) = diff(&before, &typed) else {
+            panic!("a new screen")
+        };
+        let echoed = |replaced| {
+            let mut c = changes.clone();
+            drop_echo(&mut c, &typed, Ref(1), replaced);
+            DiffOrFull::Diff(c).text(&typed)
+        };
+        assert_eq!(echoed(true), "");
+        assert_eq!(echoed(false), "~ @e1 textbox (none) → \"gary@example.com\"");
+        let secret = screen(
+            &mut t,
+            &[
+                field("email", 1, "gary@example.com", "vVeE"),
+                field("pw", 2, "secret1", "vVeEPF"),
+            ],
+        );
+        let DiffOrFull::Diff(mut changes) = diff(&typed, &secret) else {
+            panic!("a new screen")
+        };
+        drop_echo(&mut changes, &secret, Ref(2), false);
+        assert_eq!(DiffOrFull::Diff(changes).text(&secret), "");
+        let back = vec![
+            Change::Back {
+                calls: 3,
+                title: String::new(),
+            },
+            Change::Changed {
+                r#ref: Ref(1),
+                field: Field::Value,
+                from: "\"old\"".into(),
+                to: "\"new\"".into(),
+            },
+        ];
+        let mut kept = back.clone();
+        drop_echo(&mut kept, &typed, Ref(1), true);
+        assert_eq!(kept, back, "a screen that is back keeps what a call wrote");
+    }
+
+    #[test]
+    fn the_children_of_a_covered_group_take_its_under_keyboard_and_only_an_exception_is_said() {
+        let mut t = RefTable::default();
+        let child = |id: &str, top: u32, bottom: u32| {
+            format!(
+                r#"{{"p":0,"w":1,"cls":"android.widget.Button","b":[0,{top},400,{bottom}],"n":"{id}","text":"{id}","f":"vVe","a":["tap"]}}"#
+            )
+        };
+        let nodes = [
+            r#"{"p":-1,"w":1,"cls":"android.view.ViewGroup","b":[0,490,400,700],"n":"bar","desc":"Tab Bar","f":"vVe"}"#
+                .to_string(),
+            child("Edge", 490, 500),
+            child("Items", 520, 620),
+        ];
+        let keyboard = |mut r: Rendered, shown: bool| {
+            r.header.keyboard = shown.then_some(Rect {
+                x: 0.0,
+                y: 500.0,
+                w: 400.0,
+                h: 1500.0,
+            });
+            r
+        };
+        let clear = keyboard(screen(&mut t, &nodes), false);
+        let covered = keyboard(screen(&mut t, &nodes), true);
+        let text = covered.text(&Filters::default()).unwrap();
+        assert!(
+            text.contains(
+                "@e1 group \"Tab Bar\" under-keyboard\n  @e2 button \"Edge\" above-keyboard\n  @e3 button \"Items\""
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            diff(&clear, &covered).text(&covered),
+            "keyboard shown over @e1\n~ @e2 (none) → above-keyboard"
+        );
+        assert_eq!(diff(&covered, &clear).text(&clear), "keyboard hidden");
+        let mut t = RefTable::default();
+        let rows = buttons(&TEN);
+        let (clear, covered) = (
+            keyboard(screen(&mut t, &rows), false),
+            keyboard(screen(&mut t, &rows), true),
+        );
+        assert_eq!(
+            diff(&clear, &covered).text(&covered),
+            "keyboard shown over @e1 @e2 @e3 @e4 @e5 @e6 @e7 @e8 @e9 @e10"
         );
     }
 }

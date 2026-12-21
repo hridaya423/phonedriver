@@ -1,0 +1,10 @@
+---
+source: crates/core/src/render.rs
+expression: text
+---
+device android:emulator-5554 · Pixel 9 · Android 17 · 360x800pt · portrait
+app com.android.settings (Settings)
+@e1 button "Allow Camera to take pictures and record video?"
+  @e2 button "While using the app"
+  @e3 button "Only this time"
+  @e4 button "Don’t allow"

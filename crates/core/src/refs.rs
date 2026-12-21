@@ -477,4 +477,73 @@ mod tests {
             "a relabelled button of one app keeps its ref"
         );
     }
+
+    fn ios(nodes: &[(&str, &str, f32)]) -> RawTree {
+        let mut json = vec![
+            r#"{"p":-1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"}"#.to_string(),
+        ];
+        for (id, label, y) in nodes {
+            json.push(format!(
+                r#"{{"p":0,"cls":"XCUIElementTypeStaticText","id":"{id}","text":"{label}","b":[0,{y},400,{}],"f":"vVe"}}"#,
+                y + 40.0
+            ));
+        }
+        RawTree::from_ios_json(&format!(
+            r#"{{"app":{{"bundle_id":"x","pid":1}},"nodes":[{}]}}"#,
+            json.join(",")
+        ))
+        .unwrap()
+    }
+
+    fn assign_labels(table: &mut RefTable, tree: &RawTree) -> Vec<(String, Ref)> {
+        let nodes = prune(tree);
+        let refs = table.assign(tree, &nodes);
+        nodes
+            .into_iter()
+            .zip(refs)
+            .map(|(n, r)| (n.label.unwrap_or_default(), r))
+            .collect()
+    }
+
+    #[test]
+    fn a_ref_follows_the_element_through_an_id_gained_or_lost_and_never_a_recycled_slot() {
+        let mut t = RefTable::default();
+        let before = assign_labels(&mut t, &ios(&[("", "Login", 100.0), ("", "Items", 140.0)]));
+        let named = assign_labels(
+            &mut t,
+            &ios(&[("person", "Login", 100.0), ("list.bullet", "Items", 140.0)]),
+        );
+        assert_eq!(named, before);
+        let login = before[0].1;
+        assert_eq!(t.package_of(login), None);
+        assert_eq!(t.window_of(login), Some(0));
+        assert_eq!(t.package_of(Ref(99)), None);
+        assert_eq!(t.window_of(Ref(99)), None);
+        assert!(t.issued(login) && !t.issued(Ref(99)));
+        let pixels = t.fresh();
+        assert!(t.issued(pixels) && t.fresh() != pixels);
+        let bare = assign_labels(&mut t, &ios(&[("", "Login", 100.0), ("", "Items", 140.0)]));
+        assert_eq!(bare, before);
+        let other = assign_labels(
+            &mut t,
+            &ios(&[("", "Login", 400.0), ("crash", "Items", 140.0)]),
+        );
+        assert_ne!(
+            other[0].1, before[0].1,
+            "the same label elsewhere is another element"
+        );
+        let renamed = assign_labels(&mut t, &ios(&[("bolt", "Items", 140.0)]));
+        assert_ne!(renamed[0].1, other[1].1, "another id is another element");
+
+        let mut t = RefTable::default();
+        assert_eq!(
+            refs(&mut t, &android(&[("7", "Row 3", 300.0)])),
+            ["e1", "e2"]
+        );
+        assert_eq!(
+            refs(&mut t, &android(&[("7", "Row 14", 300.0)])),
+            ["e1", "e3"],
+            "a tap on @e2 must not land on Row 14"
+        );
+    }
 }

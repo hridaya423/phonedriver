@@ -1,0 +1,37 @@
+---
+source: crates/core/src/render.rs
+expression: text
+---
+device android:emulator-5554 · Pixel 9 · Android 17 · 360x800pt · portrait
+app com.android.settings (Settings)
+@e1 button
+  @e2 button "Open the home page"
+  @e3 button "Your connection to this site is not secure"
+  @e4 textbox "localhost:8765/half.html?s=17#17"
+  @e5 button "New tab"
+  @e6 button "See 7 tabs"
+  @e7 button "Update available. More options"
+@e8 webview "Feed" scrollable↑↓
+  @e9 heading "Feed"
+  @e10 button "Post 1"
+  @e11 button "Post 2"
+  @e12 button "Post 3"
+  @e13 button "Post 4"
+  @e14 button "Post 5"
+  @e15 button "Post 6"
+  @e16 button "Post 7"
+  @e17 button "Post 8"
+  @e18 button "Post 9"
+  @e19 button "Post 10"
+  @e20 button "Post 11"
+  @e21 button "Post 12"
+  @e22 button "Post 13"
+  @e23 button "Post 14"
+  @e24 button "Post 15"
+  @e25 button "Post 16"
+  @e26 button "Post 17"
+  @e27 button "Post 18"
+  @e29 button "Home"
+  @e30 button "Search"
+  @e31 button "Reels"
+  @e32 button "Profile"

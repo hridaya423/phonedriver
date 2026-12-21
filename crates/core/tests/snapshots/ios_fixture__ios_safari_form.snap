@@ -1,0 +1,28 @@
+---
+source: crates/core/tests/ios_fixture.rs
+expression: text
+---
+device ios:280D26B7-7201-4907-877C-7101DE5FE4AE · iPhone18,3 · iOS 26.5 · 402x874pt · portrait
+app dev.phonedriver.testbed (Testbed)
+@e2 webview
+  @e3 group "form"
+    @e4 textbox "Customer name:"
+    @e5 textbox "Telephone:"
+    @e6 textbox "E-mail address:"
+    @e7 group "Pizza Size"
+      @e8 radio "Small" off
+      @e9 radio "Medium" off
+      @e10 radio "Large" off
+    @e11 group "Pizza Toppings"
+      @e12 switch "Bacon" on
+      @e13 switch "Extra Cheese" off
+      @e14 switch "Onion" off
+      @e15 switch "Mushroom" off
+    @e16 group "Preferred delivery time:"
+    @e17 textbox "Delivery instructions:"
+    @e18 button "Submit order"
+@e19 button "Back"
+@e20 button "Page Menu"
+@e21 textbox "Address" "httpbin.org"
+@e22 button "refresh"
+@e23 button "More"

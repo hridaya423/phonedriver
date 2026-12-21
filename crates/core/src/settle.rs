@@ -285,4 +285,79 @@ mod tests {
             }
         }
     }
+
+    fn big(w: f32) -> Input {
+        Input::Frame {
+            changed_area_pt2: 5000.0,
+            changed_box: Rect {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h: 10.0,
+            },
+        }
+    }
+
+    #[test]
+    fn each_config_ends_where_it_says_and_a_timeout_names_the_area_still_changing() {
+        let settles = |config, inputs: &[(u64, Input)], at: u64| {
+            let mut d = Detector::new(config, ms(0));
+            for (t, input) in inputs {
+                d.feed(*input, ms(*t));
+            }
+            assert_eq!(d.poll(ms(at - 1)), State::Waiting, "not before {at}");
+            d.poll(ms(at))
+        };
+        let quiet = |changed, at| State::Done {
+            settled: true,
+            changed,
+            still_changing: None,
+            elapsed: ms(at),
+        };
+        assert_eq!(settles(Config::launch(), &[], 3000), quiet(false, 3000));
+        assert_eq!(settles(Config::snapshot(), &[], 250), quiet(false, 250));
+        let small = [(100, frame(100.0))];
+        assert_eq!(settles(Config::action(), &small, 500), quiet(false, 500));
+        let first = [(100, frame(200.0))];
+        assert_eq!(settles(Config::action(), &first, 350), quiet(true, 350));
+        assert_eq!(settles(Config::snapshot(), &first, 250), quiet(false, 250));
+
+        let still = |config, inputs: Vec<(u64, Input)>, at| {
+            let State::Done {
+                settled: false,
+                changed: true,
+                still_changing: Some(area),
+                elapsed,
+            } = settles(config, &inputs, at)
+            else {
+                panic!("not timed out at {at}");
+            };
+            assert_eq!(elapsed, ms(at));
+            area.w
+        };
+        let every_200 = |from, to, w: &dyn Fn(u64) -> f32| {
+            (from..to)
+                .step_by(200)
+                .map(|t| (t, big(w(t))))
+                .collect::<Vec<_>>()
+        };
+        let widening = every_200(100, 5000, &|t| 6000.0 - t as f32);
+        assert_eq!(still(Config::action(), widening, 5000), 5900.0);
+        let mut new_burst = vec![(100, big(4000.0))];
+        new_burst.extend(every_200(350, 5000, &|_| 10.0));
+        assert_eq!(still(Config::action(), new_burst, 5000), 10.0);
+        assert_eq!(
+            still(Config::snapshot(), every_200(100, 2000, &|_| 10.0), 2000),
+            10.0
+        );
+
+        let mut late = Detector::new(Config::action(), ms(0));
+        late.feed(big(10.0), ms(100));
+        assert_eq!(late.poll(ms(400)), quiet(true, 400));
+        late.feed(big(10.0), ms(450));
+        assert_eq!(late.poll(ms(800)), quiet(true, 400));
+        late.reopen();
+        late.feed(big(10.0), ms(450));
+        assert_eq!(late.poll(ms(800)), quiet(true, 800));
+    }
 }

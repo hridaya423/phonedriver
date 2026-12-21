@@ -11219,3 +11219,14 @@ Mini rebooted with the owner's yes (the Simulator layer had wedged). Fresh Simul
 ## 2026-12-21. D1317, D1318, D1319 reverted (owner); D1322
 
 Merged-build agent jobs (27 of 27 passed, sum of medians 913,573 tokens / 101 calls vs base 765,334 / 86, every job `noise`, window noisy: cold-booted emulators, host busy) showed no gain from the reply changes, and the owner had them reverted. Code of 3fecc310 (D1317, D1318), 61566e86 (history mark perf), 9864113f and 93c2a810 (D1319) removed with their tests (`deadtaps::a_dead_tap_after_a_step…`, `deadtaps::a_screen_only_a_batch_passed_through…`, `daemon::a_switch_that_repaints_late…`, the D1317 rows in `reply_tests`). Kept: D1313/D1314 (Simulator type p50 2,032 → 361 ms), D1315 (Android type set), D1320, D1321. Runs: `~/.cache/pd-v2/eff-base/runs/m/`.
+
+## 2026-12-21. Tests made sharper, not more (v025/mutfix)
+
+cargo-mutants on the culled suite (e12b1cf0) missed mutants the old suite caught. Strengthened existing tests: rows in the guard label tables, whole-output asserts in diff/refs/settle tests, a recorded-fixture golden (Honor Wikipedia, Android; Safari and testbed forms, iOS; four existing Android fixtures that had no render golden), a guard cases.json check, 8 new test functions.
+
+Mutants missed, before (e12b1cf0) to after (mini, `--in-place`, core `-- --locked`; cli `--lib -- guard:: daemon::`):
+- core diff.rs 80 to 34, refs.rs 40 to 19, settle.rs 15 to 3, prune.rs 160 to 96 (no prune test edited; the goldens killed them). Caught: diff 69 to 115, refs 39 to 60, settle 20 to 32.
+- cli guard.rs + session.rs, the 79 mutants the old suite caught and the culled one missed: 79 missed to 36 missed + 1 timeout, 42 caught. Every guard.rs mutant is now caught (pays_an_amount, classify, lying_over, session_kept).
+- Left: session.rs reply_diff/resolve/find/unseen/closest and gone_field bookkeeping (36), refs `stayed` and `package_of`, diff thresholds in `moves` and `back_to`, settle `last_significant`. A spot check with the whole `-p phonedriver` suite caught 2 of 8 session ones, so the rest are untested by any suite or unobservable at the reply.
+
+Proof: `cargo test --locked -p phonedriver-core` 66+3 pass, `-p phonedriver` 474 integration + 147 lib pass, `cargo clippy --locked --workspace --all-targets -- -D warnings` clean (mini). Net about +485 lines in test modules (rustfmt expands them), plus fixtures and 5 snapshots.

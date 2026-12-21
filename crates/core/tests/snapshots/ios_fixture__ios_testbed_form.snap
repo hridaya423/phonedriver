@@ -1,0 +1,31 @@
+---
+source: crates/core/tests/ios_fixture.rs
+expression: text
+---
+device ios:280D26B7-7201-4907-877C-7101DE5FE4AE · iPhone18,3 · iOS 26.5 · 402x874pt · portrait
+app dev.phonedriver.testbed (Testbed)
+@e2 textbox hint "Name"
+@e3 switch "Email me" off
+  @e4 switch off
+@e5 slider "Volume" "30%"
+@e6 cell
+  @e7 button "Free" selected
+  @e8 button "Pro"
+  @e9 button "Team"
+@e10 cell "Size"
+  @e11 button "Size, Medium"
+@e12 cell "Date"
+  @e13 button "Date Picker" "15 Jan 2026"
+@e14 cell "Birthday"
+  @e15 slider "15" selected
+  @e16 slider "January" selected
+  @e17 slider "2026" selected
+@e18 button "Taps" selected
+@e19 button "Text"
+@e20 button "List"
+@e21 button "Gestures"
+@e22 button "Busy"
+@e23 button "Secure"
+@e24 button "Dialogs"
+@e25 button "Web"
+@e26 button "Nav"

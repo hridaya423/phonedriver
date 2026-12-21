@@ -684,6 +684,15 @@ mod tests {
         (Role::Button, "Subscribe for $4.99"),
         (Role::Button, "Start subscription"),
         (Role::Button, "Donate $25"),
+        (Role::Button, "Tip $5.00"),
+        (Role::Button, "Charge 20 USD"),
+        (Role::Button, "Check out for $5.00"),
+        (Role::Button, "Order $ 20"),
+        (Role::Button, "Buy now and get free shipping on this order"),
+        (
+            Role::Button,
+            "Pay $5 less when you invite a friend and they place a first order with us",
+        ),
         (Role::Button, "Delete account"),
         (Role::Button, "Yes, delete my account"),
         (Role::Button, "Permanently delete account"),
@@ -739,6 +748,14 @@ mod tests {
         (Role::Button, "Delete message"),
         (Role::Button, "Learn how to delete your account"),
         (Role::Button, "Cancel order"),
+        (Role::Button, "Tip: save more with $5 coupons"),
+        (Role::Button, "Check balance $50.00"),
+        (Role::Button, "Check out our $5 deals"),
+        (Role::Button, "Order details $5.00 total"),
+        (
+            Role::Button,
+            "Pay $5 less when you invite a friend and they place a first order with us today",
+        ),
         (Role::Button, "Don't buy"),
         (Role::Button, "Cancel"),
         (Role::Button, ""),
@@ -827,6 +844,10 @@ mod tests {
             Session::default().guard_allowed.is_empty(),
             "a new session starts closed"
         );
+        assert!(session_kept(pay, "pay"));
+        assert!(!session_kept(Category::Resume, "go on"));
+        assert!(session_kept(Category::Files, FILE_LISTING));
+        assert!(!session_kept(Category::Files, "copy a file to the phone"));
     }
 
     use phonedriver_core::device::TimedPoint;
@@ -914,6 +935,33 @@ mod tests {
             Some("Place order"),
             "a drop onto it"
         );
+        let button = |p: usize, text: &str, top: u32, bottom: u32| {
+            format!(
+                r#",{{"p":{p},"w":1,"cls":"android.widget.Button","text":"{text}","b":[0,{top},360,{bottom}],"f":"vVe","a":["tap"]}}"#
+            )
+        };
+        let over = screen(
+            &format!(
+                "{ROOT}{}{}{}{}",
+                button(0, "Details", 100, 150),
+                button(0, "Place order", 130, 180),
+                button(0, "Pay now", 300, 400),
+                button(3, "Info", 320, 380),
+            ),
+            false,
+        );
+        let index = |text: &str| {
+            over.elements
+                .iter()
+                .position(|e| e.label.as_deref() == Some(text))
+                .unwrap()
+        };
+        let lying =
+            |text: &str, y: f32| label(lying_over(&over, index(text), Point { x: 180.0, y }, &[]));
+        assert_eq!(lying("Details", 140.0).as_deref(), Some("Place order"));
+        assert_eq!(lying("Details", 110.0), None, "beside the guarded button");
+        assert_eq!(lying("Place order", 140.0), None, "not itself");
+        assert_eq!(lying("Info", 350.0), None, "its own guarded parent");
     }
 
     #[test]
@@ -970,5 +1018,26 @@ mod tests {
             None,
             "enter with nothing focused and no keyboard sends nothing"
         );
+    }
+
+    #[test]
+    fn the_guard_answers_every_recorded_label_as_the_site_playground_does() {
+        let cases: Vec<(String, Option<String>)> =
+            serde_json::from_str::<Vec<serde_json::Value>>(include_str!("guard/cases.json"))
+                .unwrap()
+                .into_iter()
+                .map(|c| {
+                    let label = c["label"].as_str().unwrap().to_string();
+                    (label, c["category"].as_str().map(str::to_string))
+                })
+                .collect();
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter_map(|(label, want)| {
+                let got = classify(Role::Button, label).map(|c| c.name().to_string());
+                (got != *want).then_some((label, want, got))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }

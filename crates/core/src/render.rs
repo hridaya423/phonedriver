@@ -1176,6 +1176,34 @@ mod tests {
     }
 
     #[test]
+    fn captured_real_screens() {
+        for (name, fixture) in [
+            (
+                "captured_honor_wikipedia_main",
+                include_str!("../tests/fixtures/android/honor_wikipedia_main.json"),
+            ),
+            (
+                "captured_real_permission_dialog",
+                include_str!("../tests/fixtures/android/real_permission_dialog.json"),
+            ),
+            (
+                "captured_chrome_fixed_bar_strip",
+                include_str!("../tests/fixtures/android/chrome_fixed_bar_strip.json"),
+            ),
+            (
+                "captured_flutter_form",
+                include_str!("../tests/fixtures/android/flutter_form.json"),
+            ),
+            (
+                "captured_rn_list",
+                include_str!("../tests/fixtures/android/rn_list.json"),
+            ),
+        ] {
+            golden(name, fixture);
+        }
+    }
+
+    #[test]
     fn captured_hn_front_page() {
         golden(
             "captured_hn_front_page",

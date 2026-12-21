@@ -1,0 +1,41 @@
+---
+source: crates/core/src/render.rs
+expression: text
+---
+device android:emulator-5554 · Pixel 9 · Android 17 · 360x800pt · portrait
+app com.android.settings (Settings)
+@e1 heading "List"
+@e2 group scrollable↓
+  @e3 button "Row 0"
+    @e4 button "Open"
+  @e5 button "Row 1"
+    @e6 button "Open"
+  @e7 button "Row 2"
+    @e8 button "Open"
+  @e9 button "Row 3"
+    @e10 button "Open"
+  @e11 button "Row 4"
+    @e12 button "Open"
+  @e13 button "Row 5"
+    @e14 button "Open"
+  @e15 button "Row 6"
+    @e16 button "Open"
+  @e17 button "Row 7"
+    @e18 button "Open"
+  @e19 button "Row 8"
+    @e20 button "Open"
+  @e21 button "Row 9"
+    @e22 button "Open"
+  @e23 button "Row 10"
+    @e24 button "Open"
+  @e25 button "Row 11"
+    @e26 button "Open"
+  @e27 button "Row 12"
+    @e28 button "Open"
+  @e29 button "Row 13"
+@e30 tab "Taps"
+@e31 tab "Form"
+@e32 tab "List" selected
+@e33 tab "Sheet"
+@e34 tab "Deep"
+@e35 tab "Web"

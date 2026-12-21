@@ -1157,6 +1157,13 @@ mod tests {
             found,
             ["@e2 button \"Wi-Fi\"", "@e3 button \"Airplane Mode\""]
         );
+        let refs = |q: &str| Session::default().find(&screen(&labels), q, None);
+        assert_eq!(refs("@e3"), ["@e3 button \"Airplane Mode\""]);
+        assert_eq!(
+            refs("@E1|@e3"),
+            ["@e1 button \"Battery\"", "@e3 button \"Airplane Mode\""]
+        );
+        assert!(refs("@e4|@e43").is_empty());
     }
 
     #[test]
@@ -1305,7 +1312,7 @@ mod tests {
 
     #[test]
     fn typing_into_a_name_shared_by_a_button_and_one_field_means_the_field() {
-        let screen = |second: &str| {
+        let scene = |second: &str| {
             let json = format!(
                 r#"{{"windows":[{{"id":1,"type":"application","bounds":[0,0,400,800]}}],"nodes":[
                 {{"p":-1,"w":1,"cls":"android.widget.Button","text":"Search","b":[0,0,400,60],"f":"vVe","a":["tap"]}},
@@ -1317,7 +1324,7 @@ mod tests {
             let refs = RefTable::default().assign(&tree, &nodes);
             Rendered::build(nodes, &refs, Header::default())
         };
-        let now = screen("android.widget.ImageView");
+        let now = scene("android.widget.ImageView");
         let s = Session::default();
         assert!(matches!(
             s.resolve(&text("Search"), &now),
@@ -1325,11 +1332,27 @@ mod tests {
         ));
         let field = s.resolve_field(&text("Search"), &now).ok().unwrap();
         assert!(field.element.unwrap().role.is_text_entry());
-        let two = screen("android.widget.EditText");
+        let two = scene("android.widget.EditText");
         assert!(matches!(
             s.resolve_field(&text("Search"), &two),
             Err(Error::Ambiguous { .. })
         ));
+
+        let mut fields = screen(&["Network", "Row 364"]);
+        for e in &mut fields.elements {
+            e.role = phonedriver_core::element::Role::TextField;
+        }
+        let mut s = Session::default();
+        s.set_last(Some(fields));
+        s.set_last(Some(screen(&[])));
+        let named = |s: &Session, q: &str| s.gone_field_named(q).and_then(|e| e.label.clone());
+        assert_eq!(named(&s, "network").as_deref(), Some("Network"));
+        assert_eq!(named(&s, "row  364").as_deref(), Some("Row 364"));
+        assert_eq!(named(&s, "net"), None);
+        assert_eq!(named(&s, "Row 3"), None);
+        let other_app = titled(&mut s, "Other", &[]);
+        s.set_last(Some(other_app));
+        assert_eq!(named(&s, "row 364"), None, "a field of another app is gone");
     }
 
     #[test]
@@ -1475,5 +1498,29 @@ mod tests {
             }
         }
         assert!(backs > 1000 && uncovered > 100, "{backs} {uncovered}");
+    }
+
+    #[test]
+    fn a_screen_is_told_as_back_only_if_the_agent_was_shown_all_of_it() {
+        let told_back = |partial: bool| {
+            let mut s = Session::default();
+            on_the_list(&mut s);
+            s.whole_unless(!partial);
+            for (title, rows) in [
+                ("Edit alarm", ["Save", "Delete", "Label"]),
+                ("Sound", ["Radar", "Bell", "Chime"]),
+            ] {
+                let now = titled(&mut s, title, &rows);
+                s.diff_for_reply(&now);
+                s.set_last(Some(now));
+            }
+            let list = titled(&mut s, "Alarms", &ROWS);
+            matches!(
+                s.diff_for_reply(&list),
+                Some(DiffOrFull::Diff(c)) if matches!(c.first(), Some(Change::Back { calls: 3, .. }))
+            )
+        };
+        assert!(told_back(false));
+        assert!(!told_back(true));
     }
 }
