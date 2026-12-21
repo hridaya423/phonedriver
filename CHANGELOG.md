@@ -13,9 +13,6 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 - **`type` judges its field on the screen it aimed at** (D1321): after the screen changed by itself, a field that had become a web page's was not recognised, and a secret went into it instead of being refused.
 - **A cancelled `assert` that waits for its condition stops** (D1320): it held the device until its timeout, so the next call queued behind it. `wait` and `shell` already stopped (D1223).
-- **A switch, checkbox or radio that repaints after the screen settled is told in its own reply** (D1319): the reply said nothing changed and the flip showed up in the next call. 
-- **A batch names the tap that did nothing, and no longer calls a verified step "no element changed"** (D1317): in `type` then `tap`, the typing's change filled the batch's diff, so a dead second tap got no hint and the model read the old error line as acceptance. The reply now marks each tap step that drew something while no listed element changed, whatever the steps before it did, and a batch whose steps are all verified does not say `no element changed`.
-- **Screens a batch only passed through are not told as "back" later** (D1318): `batch`, `set` and standing orders showed the agent one screen, but each step had put its own into the history of screens it had seen, so a later back to one of them said "back, unchanged" against a screen the agent never saw. Only the screen the call began on and the one it ended on are remembered now.
 
 ## 0.2.1
 

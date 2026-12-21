@@ -707,27 +707,6 @@ impl Actor {
                 other => break other,
             }
         };
-        if verdict == Some(true)
-            && let Some(now) = now
-        {
-            r.observation.header = now.header.clone();
-            if r.observation.kind == Kind::Full {
-                r.observation.text = now.text(&Filters::default()).unwrap_or_default();
-            } else {
-                let (kind, text) = answer(s, &now);
-                if kind == Kind::Diff && !r.observation.text.is_empty() {
-                    r.observation.text = format!("{}\n{text}", r.observation.text);
-                } else {
-                    r.observation.text = text;
-                    r.observation.kind = kind;
-                }
-            }
-            r.observation.changed = true;
-            r.changed = true;
-            r.nochange = None;
-            r.unchanged_repeats = None;
-            s.set_last(Some(now));
-        }
         if verdict == Some(false) {
             let shows = press.words();
             r.summary = format!("{}{shows}", crate::wire::NOT_CONFIRMED);

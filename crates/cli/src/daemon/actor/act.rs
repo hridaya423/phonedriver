@@ -869,7 +869,6 @@ impl Actor {
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
         }
-        standing.mark = (!standing.orders.is_empty()).then(|| s.mark_history());
         let front = s
             .last
             .as_ref()

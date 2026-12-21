@@ -27,24 +27,13 @@ fn a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_i
     let batch = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
         "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
             "settled": true, "settle_ms": 400, "loading": false},
-        "steps": [{"summary": "typed into @e43 · verified"}, {"summary": "tapped @e47 \"Create account\"", "redrawn": true}]});
+        "steps": [{"summary": "typed into @e43 · verified"}, {"summary": "tapped @e47 \"Create account\""}]});
     assert_eq!(
         show_batch(&batch, false, 2, &Earlier::default()).unwrap(),
         format!(
-            "ok 2 steps · no element changed\n1. typed into @e43 · verified\n2. tapped @e47 \"Create account\"\n   hint: {redrawn}"
+            "ok 2 steps · no element changed\n1. typed into @e43 · verified\n2. tapped @e47 \"Create account\"\nhint: {redrawn}"
         )
     );
-    let mut after_a_change = batch.clone();
-    after_a_change["observation"]["text"] = json!("- @e9 text \"Enter an email\"");
-    let shown = show_batch(&after_a_change, false, 2, &Earlier::default()).unwrap();
-    assert!(!shown.contains("no element changed"), "{shown}");
-    assert!(shown.contains(redrawn), "{shown}");
-    let verified_only = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
-        "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
-            "settled": true, "settle_ms": 400, "loading": false},
-        "steps": [{"summary": "typed into @e43", "verified": true}]});
-    let shown = show_batch(&verified_only, false, 1, &Earlier::default()).unwrap();
-    assert!(!shown.contains("no element changed"), "{shown}");
     let mut explained = batch.clone();
     explained["steps"][1]["nochange"] = json!({"reason": "pressed"});
     assert!(

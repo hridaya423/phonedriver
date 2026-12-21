@@ -12644,3 +12644,9 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** After a key on a Simulator whose keyboard was up, the wait for it to come back reads the screen every 25 ms, not every 100 ms. The software keyboard returns 1.04 to 1.13 s after simio's hardware keyboard is detached, so the old step could add up to 100 ms after the keyboard was already there. The two-second limit is unchanged.
 
 **Proof.** `device::tests::keys_typed_into_a_focused_field_wait_for_its_keyboard_to_come_back` passes on the Mac mini. The saved time was not measured.
+
+## D1322. D1317, D1318 and D1319 are reverted (2026-12-21, owner)
+
+**Problem.** The three changes aimed at fewer agent turns: a dead tap marked on its own batch step (D1317), a multi-step call filing only its first and last screens into the history (D1318, with its follow-up that took the history mark only under standing orders), and a switch that repaints late told in its own reply (D1319). On the merged build the nine agent-eval jobs passed 27 of 27 but cost 913,573 tokens and 101 calls (sum of medians) against the base's 765,334 and 86; no job came out lower, and two photos-crop runs got "the screen before the last one is back, unchanged" on a tap after an info view, a reply D1318 may have changed. The window was noisy (cold-booted emulators, a busy host), but none of the three showed a gain.
+
+**Choice.** The owner reverted all three; agent efficiency is handed to separate work. Kept: the speed levers (D1313, D1314, D1315), the cancelled waiting assert (D1320) and `type` judging its field on the screen this call aimed at (D1321), which stops a secret reaching a field that has become a web page's.

@@ -137,7 +137,7 @@ impl Actor {
     }
 
     async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
-        let began_on = s.mark_history();
+        let baseline = s.last.clone();
         let mut done = Vec::new();
         let mut failed = None;
         let mut unseen_ref = false;
@@ -265,15 +265,7 @@ impl Actor {
                         .clone()
                         .filter(|u| u.wrong && i + 1 < p.steps.len());
                     let hung = r.crashed.as_ref().filter(|_| act::unanswering(&r)).cloned();
-                    let nochange = r.nochange.clone().filter(|_| r.settled);
                     done.push(StepResult {
-                        redrawn: r.settled
-                            && r.changed
-                            && nochange.is_none()
-                            && r.verified.is_none()
-                            && r.observation.kind != Kind::Full
-                            && r.observation.text.is_empty()
-                            && !r.observation.empty,
                         summary: match &hung {
                             Some(c) => format!("{} · not responding: {}", r.summary, c.what),
                             None => r.summary.clone(),
@@ -284,7 +276,7 @@ impl Actor {
                         verified: r.verified,
                         unverified: r.unverified.clone(),
                         crashed: r.crashed.clone(),
-                        nochange,
+                        nochange: r.nochange.clone().filter(|_| r.settled),
                     });
                     if let Some(c) = &r.crashed {
                         self.said(c, step_began);
@@ -352,7 +344,7 @@ impl Actor {
         let closed = self
             .closing(
                 s,
-                began_on,
+                baseline,
                 last.filter(|_| failed.is_none()),
                 typed_into,
                 &set_refs,
@@ -405,7 +397,7 @@ impl Actor {
     pub(super) async fn closing(
         &mut self,
         s: &mut Session,
-        began_on: HistoryMark,
+        baseline: Option<Rendered>,
         last: Option<ActionResult>,
         typed_into: Vec<(Ref, bool)>,
         set_refs: &[Ref],
@@ -470,7 +462,7 @@ impl Actor {
         if unseen_ref {
             result.observation.kind = Kind::Full;
             result.observation.text = String::new();
-        } else if let (Some(base), Some(now)) = (&began_on.baseline, &s.last) {
+        } else if let (Some(base), Some(now)) = (&baseline, &s.last) {
             match diff(base, now) {
                 DiffOrFull::Diff(mut changes) => {
                     for (field, replaced) in typed_into {
@@ -492,7 +484,6 @@ impl Actor {
         result.observation.changed = result.observation.kind == Kind::Full
             || !result.observation.text.is_empty()
             || result.changed;
-        s.close_history(began_on, !unseen_ref);
         Ok(result)
     }
 
