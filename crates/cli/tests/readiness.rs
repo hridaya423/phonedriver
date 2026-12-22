@@ -339,15 +339,6 @@ fn skipped(fake: &Arc<FakeDevice>, place: Rect, after: u64) {
     });
 }
 
-/// One window change, `after` ms from now, landing in whatever read is then in flight.
-fn window_change(fake: &Arc<FakeDevice>, after: u64) {
-    let fake = fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(after)).await;
-        fake.emit_during_next_tree(DeviceEvent::WindowChanged { package: None });
-    });
-}
-
 /// A window change while the reads are in flight, from now until `until`.
 fn changing(fake: &Arc<FakeDevice>, until: u64) {
     let fake = fake.clone();

@@ -13,9 +13,9 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
-    DeviceScreen, FieldWindow, FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest,
-    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Url,
-    VideoFeed, WebPage, lane_of,
+    DeviceScreen, FieldWindow, FillField, Filled, FrameRef, Gesture, Image, Installed, Key,
+    LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest,
+    Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::{Error, StoppedOn};
@@ -507,6 +507,10 @@ impl DeviceInput for Stoppable {
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
         self.gate()?;
         self.inner.set_field(app, field, t).await
+    }
+    async fn fill(&self, app: &AppId, fields: &[FillField]) -> Result<Filled> {
+        self.gate()?;
+        self.inner.fill(app, fields).await
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if matches!(op, ClipboardOp::Set(_)) {

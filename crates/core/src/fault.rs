@@ -1,6 +1,7 @@
 //! Apps that crashed or stopped answering, as a device that is told of them heard it (decision D681).
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use tokio::time::Instant;
 
@@ -31,19 +32,31 @@ pub struct Fault {
 pub struct Faults {
     watching_since: Option<Instant>,
     proven_at: Option<Instant>,
+    /// When the device last said it was not being told, or that it had dropped events: nothing before this is covered.
+    broke_at: Option<Instant>,
     answered: bool,
     dropped: u64,
     heard: VecDeque<Fault>,
 }
 
 impl Faults {
-    /// The device says that it is being told of faults, or that it is not. Each `true` also says it was still being
-    /// told at that moment.
-    pub fn watch(&mut self, on: bool) {
+    /// The device says that it is being told of faults, or that it is not, and how long it has been told without a
+    /// break. Each `true` also says it was still being told at that moment.
+    pub fn watch(&mut self, on: bool, told_for: Duration) {
         let now = Instant::now();
         self.answered = true;
         self.proven_at = on.then_some(now);
-        self.watching_since = on.then(|| self.watching_since.unwrap_or(now));
+        if !on {
+            self.watching_since = None;
+            self.broke_at = Some(now);
+            return;
+        }
+        let broke = self.broke_at;
+        let since = now
+            .checked_sub(told_for)
+            .map(|told| broke.map_or(told, |at| told.max(at)))
+            .unwrap_or(now);
+        self.watching_since = Some(self.watching_since.map_or(since, |kept| kept.min(since)));
     }
 
     /// The device says how many of its events it has dropped in all. More than before is a break in the watch.
@@ -52,6 +65,7 @@ impl Faults {
             self.dropped = total;
             self.watching_since = None;
             self.proven_at = None;
+            self.broke_at = Some(Instant::now());
         }
     }
 
@@ -100,8 +114,6 @@ impl Faults {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[tokio::test(start_paused = true)]
@@ -109,16 +121,33 @@ mod tests {
         let mut faults = Faults::default();
         let before = Instant::now();
         assert!(!faults.covers(before));
-        tokio::time::advance(Duration::from_secs(1)).await;
-        faults.watch(true);
+        tokio::time::advance(Duration::from_secs(10)).await;
+        faults.watch(true, Duration::ZERO);
         let during = Instant::now();
         tokio::time::advance(Duration::from_secs(1)).await;
-        faults.watch(true);
-        assert!(!faults.covers(before));
         assert!(faults.covers(during));
-        faults.watch(false);
+        faults.watch(true, Duration::from_secs(11));
+        assert!(
+            faults.covers(before),
+            "the device says it has been told for 11 s, so from before the call"
+        );
+        faults.watch(false, Duration::ZERO);
         assert!(faults.answered() && !faults.proven_since(during));
-        faults.watch(true);
+        faults.watch(true, Duration::from_secs(600));
         assert!(!faults.covers(during), "a break ends what was covered");
+        assert!(
+            !faults.covers(before),
+            "however long the device says it has been told"
+        );
+        faults.dropped(3);
+        assert!(!faults.covers(during), "a dropped event ends it too");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let after = Instant::now();
+        faults.watch(true, Duration::from_secs(600));
+        assert!(faults.covers(after), "told again since the drop");
+        assert!(
+            !faults.covers(during),
+            "and nothing before the drop is covered, whatever the device claims"
+        );
     }
 }

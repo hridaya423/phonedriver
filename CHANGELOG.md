@@ -4,6 +4,12 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+### Speed
+
+- **Android replies come as soon as the screen's content is there** (D1356), where they waited for a quarter of a second without a moving pixel. On an API 37 emulator a tap that changes the page in place went from 353 to 184 ms, and back from 831 to 439 ms. A new screen or a launch gains less, since most of that time is the app's own.
+- **`set` writes several native Android text fields in one request** (D1357): three fields of a new contact went from 2.9 s to 0.5 s. Password fields, fields given with `secret`, and anything the approval guard asks about are still set one at a time.
+- With one Android phone connected, a call that names no device no longer lists Simulators and iPhones each time (D1358).
+
 ### Agents: fewer calls and clearer replies
 
 - `type --into` sets a whole native field's text on a visible Android display instead of pasting it, which spares the clipboard round trip (D1315).

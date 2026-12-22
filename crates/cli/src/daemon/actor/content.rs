@@ -1,0 +1,164 @@
+//! The reply made from the screen's content: Android's tree is read from the moment the input was sent, and the reply
+//! goes out once it has changed and then held still (decision D1356).
+
+use super::*;
+
+/// How long a changed screen holds still before it is the reply's, with the windows it had.
+const HELD: Duration = Duration::from_millis(50);
+/// The same for a screen whose windows changed: a page adds its last rows after its first.
+const HELD_NEW: Duration = Duration::from_millis(100);
+/// Between the end of one read and the start of the next.
+const PAUSE: Duration = Duration::from_millis(10);
+/// The same while something on it says it is loading. Settings' `Internet` lists its whole page 1.3 s after the tap
+/// and shows a scanning bar for as long as it is open (API 37 emulator); its `Loading…` page stood for 0.8 s.
+const HELD_LOADING: Duration = Duration::from_secs(1);
+/// How long content that keeps changing or loading is followed from its first change before the settle on frames
+/// takes over. An app busy with its next page keeps the first read of it waiting, 1.1 s on a loaded emulator.
+const FOLLOWED: Duration = Duration::from_millis(1500);
+/// How long a field that has just taken focus is given to bring its keyboard, and a leaving keyboard to go. The
+/// keyboard's window came 324 ms after a tap on Clock's `Add city` whose page was whole at 160 ms (API 37 emulator).
+const KEYBOARD: Duration = Duration::from_millis(600);
+
+/// A large change this long after the last input, with none of ours to answer for it, is the screen's own.
+const OURS: Duration = Duration::from_secs(1);
+/// How long a screen has shown no change of its own before one that follows an input is taken for its answer.
+const STILL_FOR: Duration = Duration::from_millis(1500);
+
+impl Actor {
+    /// The screen before an input, for `content` to tell a change by. Nothing for a device or a screen whose tree
+    /// cannot say when the app has answered: one that moves by itself, or a web page.
+    pub(super) async fn before_the_input(&mut self, s: &Session, settle: bool) -> Option<RawTree> {
+        if !settle || self.moves_by_itself() {
+            return None;
+        }
+        s.last.as_ref()?;
+        let device = self
+            .device()
+            .ok()
+            .filter(|d| d.info().id.starts_with("android:") && frames_flow(&**d))?;
+        let tree = device.tree().await.ok()?;
+        (whole(&tree) && !paged(&tree)).then_some(tree)
+    }
+
+    fn moves_by_itself(&self) -> bool {
+        self.moved_idle_at.is_some_and(|t| {
+            let ours = self
+                .action_began
+                .is_some_and(|began| t < self.now().saturating_sub(began.elapsed()) + OURS);
+            !ours && self.now().saturating_sub(t) < STILL_FOR
+        })
+    }
+
+    pub(super) async fn content(
+        &mut self,
+        s: &mut Session,
+        before: &RawTree,
+        next: Option<&crate::wire::Next>,
+        cfg: Config,
+        started: Duration,
+    ) -> Option<(State, Probe)> {
+        let device = self.device().ok()?;
+        let first = cfg.expect_change.unwrap_or_default();
+        let mut held: Option<(RawTree, Duration, u64)> = None;
+        let from = self.now();
+        let mut changed: Option<Duration> = None;
+        loop {
+            let (at, heard) = (self.now(), self.windows_heard);
+            let tree = self.watching(device.tree()).await.ok()?;
+            let spent = self.now().saturating_sub(from);
+            let followed = if tree.loading() {
+                LOADING_WAIT
+            } else {
+                FOLLOWED
+            };
+            if tree != *before {
+                changed.get_or_insert(self.now());
+            }
+            let since_change = changed.map_or(Duration::ZERO, |at| self.now().saturating_sub(at));
+            if spent >= cfg.timeout || since_change >= followed || !whole(&tree) || paged(&tree) {
+                return None;
+            }
+            if tree == *before {
+                // Pixels that changed and went quiet, or no change at all, are the settle's to judge.
+                if spent >= first || self.drew_and_went_quiet(cfg) {
+                    return None;
+                }
+                held = None;
+            } else if let Some((_, since, heard)) = held.as_ref().filter(|(t, ..)| *t == tree) {
+                let hold = if tree.loading() {
+                    HELD_LOADING
+                } else if same_windows(before, &tree) {
+                    HELD
+                } else {
+                    HELD_NEW
+                };
+                let keyboard = keyboard_due(before, &tree) && spent < KEYBOARD;
+                if at.saturating_sub(*since) >= hold && !keyboard {
+                    let heard = *heard;
+                    let now = self.rendered(s, &tree, None);
+                    let diff = s.last.as_ref().map(|prev| diff(prev, &now));
+                    let shows = !matches!(&diff, Some(DiffOrFull::Diff(c)) if c.is_empty());
+                    let arrived = !matches!(diff, Some(DiffOrFull::Diff(_)));
+                    let to_next = next.is_some_and(|next| {
+                        self.place(s, next, &tree).is_some_and(|(_, holds)| holds)
+                    });
+                    if next.is_some() && !to_next && at.saturating_sub(*since) >= CONTENT_HELD {
+                        return None;
+                    }
+                    if shows && (to_next || next.is_none() && !(arrived && bare(&now))) {
+                        let st = State::Done {
+                            settled: true,
+                            changed: true,
+                            still_changing: None,
+                            elapsed: self.now().saturating_sub(started),
+                        };
+                        let probe = Probe {
+                            ready: to_next || tree.loading(),
+                            tree,
+                            at,
+                            heard,
+                            stable: true,
+                        };
+                        return Some((st, probe));
+                    }
+                }
+            } else {
+                held = Some((tree, at, heard));
+            }
+            self.watching(tokio::time::sleep(PAUSE)).await;
+        }
+    }
+
+    fn drew_and_went_quiet(&self, cfg: Config) -> bool {
+        let drew = self.during.iter().rev().find(|(_, input)| match input {
+            Input::WindowChanged => true,
+            Input::Frame {
+                changed_area_pt2, ..
+            } => *changed_area_pt2 > cfg.first_change_area,
+        });
+        drew.is_some_and(|(at, _)| self.now().saturating_sub(*at) >= cfg.quiet)
+    }
+}
+
+fn whole(tree: &RawTree) -> bool {
+    !tree.nodes.is_empty() && !tree.cut && tree.unread.is_none() && !tree.screen_off
+}
+
+fn paged(tree: &RawTree) -> bool {
+    tree.nodes.iter().any(|n| n.role == Role::WebView)
+}
+
+fn same_windows(a: &RawTree, b: &RawTree) -> bool {
+    a.windows
+        .iter()
+        .map(|w| w.id)
+        .eq(b.windows.iter().map(|w| w.id))
+}
+
+fn keyboard_due(before: &RawTree, now: &RawTree) -> bool {
+    use super::observe::{field_focused, keyboard_up};
+    match keyboard_up(now) {
+        true => keyboard_up(before) && field_focused(before) && !field_focused(now),
+        false => field_focused(now) && !field_focused(before),
+    }
+}

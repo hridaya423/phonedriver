@@ -104,11 +104,6 @@ impl Press {
         self.want
     }
 
-    /// The ref the tap was aimed at, which a read on the platform's own identity names back.
-    pub(super) fn aimed_at(&self) -> Ref {
-        self.r#ref
-    }
-
     /// What a reply calls a state of this control: `on`, `checked`.
     pub(super) fn state(&self, on: bool) -> &'static str {
         match (self.role, on) {

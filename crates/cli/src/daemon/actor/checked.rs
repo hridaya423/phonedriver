@@ -10,85 +10,8 @@
 //! dropped event, a screen that went off, an app that stopped answering, no presentation before the settle's own
 //! first-change window is over — prevents the early answer, and the ordinary settle then answers the call as it always
 //! has. Nothing is sent twice and no reply claims a state the device did not show.
-//!
-//! A settle that was asked for the early answer (`PHONEDRIVER_EARLY_SETTLE=1`) binds a tap to the one node its control
-//! is on the platform's own identity — the window and the id the newest tree of the screen the tap was aimed on gave
-//! that node — and may end on two reads after the first frame that agree on exactly this control's state and nothing
-//! else (`observe::one_control_only`).
 
 use super::*;
-
-/// The one node a tap's control is, on the platform's own identity: the window it stood in and the id the platform gave
-/// it there, taken from the newest tree of the screen the tap's aimed read showed, and the state the tap is to give it.
-/// Nothing of it is written to a reply or kept in the session, and it dies with the tap.
-pub(super) struct Native {
-    window: i32,
-    source: String,
-    want: bool,
-}
-
-impl Native {
-    /// The identity the newest tree gives the control `r` of the read a tap was aimed on, when that read names exactly
-    /// one node for it, in the app in front's own window, with the state the read shows. Anything less binds none, and
-    /// the tap is answered by the two reads it was answered by before this path existed.
-    pub(super) fn of(
-        s: &Session,
-        aimed: Option<&Rendered>,
-        tree: &RawTree,
-        r: Ref,
-        app: Option<&str>,
-        want: bool,
-    ) -> Option<Native> {
-        let (now, app) = (aimed?, app?);
-        let (source, window) = node_of(s, now, tree, r)?;
-        let own = tree
-            .windows
-            .iter()
-            .find(|w| w.id == window)
-            .and_then(|w| w.package.as_deref())?;
-        if own != app {
-            return None;
-        }
-        Some(Native {
-            window,
-            source: source.to_string(),
-            want,
-        })
-    }
-
-    /// The window the device is asked to check the node in.
-    pub(super) fn window(&self) -> i32 {
-        self.window
-    }
-
-    /// The platform's own id for the node.
-    pub(super) fn source(&self) -> &str {
-        self.source.as_str()
-    }
-
-    /// The state the tap is to give it, which the device's own check is asked about.
-    pub(super) fn wanted(&self) -> bool {
-        self.want
-    }
-}
-
-/// The node of `tree` that `r` was drawn from on the read `now` holds, as the platform's own id and the window the read
-/// put it in, when that one node can say the state the element shows: the table's own identity for the ref (`checked_node`)
-/// — never the raw tree matched against how the element looks, since a node's bounds are clipped to the screen and an
-/// element's name may be a child's — with the node's own state the state the element shows, and an id the whole raw tree
-/// gives to no other node. Anything else names none — a state read from pixels, a ref the screen has read past, an id two
-/// nodes share, a read the device cut short — and a tap from which no one node can be named is answered by the reads it
-/// was answered by before.
-fn node_of<'a>(s: &Session, now: &Rendered, tree: &'a RawTree, r: Ref) -> Option<(&'a str, i32)> {
-    let node = s.refs.checked_node(now, tree, r).ok()?;
-    let e = now.elements.get(now.index_of(r)?)?;
-    if !node.flags.contains(NodeFlags::CHECKABLE)
-        || node.flags.contains(NodeFlags::CHECKED) != e.state.contains(ElementState::CHECKED)
-    {
-        return None;
-    }
-    Some((node.source_id.as_deref()?, node.window))
-}
 
 /// A tap bound, before anything is sent, to the one control whose state it was asked to show: the state one tap gives
 /// it, and the app that was in front and the control's identity from the read the tap was aimed on.
@@ -535,7 +458,7 @@ impl Actor {
 mod tests {
     use phonedriver_core::geometry::Scale;
     use phonedriver_core::prune::prune;
-    use phonedriver_core::raw::{NodeFlags, RawNode, RawTree};
+    use phonedriver_core::raw::{NodeFlags, RawTree};
     use phonedriver_core::render::Header;
 
     use super::*;
@@ -571,20 +494,6 @@ mod tests {
     /// The screen `tree` shows, on a table no test reads back.
     fn render(tree: &RawTree) -> Rendered {
         read_on(&mut Session::default(), tree)
-    }
-
-    /// The node of `tree` drawn with `label`, for a test to take its identity or give it another.
-    fn node_drawn<'a>(tree: &'a mut RawTree, label: &str) -> &'a mut RawNode {
-        tree.nodes
-            .iter_mut()
-            .find(|n| n.label.as_deref() == Some(label))
-            .unwrap_or_else(|| panic!("no node reads {label:?}"))
-    }
-
-    /// The identity a tap on the control `label` is bound to, out of the read `now` of `tree` on `s`.
-    fn bound(s: &Session, now: &Rendered, tree: &RawTree, label: &str) -> Native {
-        Native::of(s, Some(now), tree, named(now, label).r#ref, Some(APP), true)
-            .unwrap_or_else(|| panic!("the read names no one node for {label:?}"))
     }
 
     /// The same screen with the off switch flipped, as the app reports its own state.
@@ -711,111 +620,5 @@ mod tests {
             .unwrap();
         moved.elements[at].bounds.y += 120.0;
         assert_eq!(to.witnessed(Some(&moved)), None, "the ref is another row");
-    }
-
-    /// A native switch a tap is aimed at, on a tree that carries the platform's own ids, is bound to the one node the
-    /// read drew it from: the window the read put it in and the id the platform gave it there. A check box is bound the
-    /// same way, and the state the tap is for is no part of the identity. A tree that gives the control no id of its own
-    /// names none at all.
-    #[test]
-    fn a_tap_on_a_native_switch_is_bound_to_the_one_node_the_read_drew_it_from() {
-        let tree = tree();
-        let mut s = Session::default();
-        let before = read_on(&mut s, &tree);
-        let switch = bound(&s, &before, &tree, "Airplane mode");
-        assert_eq!(switch.window(), 41);
-        assert_eq!(switch.source(), "-4294967255");
-        assert!(switch.wanted(), "one tap turns it on");
-        assert_eq!(
-            bound(&s, &before, &tree, "Accept terms").source(),
-            "-4294967254"
-        );
-        let on = flipped(&tree);
-        let after = read_on(&mut s, &on);
-        assert_eq!(
-            bound(&s, &after, &on, "Airplane mode").source(),
-            switch.source(),
-            "the state a tap gives it is no part of the identity"
-        );
-        let mut anonymous = tree.clone();
-        node_drawn(&mut anonymous, "Airplane mode").source_id = None;
-        let mut fresh = Session::default();
-        let unnamed = read_on(&mut fresh, &anonymous);
-        let aimed = named(&unnamed, "Airplane mode").r#ref;
-        assert!(
-            Native::of(&fresh, Some(&unnamed), &anonymous, aimed, Some(APP), true).is_none(),
-            "an id the platform never gave names no node"
-        );
-    }
-
-    /// An id two nodes of one window share names neither: the identity has to name one node, so a tap on a control whose
-    /// id another node carries binds nothing.
-    #[test]
-    fn an_id_two_nodes_share_names_no_node() {
-        let tree = tree();
-        let mut s = Session::default();
-        let before = read_on(&mut s, &tree);
-        let switch = bound(&s, &before, &tree, "Airplane mode");
-        let mut twice = flipped(&tree);
-        node_drawn(&mut twice, "Accept terms").source_id = Some(switch.source().into());
-        let after = read_on(&mut s, &twice);
-        let aimed = named(&after, "Airplane mode").r#ref;
-        assert!(
-            Native::of(&s, Some(&after), &twice, aimed, Some(APP), true).is_none(),
-            "an id two nodes share binds no tap"
-        );
-    }
-
-    /// The window is part of the identity: a control whose own window belongs to another app is no control of the app
-    /// the tap was aimed in, and the same node on the app that owns the window is bound.
-    #[test]
-    fn the_window_is_part_of_the_identity() {
-        let tree = tree();
-        let mut s = Session::default();
-        let before = read_on(&mut s, &tree);
-        let aimed = named(&before, "Airplane mode").r#ref;
-        let mut settings = tree.clone();
-        settings.windows[0].package = Some("com.android.settings".into());
-        assert!(
-            Native::of(&s, Some(&before), &settings, aimed, Some(APP), true).is_none(),
-            "the control's window is another app's"
-        );
-        assert!(
-            Native::of(
-                &s,
-                Some(&before),
-                &settings,
-                aimed,
-                Some("com.android.settings"),
-                true
-            )
-            .is_some(),
-            "the same node, on the app that owns the window"
-        );
-    }
-
-    /// A ref the session's read has past names no node: the app dropped the control from its tree, so no read here
-    /// holds the ref, and a tap aimed at the screen before it binds nothing.
-    #[test]
-    fn a_ref_the_read_has_past_binds_nothing() {
-        let tree = tree();
-        let mut s = Session::default();
-        let before = read_on(&mut s, &tree);
-        let aimed = named(&before, "Airplane mode").r#ref;
-        let mut without = tree.clone();
-        node_drawn(&mut without, "Airplane mode").flags = NodeFlags::empty();
-        let after = read_on(&mut s, &without);
-        assert!(
-            !after.elements.iter().any(|e| e.r#ref == aimed),
-            "the read does not draw the ref"
-        );
-        assert!(
-            Native::of(&s, Some(&before), &without, aimed, Some(APP), true).is_none(),
-            "the session's newest read names no window for the ref"
-        );
-        assert!(
-            Native::of(&s, Some(&after), &without, aimed, Some(APP), true).is_none(),
-            "the read this tap would be answered from does not draw it"
-        );
     }
 }

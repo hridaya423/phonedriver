@@ -4,6 +4,7 @@ use super::pick::{WHEEL_STOP_WAIT, Want, eased, shows as picker_shows, wheels_sh
 use super::*;
 use crate::daemon::check;
 use crate::wire::{FieldResult, SetField, SetStop};
+use phonedriver_core::device::FillField;
 use phonedriver_core::personas::{self, Persona};
 
 const DEAD_ZONE: f32 = 12.0;
@@ -304,6 +305,35 @@ fn read_back_on(
     Ok(check::read(now, i, asked).ok().and_then(|r| r.value))
 }
 
+/// One field of a `set` that one agent request can write: the node it was read as, the text for it, and the name a
+/// reply calls it by.
+struct Writable {
+    field: FillField,
+    label: String,
+    r#ref: Ref,
+}
+
+/// What the one request and its read wrote of a `set`'s leading fields: their results, the refs they were written at,
+/// and the action the reply is made from.
+struct Written {
+    done: Vec<FieldResult>,
+    refs: Vec<Ref>,
+    last: ActionResult,
+}
+
+/// Whether a window of `tree` is drawn over `e`, as the device refuses a field the keyboard, a dialog or the shade is
+/// over: one with a higher layer that meets it, in a tree read as the screen `e` was read on (decision D1357).
+fn covered_field(s: &Session, tree: &RawTree, e: &Element) -> bool {
+    let own = s.refs.window_of(e.r#ref);
+    let layer = own.and_then(|id| tree.windows.iter().find(|w| w.id == id).map(|w| w.layer));
+    let Some((own, layer)) = own.zip(layer) else {
+        return true;
+    };
+    tree.windows
+        .iter()
+        .any(|w| w.id != own && w.layer > layer && w.bounds.clip(e.bounds).is_some())
+}
+
 impl Actor {
     pub(super) async fn set(
         &mut self,
@@ -340,7 +370,16 @@ impl Actor {
         // and not one each.
         let settled_before = self.unobserved;
         let prove = fields.len() > 1 && proving_toggles();
-        for (i, f) in fields.iter().enumerate() {
+        let mut first = 0;
+        if let Some(written) =
+            Box::pin(self.fill_run(s, &p, &fields, &called, &orders, &mut seen)).await?
+        {
+            first = written.done.len();
+            done.extend(written.done);
+            set_refs.extend(written.refs);
+            last = Some(written.last);
+        }
+        for (i, f) in fields.iter().enumerate().skip(first) {
             let attempt = match self.may_go_on() {
                 Ok(()) => {
                     Box::pin(self.set_field(s, &p, f, called[i].clone(), seen.take(), prove)).await
@@ -486,6 +525,181 @@ impl Actor {
         let now = self.fresh(s).await;
         self.lap("set_read", t);
         now
+    }
+
+    /// Writes the leading run of native text fields of a `set` in one agent request, and checks every one of them on
+    /// the screen that request is settled with: a field set one by one costs a read, a tap, a wait for focus, a write
+    /// and a settle of its own. `None` says nothing was written and nothing was sent, and `seen` is left holding the
+    /// read this call made — a field the agent refuses, or whose text does not read back, is set the way it always has,
+    /// as is every field after it (decision D1357).
+    async fn fill_run(
+        &mut self,
+        s: &mut Session,
+        p: &ActParams,
+        fields: &[SetField],
+        called: &[String],
+        orders: &Standing,
+        seen: &mut Option<Rendered>,
+    ) -> Result<Option<Written>, Error> {
+        if fields.len() < 2 || !orders.orders.is_empty() || p.secret_field_only {
+            return Ok(None);
+        }
+        let plan = match seen.take() {
+            Some(now) => now,
+            None => self.set_read(s).await?,
+        };
+        let Some(tree) = self.read_tree() else {
+            *seen = Some(plan);
+            return Ok(None);
+        };
+        let Some((app, run)) = self.writable(s, p, &plan, &tree, fields, called) else {
+            *seen = Some(plan);
+            return Ok(None);
+        };
+        // The guards a `type` keeps for one field, kept for the run: the screen is awake and unlocked, nothing outside
+        // the aim took it since the read, and the aim is the one the device's own request is checked against. A guard
+        // that refuses here wrote nothing, so the fields go the way they always have, which is where that refusal is
+        // worded. The approval guard was asked before the run was taken (`writable`), and the app scope is the
+        // device's own (`fill`).
+        if self.may_go_on().is_err()
+            || self.prepare(&p.action).await.is_err()
+            || self.still_aimed(s, &[], None, false).await.is_err()
+        {
+            *seen = Some(plan);
+            return Ok(None);
+        }
+        let writing: Vec<FillField> = run.iter().map(|w| w.field.clone()).collect();
+        let started = self.begin_action();
+        let device = self.device()?;
+        // A device that cannot write a node where it is, or whose request failed, has written nothing this call can
+        // rely on: every field is set the way it always has, which is also where that reason is worded.
+        let Ok(filled) = self.watching(device.fill(&app, &writing)).await else {
+            *seen = Some(plan);
+            return Ok(None);
+        };
+        if filled.set == 0 {
+            *seen = Some(plan);
+            return Ok(None);
+        }
+        let mut cfg = Config::action();
+        if let Some(t) = p.timeout_ms {
+            cfg.timeout = Duration::from_millis(t);
+        }
+        if let Some(t) = p.expect_change_ms {
+            cfg.expect_change = Some(Duration::from_millis(t));
+        } else if self.cold_until.is_some_and(|t| self.now() < t) {
+            cfg.expect_change = Some(COLD_CHANGE_WAIT);
+        }
+        self.before = Some(tree);
+        let last = Box::pin(self.finish(s, true, cfg, started, String::new(), None, None)).await?;
+        let shown = s.last.as_ref().ok_or_else(unreachable_state)?;
+        let mut done = Vec::new();
+        let mut refs = Vec::new();
+        for (w, f) in run.iter().zip(fields).take(filled.set) {
+            let verify = Verify {
+                field: Some(w.r#ref),
+                expect: Expect::Exactly(f.value.clone()),
+                secure: false,
+                mode: None,
+                submitted: false,
+                app: Some(app.0.clone()),
+            };
+            if verify.check(shown, false) != Verdict::Landed {
+                break;
+            }
+            let held = verify.view(shown).value.unwrap_or_default();
+            done.push(FieldResult {
+                field: w.label.clone(),
+                shows: shows(&held),
+                already: false,
+                dismissed: Vec::new(),
+            });
+            refs.push(w.r#ref);
+        }
+        Ok(Some(Written { done, refs, last }))
+    }
+
+    /// The longest leading run of `fields` that one request can write on the screen `now`, read as `tree` in `app`:
+    /// each is a native text field of the app in front, enabled, not a password, not a search field, not in a web page,
+    /// clear of any window drawn over it, with its own identity in the read, holding something other than its value
+    /// already, and none of them would make the approval guard ask (decisions D27, D1328, D1357). Fewer than two is no
+    /// run.
+    fn writable(
+        &self,
+        s: &Session,
+        p: &ActParams,
+        now: &Rendered,
+        tree: &RawTree,
+        fields: &[SetField],
+        called: &[String],
+    ) -> Option<(AppId, Vec<Writable>)> {
+        let app = AppId(now.header.app.as_ref()?.id.clone());
+        let mut run = Vec::new();
+        for (f, label) in fields.iter().zip(called) {
+            match self.writable_field(s, p, now, tree, f, label) {
+                Some(w) => run.push(w),
+                None => break,
+            }
+        }
+        (run.len() > 1).then_some((app, run))
+    }
+
+    fn writable_field(
+        &self,
+        s: &Session,
+        p: &ActParams,
+        now: &Rendered,
+        tree: &RawTree,
+        f: &SetField,
+        label: &str,
+    ) -> Option<Writable> {
+        if f.secret {
+            return None;
+        }
+        let found = match s.resolve_read(&f.field, now) {
+            Err(Error::Ambiguous { .. }) => s.resolve_field(&f.field, now),
+            other => other,
+        };
+        let element = found.ok()?.element?;
+        let Way::Text(e) = self.way(s, now, element, &f.value, label).ok()? else {
+            return None;
+        };
+        if !e.state.contains(ElementState::ENABLED)
+            || is_secure(&e)
+            || e.role == Role::SearchField
+            || e.value_read().unwrap_or_default() == f.value
+            || !takes_text(Some(now), Some(e.r#ref))
+            || covered_field(s, tree, &e)
+        {
+            return None;
+        }
+        if p.approval != Some(Approval::Autonomous) {
+            let i = now.index_of(e.r#ref)?;
+            if guard::receiver(now, &e, &p.ask).is_some()
+                || guard::lying_over(now, i, e.bounds.center(), &p.ask).is_some()
+            {
+                return None;
+            }
+        }
+        let node = s.refs.checked_node(now, tree, e.r#ref).ok()?.clone();
+        Some(Writable {
+            field: FillField {
+                node,
+                text: f.value.clone(),
+                sensitive: false,
+            },
+            label: label.to_string(),
+            r#ref: e.r#ref,
+        })
+    }
+
+    /// The tree this call's last read drew, when no window event has been heard since it began: a tree read before a
+    /// window changed is no tree to name a node in (decisions D635, D640).
+    fn read_tree(&self) -> Option<RawTree> {
+        let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.as_ref()
+            .and_then(|seen| seen.held(self.windows_heard))
+            .cloned()
     }
 
     async fn set_field(
@@ -1294,6 +1508,7 @@ impl Actor {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn set_picker(
         &mut self,
         s: &mut Session,

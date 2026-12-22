@@ -352,28 +352,38 @@ final class Accessibility {
         return out.put("x", before != leftward ? place.left : place.right).put("top", place.top).put("bottom", place.bottom);
     }
 
-    // Decision D1328: the platform's own long click, asked of the one node a caller named by its identity, instead of a
-    // finger held on the glass. The tree the caller read is not what the action is asked of: the walk below is live,
-    // every check runs on that node itself, and the action is asked once. A refusal is a reply, never a fallback to a
-    // touch or a second attempt.
-    private static final int LONG_CLICK_NODES = 10000;
+    // Decision D1328: a node action asked of the one node a caller named by its identity, instead of a finger on the
+    // glass. The tree the caller read is not what the action is asked of: the walk below is live, every check runs on
+    // that node itself, and the action is asked once. A refusal is a reply, never a fallback to a touch or a second
+    // attempt. Decision D1357: `fill` asks it of each of several fields, so a form is written without focusing any of
+    // them and without a tap between.
+    private static final int NAMED_NODES = 10000;
+
+    /** The node a request named, or the first check it failed; one of the two is null. */
+    private static final class Named {
+        final AccessibilityNodeInfo node;
+        final String refused;
+
+        Named(AccessibilityNodeInfo node, String refused) {
+            this.node = node;
+            this.refused = refused;
+        }
+    }
 
     /**
-     * Asks {@code ACTION_LONG_CLICK} of the one node of window {@code window} whose own identity is {@code node}, in
-     * {@code package}: {@code {dispatched: bool}} once the platform was asked, and {@code {refused: why}} with nothing
-     * sent for each check that failed first.
+     * The one node of window {@code window} whose own identity is {@code node}, on a walk of that window taken now: in
+     * {@code package}, with the class and the area it was read at, visible to the user, enabled, with an area, clear of
+     * any window drawn over it, and offering {@code offered}.
      */
-    static JSONObject longClick(JSONObject q) throws Exception {
-        JSONObject r = new JSONObject();
+    private static Named named(JSONObject q, List<AccessibilityWindowInfo> windows, int offered) throws Exception {
+        if (sourceNodeId == null) {
+            return new Named(null, "identity");
+        }
         long node = Long.parseLong(q.getString("node"));
         int window = q.getInt("window");
         String pkg = q.getString("package");
         String cls = q.getString("class");
         JSONArray area = q.getJSONArray("area");
-        if (sourceNodeId == null) {
-            return r.put("refused", "identity");
-        }
-        List<AccessibilityWindowInfo> windows = displayWindows();
         AccessibilityWindowInfo aimed = null;
         for (AccessibilityWindowInfo w : windows) {
             if (w.getId() == window) {
@@ -383,28 +393,28 @@ final class Accessibility {
         }
         AccessibilityNodeInfo root = aimed == null ? null : aimed.getRoot();
         if (root == null) {
-            return r.put("refused", "window");
+            return new Named(null, "window");
         }
         if (root.getPackageName() == null || !pkg.contentEquals(root.getPackageName())) {
-            return r.put("refused", "package");
+            return new Named(null, "package");
         }
         java.util.ArrayDeque<AccessibilityNodeInfo> queue = new java.util.ArrayDeque<>();
         queue.add(root);
         AccessibilityNodeInfo found = null;
         for (int seen = 0; !queue.isEmpty(); seen++) {
-            if (seen >= LONG_CLICK_NODES) {
-                return r.put("refused", "limit");
+            if (seen >= NAMED_NODES) {
+                return new Named(null, "limit");
             }
             AccessibilityNodeInfo n = queue.poll();
             Long id = identity(n);
             if (id == null) {
-                return r.put("refused", "identity");
+                return new Named(null, "identity");
             }
             if (id == node) {
                 // Two nodes with one identity on the screen: which one the caller meant cannot be told, and asking
                 // either would be a guess. A read's `n` stays one node only while the platform keeps the view alive.
                 if (found != null) {
-                    return r.put("refused", "ambiguous");
+                    return new Named(null, "ambiguous");
                 }
                 found = n;
             }
@@ -422,41 +432,86 @@ final class Accessibility {
             }
         }
         if (found == null) {
-            return r.put("refused", "none");
+            return new Named(null, "none");
         }
         if (found.getWindowId() != window) {
-            return r.put("refused", "window");
+            return new Named(null, "window");
         }
         CharSequence owner = found.getPackageName();
         if (owner == null || !pkg.contentEquals(owner)) {
-            return r.put("refused", "package");
+            return new Named(null, "package");
         }
         CharSequence kind = found.getClassName();
         if (kind == null || !cls.contentEquals(kind)) {
-            return r.put("refused", "class");
+            return new Named(null, "class");
         }
         if (!found.isVisibleToUser()) {
-            return r.put("refused", "hidden");
+            return new Named(null, "hidden");
         }
         if (!found.isEnabled()) {
-            return r.put("refused", "disabled");
+            return new Named(null, "disabled");
         }
         Rect b = new Rect();
         found.getBoundsInScreen(b);
         if (!sameArea(b, area, density())) {
-            return r.put("refused", b.width() <= 0 || b.height() <= 0 ? "area" : "moved");
+            return new Named(null, b.width() <= 0 || b.height() <= 0 ? "area" : "moved");
         }
         if (covered(windows, window, b)) {
-            return r.put("refused", "covered");
+            return new Named(null, "covered");
         }
-        boolean offered = false;
         for (AccessibilityNodeInfo.AccessibilityAction a : found.getActionList()) {
-            offered |= a.getId() == AccessibilityNodeInfo.ACTION_LONG_CLICK;
+            if (a.getId() == offered) {
+                return new Named(found, null);
+            }
         }
-        if (!offered) {
-            return r.put("refused", "unsupported");
+        return new Named(null, "unsupported");
+    }
+
+    /**
+     * Asks {@code ACTION_LONG_CLICK} of the one node of window {@code window} whose own identity is {@code node}, in
+     * {@code package}: {@code {dispatched: bool}} once the platform was asked, and {@code {refused: why}} with nothing
+     * sent for each check that failed first.
+     */
+    static JSONObject longClick(JSONObject q) throws Exception {
+        JSONObject r = new JSONObject();
+        Named n = named(q, displayWindows(), AccessibilityNodeInfo.ACTION_LONG_CLICK);
+        if (n.refused != null) {
+            return r.put("refused", n.refused);
         }
-        return r.put("dispatched", found.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK));
+        return r.put("dispatched", n.node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK));
+    }
+
+    /**
+     * Writes each of {@code fields} with {@code ACTION_SET_TEXT}, in the order given, without focusing any of them:
+     * {@code {set: n}} when the first {@code n} were written, or {@code {set: n, refused: why}} where the field after
+     * them was gone, ambiguous, of another window or app, moved, hidden, disabled, covered, not offering a set, not
+     * editable, or answered the action with false. Nothing is retried and nothing falls back to a touch.
+     */
+    static JSONObject fill(JSONObject q) throws Exception {
+        JSONObject r = new JSONObject();
+        JSONArray fields = q.getJSONArray("fields");
+        List<AccessibilityWindowInfo> windows = displayWindows();
+        for (int i = 0; i < fields.length(); i++) {
+            JSONObject f = fields.getJSONObject(i);
+            Named n = named(f, windows, AccessibilityNodeInfo.ACTION_SET_TEXT);
+            // Text a person must not see: this op never writes it, so it is refused rather than set here (D16).
+            if (n.refused == null && (f.optBoolean("sensitive") || n.node.isPassword())) {
+                return r.put("set", i).put("refused", "sensitive");
+            }
+            if (n.refused != null) {
+                return r.put("set", i).put("refused", n.refused);
+            }
+            if (!n.node.isEditable()) {
+                return r.put("set", i).put("refused", "uneditable");
+            }
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    f.getString("text"));
+            if (!n.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                return r.put("set", i).put("refused", "declined");
+            }
+        }
+        return r.put("set", fields.length());
     }
 
     private static Long identity(AccessibilityNodeInfo n) {

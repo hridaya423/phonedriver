@@ -15,27 +15,9 @@ impl Actor {
         via: Option<&'static str>,
         verify: Option<Verify>,
     ) -> Result<ActionResult, Error> {
-        let (r, _) = self
-            .finish_early(s, settle, cfg, started, summary, via, verify, None)
-            .await?;
-        Ok(r)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn finish_early(
-        &mut self,
-        s: &mut Session,
-        settle: bool,
-        cfg: Config,
-        started: Duration,
-        summary: String,
-        via: Option<&'static str>,
-        verify: Option<Verify>,
-        early: Option<&super::checked::Native>,
-    ) -> Result<(ActionResult, bool), Error> {
         if !settle {
             self.unobserved = Some(started);
-            return Ok((delivered(s, summary, via), false));
+            return Ok(delivered(s, summary, via));
         }
         self.unobserved = None;
         let device = self.device()?;
@@ -58,33 +40,33 @@ impl Actor {
         };
         let next = self.ready.take().filter(|_| verify.is_none() && frames);
         self.shadow.offered(next.is_some(), why_not);
+        let before = self.before.take().filter(|_| verify.is_none());
         let said = summary.clone();
         let observed = {
             let observe = Box::pin(async {
-                let ready = next
-                    .as_ref()
-                    .map(|(next, arrives)| (&mut *s, next, *arrives));
-                let (st, probe, stalled) =
-                    self.settle_probing(cfg, started, true, ready, early).await;
+                let seen = match before {
+                    Some(before) => {
+                        let next = next.as_ref().map(|(next, _)| next);
+                        Box::pin(self.content(s, &before, next, cfg, started)).await
+                    }
+                    None => None,
+                };
+                let from_content = seen.is_some();
+                let (st, probe, stalled) = match seen {
+                    Some((st, probe)) => (st, Some(probe), false),
+                    None => {
+                        let ready = next
+                            .as_ref()
+                            .map(|(next, arrives)| (&mut *s, next, *arrives));
+                        self.settle_probing(cfg, started, true, ready).await
+                    }
+                };
                 self.lap("settle", t);
                 if follows {
                     device.landed().await?;
                 }
                 if stalled {
                     return Err(self.read_interrupted(s, started));
-                }
-                let early = early.is_some()
-                    && matches!(
-                        st,
-                        State::Done {
-                            settled: false,
-                            changed: true,
-                            ..
-                        }
-                    )
-                    && probe.as_ref().is_some_and(|p| p.stable);
-                if early {
-                    self.lap("early_reply", Instant::now());
                 }
                 let next = next.as_ref().map(|(next, _)| next);
                 self.report(
@@ -98,7 +80,7 @@ impl Actor {
                     Some((started, cfg.timeout)),
                 )
                 .await
-                .map(|r| (r, early))
+                .inspect(|_| s.unsure |= from_content)
             });
             tokio::select! {
                 biased;
@@ -119,7 +101,7 @@ impl Actor {
             };
             self.stuck = Some(heard.clone());
             result.crashed = Some(heard);
-            Ok((result, false))
+            Ok(result)
         })
     }
 
@@ -589,7 +571,7 @@ fn in_a_sheet(screen: Option<&Rendered>) -> bool {
     })
 }
 
-fn shows_a_change(prev: &Rendered, now: &Rendered) -> bool {
+pub(super) fn shows_a_change(prev: &Rendered, now: &Rendered) -> bool {
     match diff(prev, now) {
         DiffOrFull::Full => true,
         DiffOrFull::Diff(changes) => !changes.is_empty(),

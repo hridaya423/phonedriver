@@ -49,7 +49,10 @@ impl DeviceSource for Sources {
         let mut out = Vec::new();
         let mut first_error = None;
         let mut answered = false;
-        for (_, source) in &self.0 {
+        for (prefix, source) in &self.0 {
+            if matches!(asked, Asked::Kind(kind) if kind != *prefix) {
+                continue;
+            }
             match source.list_asking(refused, asked).await {
                 Ok(list) => {
                     answered = true;

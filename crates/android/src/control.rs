@@ -94,7 +94,7 @@ impl Control {
                 }
             }
             waiting.lock().unwrap_or_else(|e| e.into_inner()).take();
-            heard.send_modify(|f| f.watch(false));
+            heard.send_modify(|f| f.watch(false, Duration::ZERO));
             let _ = events.send(DeviceEvent::Gone);
         });
         Control {

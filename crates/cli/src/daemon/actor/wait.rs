@@ -1442,9 +1442,7 @@ impl Actor {
                 sig = next_signal(&mut self.live) => Some(sig),
                 () = tokio::time::sleep_until(owed_at), if owed.is_some() => None,
             };
-            let Some(sig) = heard else {
-                return None;
-            };
+            let sig = heard?;
             if matches!(sig, Signal::Gone) {
                 self.absorb(sig, self.now());
                 return None;

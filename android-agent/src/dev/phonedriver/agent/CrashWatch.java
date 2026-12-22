@@ -33,6 +33,8 @@ final class CrashWatch {
     private static volatile boolean known;
     private static volatile boolean live;
     private static volatile long heardAt;
+    /** Uptime at which this agent's controller became the one Android calls, and has been since. */
+    private static volatile long liveSince;
     private static volatile long slowestNs;
     private static String ours;
     private static boolean released;
@@ -145,6 +147,9 @@ final class CrashWatch {
 
     private static JSONObject state() {
         JSONObject state = Json.put(Json.put(new JSONObject(), "ev", "fault_watch"), "live", live);
+        // How long this agent has held the controller without a break: a host that hears of it only now still knows
+        // the call it is judging was watched from before it began.
+        Json.put(state, "live_ms", live ? SystemClock.uptimeMillis() - liveSince : 0);
         // The longest a call Android waited on has been held here.
         return Json.put(state, "slowest_us", slowestNs / 1_000);
     }
@@ -285,6 +290,9 @@ final class CrashWatch {
 
     /** Sent even when nothing changed: the host counts each as proof that nothing has been missed up to it. */
     private static void set(boolean now) {
+        if (now && !live) {
+            liveSince = SystemClock.uptimeMillis();
+        }
         live = now;
         known = true;
         send(state());

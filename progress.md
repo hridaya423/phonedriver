@@ -15914,3 +15914,14 @@ Across matched blocks, ten timed taps per build gave a median 2,188.82 ms before
 Took the proven parts of the speed work and left out the rest: 18 files, 121 lines added and 1,903 removed against the state before. The whole of it, experiments included, stays on the local branch `backup/speed-2026-12-22`.
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
+
+## 2026-12-22, replies from content, one-request forms (D1356 to D1359)
+
+On top of the clean base (D1355): the content reply, launch polling, chained taps, `fill`, the lookup that asks adb alone, the crash watch's `live_ms`, and three phases (`confirm`, `after_the_press`, `await_toggle`) in the trace. The numbers against `main` are in D1356 and D1357; the raw calls are in `.context/boom/run-183310.jsonl` and `run-183634.jsonl`, made with `ab.sh` and scored with `score.py` there.
+
+**Proof on win-pc.** `cargo test --locked -p phonedriver -p phonedriver-core -p phonedriver-android --no-fail-fast`: 176, 529, 90, 72 and 3 passed, 0 failed. `cargo clippy --locked` on the same three crates, `--all-targets -- -D warnings`: exit 0. Breaks B10 (secrets) and B7 (guard) each failed their check.
+
+**Found on the way.** The first `fill` never ran on a device: the request left out the app of each field, and the host set the fields the old way without saying so. The first lookup listed "for the phone in use", which hides every other phone, so a second one went unseen; a test caught it. An emulator that has run for two hours under load slows down 2 to 5 times and died once: restart it before a comparison and read the host's CPU beside each call.
+
+**Not done.** No physical phone has run this. It was not built on macOS (the mini has 3.5 GB free). `type` with its check still waits for the settle. On a physical phone the crash log is still read after a new screen (68 ms, median). Chained taps are no faster. Turning animations off took new screens from 697 to 478 ms in one round and is only allowed on emulators.
+

@@ -21,6 +21,8 @@ mod checked_tap;
 mod checkpoint;
 #[path = "cli.rs"]
 mod cli;
+#[path = "content_reply.rs"]
+mod content_reply;
 #[path = "coverage.rs"]
 mod coverage;
 #[path = "cut_values.rs"]

@@ -13024,3 +13024,53 @@ The isolated agent remembered only the last window and node that emitted a state
 Owner: keep the switch experiments that proved themselves and remove those that did not. Removed: the check of one node on the device (D1340), the event cue that started the first read (D1345), the frame consumer beside a pending read (D1346), the compositor frame as a cue (D1347, D1348) and the single walk with a refresh (D1349, D1352 to D1354). None had a paired run that showed a gain: D1353's pooled median went from 2,189 to 2,219 ms. Kept: the branch fetch (D1341), the early reply (D1342), the bounded read (D1343), the fresh walk for the next target (D1344) and `until: {checked}` (D1338), which reads the tree twice again.
 
 The runs behind those entries used an emulator whose unchanged `main` drifted from 342 to 2,497 ms a tap in one day. No number in them compares two builds unless both ran in the same session.
+
+## D1356. An Android reply waits for the screen's content, not for quiet pixels (2026-12-22, ends D1342)
+
+**Found.** 116 taps on the owner's phone with 0.2.1 had a median of 1,435 ms. The settle took 615 ms of it and the reads until two agreed 320 ms; the input itself took 17 ms. The settle waits for 250 ms without a changed frame, so a ripple, a sliding thumb or a late video packet each start it again long after the screen says what the caller asked. Recordings of the tree beside the frames on an API 37 emulator show the tree final while the animation still runs.
+
+**Choice.** Read the tree before the input and from the moment it is sent, and answer once it has changed and held still. The holds are in `content.rs` with what was seen for each. Settings' `Internet` shows a scanning bar for as long as it is open and lists its rows 1.3 s after the tap, so a loading screen is held for 1 s. Clock's `Add city` was whole at 160 ms and its keyboard came at 324 ms, so a field that took focus is given time for one. Everything the tree cannot answer goes to the settle as before, with the frames and events heard meanwhile. The rule is on for every Android device: `PHONEDRIVER_EARLY_SETTLE` and the check of one switch (D1342) are gone, because the rule covers every tap.
+
+**Chained taps.** A tap with a next target is done when that target is placed and can take a tap, or goes to the settle after 400 ms without it. The first build answered on any still screen: a chain in Settings then failed with `no element matches "Network & internet"`.
+
+**Launches.** On Android the reads that wait for an app's first screen come 20 ms apart instead of 100.
+
+**`until` is not in the tool list.** `tap` still takes `until` (D1338), but an ordinary tap on a switch now answers as soon, and the parameter's schema put the list over its budget of 6,450 bytes.
+
+**Rejected.** Comparing trees without their bounds: scored on the recordings it saved almost nothing.
+
+**The follow time starts at the first change.** Counted from the input, 1.5 s threw away pages that were whole: an app busy with its next page kept the first read of it waiting 1.1 s, and the settle then began again. The simulated phone cannot show this (a stalled read returns the screen from before the stall), so only the emulator runs cover it.
+
+**Measured** against `main` (167bd35d) on Pixel_API_37 with animations on, six rounds taking turns, on a PC shared with other work. Medians of the calls that began with the host under 45% CPU: a tap in place 353 to 184 ms (12 and 18 calls), back 831 to 439 (10 and 15), a new screen 1,046 to 742 (18 and 20), a launch 1,228 to 1,124 (22 and 24), four chained taps 3,676 to 3,606 (3 and 5). On a freshly started emulator with a quieter host, two rounds gave 348 to 173, 818 to 376, 1,045 to 552, 1,455 to 804 and 4,053 to 3,358. Under load a new screen, back and a launch are no faster than `main`: the time is the app's, whose main thread answers the first read of its new page after 0.4 to 1.1 s. `main` failed the chain in 2 of its 6 tries by going on before the page was back; this build failed none of 6. No reply missed anything the screen showed a second later.
+
+**Limits.** No physical phone has run it. A page that adds rows after holding still for 100 ms, without saying that it is loading, is answered without them; the next call's read shows them. iOS is unchanged.
+
+## D1357. `set` writes a run of native text fields in one request (2026-12-22)
+
+**Found.** Three fields of a new contact took 3.1 s: each cost a read, a tap, a wait for focus, a write and a settle.
+
+**Choice.** The leading run of two or more native text fields goes to the agent as one `fill` request. The agent finds each node by the identity it was read with, checks that it is enabled, takes text and is not covered, and sets its text. The host then reads the screen once and checks every field against its value. The first one that is refused or does not read back, and every one after it, is set as before. The value set is always the whole value, so setting a field twice is the same as setting it once.
+
+**What never goes this way.** A field given with `secret`, a password field (refused by the host and again by the agent), a search field, a field in a web page, and any field the approval guard would ask about. The app scope and a stop apply to `fill` as to a tap.
+
+**Measured** in the same runs as D1356: three fields of a new contact in Contacts, a median of 2,933 to 514 ms over six tries each, every value read back.
+
+**Limits.** A field written this way gets no touch and need not take focus, so an app that acts on focus or on single key presses sees only the text change. An older agent refuses the request and the fields are set as before.
+
+## D1358. While one Android phone is alone, a call that names no device asks only adb (2026-12-22)
+
+**Found.** Every call without a device listed every source: `simctl` took 70 ms on a Mac and the iPhone listing 2 s on Windows.
+
+**Choice.** When all sources were asked and one Android device was the only one of any kind, the next 30 s of such calls ask adb alone for every Android device, and take that one if it is still the only one. A second Android device makes the call ambiguous at once.
+
+**Rejected.** Resolving among the devices calls have gone to: that set belongs to the daemon, so one session's call could silently land on a phone another session was driving.
+
+**Limits.** A Simulator or iPhone connected beside the phone is noticed up to 30 s later; until then the call goes on with the phone it was going to.
+
+## D1359. The crash watch says how long it has been live (2026-12-22, amends D682)
+
+**Found.** The host counted the watch from the moment it heard of it, so the first calls after a connection read the device's log although the watch had covered them.
+
+**Choice.** The agent sends `live_ms`, how long its controller has been in place without a break, and coverage starts there. A break the host heard of still ends coverage, whatever the agent claims.
+
+**Limits.** It saves nothing on a physical phone, where the watch does not run and the log is still read.

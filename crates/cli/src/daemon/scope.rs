@@ -9,9 +9,9 @@ use async_trait::async_trait;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
-    DeviceScreen, FieldWindow, FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest,
-    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Url,
-    WebPage,
+    DeviceScreen, FieldWindow, FillField, Filled, FrameRef, Gesture, Image, Installed, Key,
+    LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest,
+    Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
@@ -356,6 +356,10 @@ impl DeviceInput for ScopedDevice {
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
         self.clear("typing").await?;
         self.inner.set_field(app, field, t).await
+    }
+    async fn fill(&self, app: &AppId, fields: &[FillField]) -> Result<Filled> {
+        self.clear("typing").await?;
+        self.inner.fill(app, fields).await
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if matches!(op, ClipboardOp::Get) {

@@ -368,6 +368,7 @@ pub fn spawn(
         bars_touched: false,
         web_pages_waited: HashSet::new(),
         moving_before: false,
+        before: None,
         action_began: None,
         drew: false,
         drawn_ms: None,
@@ -495,6 +496,8 @@ struct Actor {
     moved_idle_at: Option<Duration>,
     /// Whether that came within a quiet window of this action's start (decision D260).
     moving_before: bool,
+    /// The screen before the action's input, when its reply may be made from the content alone (`content.rs`).
+    before: Option<RawTree>,
     /// When the last action began. A frame the device showed before then is not news to anything that reads frames
     /// after it (decision D269).
     action_began: Option<std::time::Instant>,
@@ -624,6 +627,7 @@ pub(crate) use assert::WAIT as ASSERT_WAIT;
 mod calls;
 mod checked;
 mod checkpoint;
+mod content;
 pub mod demo;
 pub mod env;
 mod faults;

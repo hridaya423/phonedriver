@@ -66,8 +66,10 @@ pub struct Mcp {
     compact: bool,
     /// The connection this server began when its session opened, which the first call takes instead of opening its
     /// own (decision D1329).
-    warm: Arc<Mutex<Option<tokio::task::JoinHandle<Result<Client, Failure>>>>>,
+    warm: Arc<Mutex<Option<Greeting>>>,
 }
+
+type Greeting = tokio::task::JoinHandle<Result<Client, Failure>>;
 
 /// The call a held question belongs to, as a keyed hash of its tool and arguments: a retry is matched to it without
 /// the server keeping a `type`'s secret text while the question is open.
@@ -598,7 +600,7 @@ struct TapArgs {
     /// After the tap, answer with one fact instead of the whole screen: the control reads this state
     /// (`{"checked": true}`). The screen may still change.
     #[serde(default)]
-    #[schemars(schema_with = "until_state")]
+    #[schemars(skip)]
     until: Option<Until>,
     /// Texts to tap next, in order (a menu path); stops at first missing.
     #[serde(default, deserialize_with = "texts")]
@@ -620,15 +622,6 @@ struct TapArgs {
 struct Until {
     /// `true` for a control that ends up on, `false` for one that ends up off.
     checked: bool,
-}
-
-fn until_state(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": "object",
-        "description": "After the tap: the control reads this state; the screen may still change.",
-        "properties": {"checked": {"type": "boolean", "description": "true to end on, false to end off."}},
-        "required": ["checked"]
-    })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3467,7 +3460,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Tap @ref, #id, text (scrolls if off screen) or screenshot x,y. `long` sets hold time in ms. Returns what changed, or with `until` only that control's state, as the screen may still change. Tools go one at a time.",
+        description = "Tap @ref, #id, text (scrolls if off screen) or screenshot x,y. `long` sets hold time in ms. Returns what changed. Tools go one at a time.",
         annotations(title = "Tap")
     )]
     async fn tap(
@@ -4083,21 +4076,8 @@ mod tests {
         assert!(!schema.contains("\"ref\""), "{schema}");
     }
 
-    /// The one control state a tap can ask for is one object in the schema the model reads — a `checked` it cannot
-    /// leave out, and no `$ref` into `$defs` — and it is what a tap parses, true and false alike. A key the state does
-    /// not have is a type error rather than a silent drop (plan 2 of the 0.2.5 speed plan).
     #[test]
-    fn until_is_one_object_in_the_schema_and_its_checked_is_what_a_tap_parses() {
-        let schema = serde_json::to_string(&schemars::schema_for!(TapArgs)).unwrap();
-        assert!(
-            !schema.contains("$ref") && !schema.contains("$defs"),
-            "the state is written out in the tap's own schema, not referenced: {schema}"
-        );
-        let until =
-            serde_json::to_value(schemars::schema_for!(TapArgs)).unwrap()["properties"]["until"]
-                .to_string();
-        assert!(until.contains("\"required\":[\"checked\"]"), "{until}");
-        assert!(until.contains("\"type\":\"boolean\""), "{until}");
+    fn a_tap_reads_the_one_state_it_waits_for_and_refuses_another_key() {
         let tap = |v: serde_json::Value| serde_json::from_value::<TapArgs>(v);
         let on = tap(json!({"target": "@e7", "until": {"checked": true}})).unwrap();
         assert_eq!(on.until.map(|u| u.checked), Some(true));
@@ -4537,7 +4517,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
-        let caller = Ear::default().serve(client_io).await.unwrap();
+        let caller = Ear.serve(client_io).await.unwrap();
         let listed = std::time::Instant::now();
         let _ = caller.list_tools(None).await.unwrap();
         let list_ms = listed.elapsed().as_millis();
@@ -4589,7 +4569,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
-        let caller = Ear::default().serve(client_io).await.unwrap();
+        let caller = Ear.serve(client_io).await.unwrap();
         let _ = caller.list_tools(None).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert_eq!(
@@ -4616,7 +4596,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
-        let caller = Ear::default().serve(client_io).await.unwrap();
+        let caller = Ear.serve(client_io).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         let fake = slow_from(socket, home, std::time::Duration::from_millis(50)).await;
         let _ = caller
@@ -4679,7 +4659,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
-        let caller = Ear::default().serve(client_io).await.unwrap();
+        let caller = Ear.serve(client_io).await.unwrap();
         gone.heard("gone").await;
         let second = tempfile::tempdir().unwrap();
         let now = slow_from(socket, second, std::time::Duration::from_millis(20)).await;
@@ -4721,7 +4701,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
-        let caller = Ear::default().serve(client_io).await.unwrap();
+        let caller = Ear.serve(client_io).await.unwrap();
         let (reply, ()) = tokio::join!(
             caller.call_tool(CallToolRequestParams::new("snapshot")),
             async {
@@ -4750,7 +4730,7 @@ mod tests {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
         let reserved = server.warm.lock().await;
-        let _caller = Ear::default().serve(client_io).await.unwrap();
+        let _caller = Ear.serve(client_io).await.unwrap();
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
@@ -4862,7 +4842,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = serving.serve(server_io).await.unwrap().waiting().await;
         });
-        let caller = Ear::default().serve(client_io).await.unwrap();
+        let caller = Ear.serve(client_io).await.unwrap();
         (caller, server)
     }
 

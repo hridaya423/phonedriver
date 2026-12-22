@@ -1,6 +1,8 @@
 //! The events of the agent's activity controller, which Android calls as an app crashes or stops answering
 //! (decision D681).
 
+use std::time::Duration;
+
 use phonedriver_core::device::{AppId, LogReply, LogRequest};
 use phonedriver_core::fault::{Faults, Kind};
 use serde_json::Value;
@@ -19,7 +21,8 @@ pub(crate) fn hear(faults: &watch::Sender<Faults>, frame: &Value) -> bool {
     }
     match frame["ev"].as_str() {
         Some("fault_watch") => {
-            faults.send_modify(|f| f.watch(frame["live"] == true));
+            let told_for = Duration::from_millis(frame["live_ms"].as_u64().unwrap_or(0));
+            faults.send_modify(|f| f.watch(frame["live"] == true, told_for));
         }
         Some("crashed") => {
             let app = text("process");
@@ -166,5 +169,24 @@ mod tests {
         );
         hear(&tx, &json!({"ev": "fault_watch", "live": false}));
         assert_eq!(crash_since(&rx.borrow(), &asked(5, true)), None);
+        let (tx, rx) = watch::channel(Faults::default());
+        hear(
+            &tx,
+            &json!({"ev": "fault_watch", "live": true, "live_ms": 600_000}),
+        );
+        assert_eq!(
+            crash_since(&rx.borrow(), &asked(5, true)),
+            Some(LogReply::default()),
+            "the watch says it has been told for ten minutes, so a call it hears of only now was watched throughout"
+        );
+        hear(
+            &tx,
+            &json!({"ev": "fault_watch", "live": true, "live_ms": 600_000, "dropped": 1}),
+        );
+        assert_eq!(
+            crash_since(&rx.borrow(), &asked(5, true)),
+            None,
+            "and it covers nothing once an event has been dropped"
+        );
     }
 }

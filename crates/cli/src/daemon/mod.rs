@@ -155,6 +155,8 @@ pub enum Asked<'a> {
     All,
     /// Only the devices this name means (see [`named`]).
     Named(&'a str),
+    /// Every device of the kind this id prefix names, and no source of another kind.
+    Kind(&'static str),
     Nothing,
 }
 
@@ -163,6 +165,7 @@ impl Asked<'_> {
         match self {
             Asked::All => true,
             Asked::Named(name) => named(name, id, model),
+            Asked::Kind(prefix) => id.starts_with(prefix),
             Asked::Nothing => false,
         }
     }
@@ -375,6 +378,10 @@ pub struct Booted {
     pub already: bool,
 }
 
+/// How long the only device connected is taken to be the only one without asking the Simulator and iPhone sources again:
+/// a listing of those took 70 ms on a Mac and 2 s on Windows. Another Android device is seen at once.
+const ALONE_KEPT: Duration = Duration::from_secs(30);
+
 /// How long a call waits for adb to take up again a connection it dropped. A replay on GitHub's runner stopped on
 /// `adb refused `host:transport:emulator-5554`: device offline`; `adb reconnect` took 0.3 s on a quiet machine.
 pub(crate) const BACK_WAIT: Duration = Duration::from_secs(10);
@@ -460,6 +467,8 @@ pub struct Daemon {
     told_shared: AtomicBool,
     /// The Android devices calls have gone to, each until it has stayed away for `BACK_WAIT`.
     in_use: Mutex<std::collections::HashSet<String>>,
+    /// The Android device that was the only device of any kind when every source was last asked, and when that was.
+    alone: Mutex<Option<(String, Instant)>>,
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
     /// The sessions told that an app, or the whole accessibility service, gave an iPhone no elements (decision D265).
@@ -547,6 +556,7 @@ impl Daemon {
             default_lines: Mutex::default(),
             told_shared: AtomicBool::new(false),
             in_use: Mutex::default(),
+            alone: Mutex::default(),
             told: Mutex::default(),
             told_unread: Mutex::default(),
             orders: Mutex::default(),
@@ -1394,8 +1404,35 @@ impl Daemon {
         }
     }
 
+    /// The Android device that was alone within `ALONE_KEPT`, when adb still lists it and no other.
+    async fn still_alone(&self) -> Option<String> {
+        let (id, _) = self
+            .alone
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .filter(|(_, at)| at.elapsed() < ALONE_KEPT)?;
+        let list = self
+            .source
+            .list_asking(&|_| false, Asked::Kind("android:"))
+            .await
+            .ok()?;
+        matches!(list.as_slice(), [one] if one.id == id).then_some(id)
+    }
+
     async fn resolve_device(&self, requested: Option<&str>) -> Result<String, Error> {
+        if requested.is_none()
+            && let Some(id) = self.still_alone().await
+        {
+            return Ok(id);
+        }
         let list = self.list_when_back(requested).await?;
+        if requested.is_none() {
+            *self.alone.lock().unwrap_or_else(|e| e.into_inner()) = match list.as_slice() {
+                [one] if one.id.starts_with("android:") => Some((one.id.clone(), Instant::now())),
+                _ => None,
+            };
+        }
         let summaries = || {
             list.iter()
                 .map(|l| DeviceSummary {

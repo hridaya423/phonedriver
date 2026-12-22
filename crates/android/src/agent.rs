@@ -1321,6 +1321,7 @@ Caused by: java.lang.NullPointerException: Attempt to invoke interface method 'v
         s.write_all(&msg).await.unwrap();
     }
 
+    #[allow(clippy::result_large_err)]
     async fn connect(peer: &Peer) -> std::result::Result<Agent, (bool, Error)> {
         let adb = Adb::with_addr(&peer.addr).answering_within(Duration::from_secs(5));
         Agent::open(&adb, SERIAL, launched(), DisplayMode::Main, None, None)

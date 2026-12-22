@@ -2,7 +2,6 @@
 
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
-use super::observe::early_asked;
 use super::ops::SYSTEM_UI;
 use super::typing::{
     Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, may_replace, no_adding, no_erasing,
@@ -351,7 +350,7 @@ impl Actor {
         // keyboard goes.
         let started = self.begin_action();
         self.device()?.hide_keyboard().await?;
-        self.settle_probing(cfg, started, false, None, None).await;
+        self.settle_probing(cfg, started, false, None).await;
         let now = self.fresh(s).await?;
         let r = s.resolve(&Target::Ref { r#ref: e.r#ref }, &now)?;
         if r.under_keyboard
@@ -1371,44 +1370,11 @@ impl Actor {
                     p.settle,
                 );
                 let modal_before = a_modal_is_in_front(s.last.as_ref());
-                let early = if let (Some(press), Some(e)) = (&press, &found)
-                    && matches!(e.role, Role::Switch | Role::Checkbox)
-                    && !matches!(target, Target::Point { .. })
-                    && self.id.starts_with("android:")
-                    && early_asked()
-                    && cfg == Config::action()
-                    && p.timeout_ms.is_none()
-                    && p.expect_change_ms.is_none()
-                    && bound.is_none()
-                    && !self.obeying
-                    && !modal_before
-                    && frames_flow(&*device)
-                    && !hid
-                    && checked.is_none()
-                    && self.ready.is_none()
-                    && approved.is_none()
-                {
-                    let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
-                    seen.as_ref().and_then(|seen| {
-                        let aimed = self.aimed_on.as_ref()?;
-                        super::checked::Native::of(
-                            s,
-                            Some(aimed),
-                            seen.held(self.windows_heard)?,
-                            press.aimed_at(),
-                            Some(&aimed.header.app.as_ref()?.id),
-                            press.wanted(),
-                        )
-                    })
-                } else {
-                    None
-                };
+                let before = self
+                    .before_the_input(s, p.settle && checked.is_none())
+                    .await;
                 let started = self.begin_action();
-                if early.is_some()
-                    && let Some(live) = &self.live
-                {
-                    self.frame_seq = Some(live.frames.newest);
-                }
+                self.before = before;
                 self.bars_touched = semantic.is_none()
                     && device
                         .system_bars()
@@ -1475,20 +1441,13 @@ impl Actor {
                     };
                     can_change && s.last.as_ref().is_some_and(|l| l.in_web_view(e.r#ref))
                 }) {
+                    let t = Instant::now();
                     self.await_toggle(s, e.r#ref, e.state.contains(ElementState::CHECKED))
                         .await?;
+                    self.lap("await_toggle", t);
                 }
-                let (r, early) = self
-                    .finish_early(
-                        s,
-                        p.settle,
-                        cfg,
-                        started,
-                        summary.clone(),
-                        None,
-                        None,
-                        early.as_ref(),
-                    )
+                let r = self
+                    .finish(s, p.settle, cfg, started, summary.clone(), None, None)
                     .await?;
                 let ripple_only = r.settled
                     && r.changed
@@ -1498,15 +1457,16 @@ impl Actor {
                 if !p.settle || unanswering(&r) {
                     return Ok(landed(r));
                 }
+                let t = Instant::now();
                 let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
                     .await?;
+                self.lap("after_the_press", t);
                 self.let_a_modal_present(s, modal_before).await;
                 match press {
                     Some(press) => {
+                        let t = Instant::now();
                         let r = self.confirm(s, press, r).await?;
-                        if early {
-                            s.unsure = true;
-                        }
+                        self.lap("confirm", t);
                         match &checked {
                             Some(to) => Ok(to.reported(r, s.last.as_ref())),
                             None => Ok(r),
@@ -1919,6 +1879,12 @@ impl Actor {
                     self.lap("app_lists", t);
                 }
                 cfg.timeout += self.now().saturating_sub(started);
+                // The app's own window is listed by now, so any screen that holds still is its first.
+                self.before = (drawn
+                    && !gone_before
+                    && !prompted
+                    && device.info().id.starts_with("android:"))
+                .then(RawTree::default);
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
                     .await?;
@@ -2116,7 +2082,9 @@ impl Actor {
                     .last
                     .as_ref()
                     .is_some_and(|r| r.elements.iter().any(|e| e.role == Role::WebView));
+                let before = self.before_the_input(s, p.settle).await;
                 let started = self.begin_action();
+                self.before = before;
                 self.leaving = s
                     .last
                     .as_ref()
@@ -3105,9 +3073,7 @@ impl Actor {
                 expect_change: Some(left),
                 ..cfg
             };
-            let (st, probe, stalled) = self
-                .settle_probing(late, self.now(), true, None, None)
-                .await;
+            let (st, probe, stalled) = self.settle_probing(late, self.now(), true, None).await;
             if stalled {
                 return Err(self.read_interrupted(s, late_from));
             }
@@ -4125,6 +4091,14 @@ fn ends_of(g: &Gesture) -> Vec<Point> {
         .unwrap_or_default()
 }
 
+/// How long a launch waits between two reads. Android answers a read in 7 to 27 ms (API 37 emulator).
+fn launch_step(device: &dyn Device) -> Duration {
+    match device.info().id.starts_with("android:") {
+        true => Duration::from_millis(20),
+        false => TREE_STEP,
+    }
+}
+
 async fn until_app_lists(
     device: &dyn Device,
     screen: Size,
@@ -4137,7 +4111,7 @@ async fn until_app_lists(
         if app_lists(&tree, screen, app) || started.elapsed() >= wait {
             return Ok(());
         }
-        tokio::time::sleep(TREE_STEP).await;
+        tokio::time::sleep(launch_step(device)).await;
     }
 }
 
@@ -4211,7 +4185,7 @@ async fn app_content(
         {
             return Ok(true);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(launch_step(device)).await;
     }
     Ok(false)
 }

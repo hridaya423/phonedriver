@@ -6,7 +6,7 @@ use std::time::Duration;
 use fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::TextInput;
+use phonedriver_core::device::{AppId, Filled, TextInput};
 use phonedriver_core::geometry::{Point, Scale};
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -92,6 +92,10 @@ impl N {
     }
     fn inert(mut self) -> N {
         self.inert = true;
+        self
+    }
+    fn source(mut self, source: &str) -> N {
+        self.source = Some(source.to_string());
         self
     }
     fn on(self, on: bool) -> N {
@@ -217,6 +221,12 @@ struct Form {
     /// A control whose tap turns it on and whose screen shows it back in its old state on the next read, as a form
     /// whose validation refuses the change does.
     rolls_back: Option<&'static str>,
+    /// The two text fields carry the platform's own identity, as a read reports one (`n`), so one request can name both
+    /// of them (decision D1357).
+    identities: bool,
+    /// A password field under the form, which no read of it shows the text of.
+    password: bool,
+    password_value: String,
 }
 
 fn top(i: usize) -> f32 {
@@ -270,6 +280,9 @@ impl Form {
             reveals: false,
             late: None,
             rolls_back: None,
+            identities: false,
+            password: false,
+            password_value: String::new(),
         }
     }
 
@@ -324,16 +337,35 @@ impl Form {
                 i
             }
         };
+        let identity = |key: &str| -> Option<String> {
+            self.identities.then(|| match key {
+                "name" => "101".into(),
+                "email" => "102".into(),
+                _ => "103".into(),
+            })
+        };
+        let field = |key: &str, label: &str, value: &str, at: [f32; 4]| {
+            let one = n(key, FIELD, at)
+                .label(label)
+                .value(value)
+                .flags(&format!("E{}", focused(key)));
+            match identity(key) {
+                Some(source) => one.source(&source),
+                None => one,
+            }
+        };
         let mut all = vec![
-            n("name", FIELD, row(0))
-                .label("Name")
-                .value(self.name.clone())
-                .flags(&format!("E{}", focused("name"))),
-            n("email", FIELD, row(1))
-                .label("Email")
-                .value(self.email.clone())
-                .flags(&format!("E{}", focused("email"))),
+            field("name", "Name", &self.name.clone(), row(0)),
+            field("email", "Email", &self.email.clone(), row(1)),
         ];
+        if self.password {
+            all.push(
+                n("password", FIELD, row(11))
+                    .label("Password")
+                    .value(self.password_value.clone())
+                    .flags(&format!("EP{}", focused("password"))),
+            );
+        }
         if self.beside {
             all.push(
                 n("dark label", TEXT, [0.0, top(2), 150.0, 50.0])
@@ -518,6 +550,7 @@ impl Form {
         match key {
             "name" => self.focus = Some("name"),
             "email" => self.focus = Some("email"),
+            "password" => self.focus = Some("password"),
             "dark" if !self.stubborn.contains(&"dark") => self.dark = !self.dark,
             "terms" if !self.stubborn.contains(&"terms") => self.terms = !self.terms,
             "plan" => self.open = Some("plan"),
@@ -584,6 +617,7 @@ impl Form {
         match self.focus {
             Some("name") => self.name = text.into(),
             Some("email") => self.email = text.into(),
+            Some("password") => self.password_value = text.into(),
             _ => {}
         }
     }
@@ -687,6 +721,24 @@ fn pairs(fields: &[(&str, &str)]) -> Value {
 }
 
 impl Rig {
+    /// What the platform does with a `fill`: it writes each field it is given into the form's node of that identity,
+    /// and stops at the field numbered by `refusing`, as an app that takes some fields and not others does.
+    fn filling(&self, refusing: Option<usize>) {
+        let form = self.form.clone();
+        self.fake.on_fill(move |fields| {
+            let mut form = form.lock().unwrap();
+            let wrote = refusing.unwrap_or(fields.len()).min(fields.len());
+            for f in &fields[..wrote] {
+                match f.node.source_id.as_deref() {
+                    Some("101") => form.name = f.text.clone(),
+                    Some("102") => form.email = f.text.clone(),
+                    _ => {}
+                }
+            }
+            (Filled { set: wrote }, Some(vec![form.tree()]))
+        });
+    }
+
     async fn set(&self, fields: &[(&str, &str)]) -> Result<Value, RpcError> {
         self.daemon.call("s", "snapshot", json!({})).await.unwrap();
         self.daemon
@@ -710,6 +762,18 @@ impl Rig {
 
 fn line(field: &str, shows: &str) -> Value {
     json!({"field": format!("\"{field}\""), "shows": shows})
+}
+
+/// How many fields each `fill` the device was sent named.
+fn fills(rig: &Rig) -> Vec<usize> {
+    rig.fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Fill(_, n) => Some(n),
+            _ => None,
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -825,6 +889,146 @@ async fn text_given_as_a_secret_is_typed_and_never_comes_back_in_the_reply() {
             .any(|c| matches!(c, Call::Text(TextInput::SetSecret(_)))),
         "{:?}",
         rig.fake.calls()
+    );
+}
+
+/// D1357: the leading native text fields of one `set` are written by one request, and the screen that request is
+/// settled with is where each of them is read: no field is tapped, nothing is typed, and the values land in the fields
+/// the caller named them for.
+#[tokio::test]
+async fn two_native_text_fields_are_written_by_one_request_and_read_back_from_one_screen() {
+    let mut form = Form::new();
+    form.identities = true;
+    let rig = rig(form);
+    rig.filling(None);
+    let r = rig
+        .set(&[("Name", "Ada Lovelace"), ("Email", "ada@example.com")])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Name", "Ada Lovelace"),
+            line("Email", "ada@example.com")
+        ]),
+        "{r}"
+    );
+    assert_eq!(
+        rig.fake.calls(),
+        vec![Call::Fill(AppId("com.example".into()), 2)],
+        "one request, and not a tap or a key on the glass"
+    );
+    let form = rig.form.lock().unwrap();
+    assert_eq!(form.name, "Ada Lovelace");
+    assert_eq!(form.email, "ada@example.com");
+}
+
+/// D1357: a field the one request refuses, and a field whose text does not read back, are set the way they always
+/// have, and so is every field after them.
+#[tokio::test]
+async fn a_field_the_one_request_refuses_or_did_not_write_is_set_the_way_it_always_has() {
+    let mut form = Form::new();
+    form.identities = true;
+    let refused = rig(form.clone());
+    refused.filling(Some(1));
+    let r = refused
+        .set(&[("Name", "Ada Lovelace"), ("Email", "ada@example.com")])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Name", "Ada Lovelace"),
+            line("Email", "ada@example.com")
+        ]),
+        "{r}"
+    );
+    assert_eq!(refused.taps(), ["email"], "the refused field was typed");
+    let mut form = Form::new();
+    form.identities = true;
+    let misread = rig(form);
+    let f = misread.form.clone();
+    misread.fake.on_fill(move |fields| {
+        let mut form = f.lock().unwrap();
+        form.name = fields[0].text.clone();
+        (Filled { set: fields.len() }, Some(vec![form.tree()]))
+    });
+    let r = misread
+        .set(&[("Name", "Ada Lovelace"), ("Email", "ada@example.com")])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Name", "Ada Lovelace"),
+            line("Email", "ada@example.com")
+        ]),
+        "{r}"
+    );
+    assert_eq!(misread.taps(), ["email"], "the field that read back empty");
+}
+
+/// D1357: a field marked secret is never in the one request, and its text is in no reply and in nothing the device was
+/// sent.
+#[tokio::test]
+async fn a_secret_field_is_never_in_the_one_request_and_its_text_is_nowhere() {
+    let mut form = Form::new();
+    form.identities = true;
+    form.password = true;
+    let rig = rig(form);
+    rig.filling(None);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let action = json!({"kind": "set", "fields": [
+        {"field": {"text": "Name"}, "value": "Ada Lovelace"},
+        {"field": {"text": "Email"}, "value": "ada@example.com"},
+        {"field": {"text": "Password"}, "value": "hunter2-hunter2", "secret": true},
+    ]});
+    let r = rig
+        .daemon
+        .call("s", "act", json!({"action": action}))
+        .await
+        .unwrap();
+    assert_eq!(
+        fills(&rig),
+        vec![2],
+        "the two fields before it, and no secret among them"
+    );
+    assert_eq!(rig.form.lock().unwrap().password_value, "hunter2-hunter2");
+    assert!(!r.to_string().contains("hunter2"), "{r}");
+    assert!(
+        !format!("{:?}", rig.fake.calls()).contains("hunter2"),
+        "{:?}",
+        rig.fake.calls()
+    );
+}
+
+/// D1357: plain text for a password field is refused as before, with nothing sent in one request and nothing after it.
+#[tokio::test]
+async fn a_password_field_stops_the_run_before_it() {
+    let mut form = Form::new();
+    form.identities = true;
+    form.password = true;
+    let rig = rig(form);
+    rig.filling(None);
+    let e = rig
+        .set(&[
+            ("Name", "Ada Lovelace"),
+            ("Password", "hunter2-hunter2"),
+            ("Email", "ada@example.com"),
+        ])
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, -32020, "{e:?}");
+    assert!(!format!("{e:?}").contains("hunter2"), "{e:?}");
+    assert!(
+        !rig.fake.calls().iter().any(|c| matches!(c, Call::Fill(..))),
+        "one field before the password is no run: {:?}",
+        rig.fake.calls()
+    );
+    let form = rig.form.lock().unwrap();
+    assert_eq!(
+        (form.password_value.as_str(), form.email.as_str()),
+        ("", "")
     );
 }
 

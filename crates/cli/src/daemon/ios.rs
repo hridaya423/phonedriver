@@ -722,7 +722,7 @@ impl DeviceSource for PhysicalSource {
     ) -> Result<Vec<Listed>, Error> {
         let named = match asked {
             Asked::Named(name) => named_iphone(name),
-            Asked::All | Asked::Nothing => None,
+            Asked::All | Asked::Kind(_) | Asked::Nothing => None,
         };
         self.listed(named, refused, |id| asked.covers(id, "")).await
     }

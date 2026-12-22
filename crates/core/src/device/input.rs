@@ -8,6 +8,24 @@ use crate::element::Element;
 use crate::error::{Error, Op};
 use crate::raw::RawNode;
 
+/// A text field the platform is asked to set the text of, named the way a long click names a node: by the identity it
+/// was read with, in its window, with the class and the bounds it was read at (decisions D1328, D1357). Reading it
+/// again is the device's own, so nothing here says where it is now.
+#[derive(Debug, Clone)]
+pub struct FillField {
+    pub node: RawNode,
+    pub text: String,
+    /// Text a person must not see in a log: no device can set it, and one that cannot say so must refuse (D16).
+    pub sensitive: bool,
+}
+
+/// What a fill did: how many of its fields, in the order asked, were set before the first one it refused. Every field
+/// from that one on was not asked, so the caller sets them the way it always has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filled {
+    pub set: usize,
+}
+
 /// Touches, keys, text and the clipboard.
 #[async_trait]
 pub trait DeviceInput: DeviceCore {
@@ -76,6 +94,17 @@ pub trait DeviceInput: DeviceCore {
         Err(Error::Unsupported {
             op: Op::Text,
             reason: "this device cannot set a field where it is",
+        })
+    }
+    /// Sets the text of each of `fields`, in order, without a touch and without focusing any of them: the platform
+    /// writes a node it is shown. `app` is the app whose own window each node must be in. The device checks every
+    /// field against a walk taken for it — still that node, visible, enabled, editable, offering the platform's own set
+    /// — and stops at the first it refuses rather than tapping it or asking again (decision D1357). A device that
+    /// cannot write a node where it is does not fall back to a touch either.
+    async fn fill(&self, _app: &AppId, _fields: &[FillField]) -> Result<Filled> {
+        Err(Error::Unsupported {
+            op: Op::Text,
+            reason: "this device cannot set the text of a node without focusing it",
         })
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>>;

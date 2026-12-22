@@ -9,9 +9,9 @@ use tokio::sync::{broadcast, watch};
 use crate::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
-    DeviceScreen, FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest, Quality,
-    Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url,
-    WebPage,
+    DeviceScreen, FillField, Filled, FrameRef, Gesture, Image, Installed, Key, LogReply,
+    LogRequest, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut,
+    TextInput, Touch, Url, WebPage,
 };
 use crate::element::Element;
 use crate::error::{Error, Op};
@@ -36,6 +36,9 @@ pub enum Call {
     Text(TextInput),
     /// A value put on a named field of this app (`set_field`).
     FieldSet(AppId, TextInput),
+    /// The text of this many fields of this app asked for in one request (`fill`), which carry the text itself to the
+    /// hook that answers them and never into this log (decision D1357).
+    Fill(AppId, usize),
     Launch(AppId),
     /// A launch that asked for the app's first screen.
     Relaunch(AppId),
@@ -191,6 +194,7 @@ pub struct FakeDevice {
     compose_changes: Mutex<std::collections::VecDeque<String>>,
     on_text: Mutex<Option<TextHook>>,
     on_field: Mutex<Option<FieldHook>>,
+    on_fill: Mutex<Option<FillHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
     tree_failures: Mutex<Vec<Error>>,
@@ -260,6 +264,7 @@ type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
 type FieldHook =
     Box<dyn Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
+type FillHook = Box<dyn Fn(&[FillField]) -> (Filled, Option<Vec<RawTree>>) + Send + Sync>;
 type LaunchHook = Box<dyn Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync>;
 
 impl FakeDevice {
@@ -374,6 +379,7 @@ impl FakeDevice {
             compose_changes: Mutex::new(std::collections::VecDeque::new()),
             on_text: Mutex::new(None),
             on_field: Mutex::new(None),
+            on_fill: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
             tree_failures: Mutex::new(Vec::new()),
@@ -521,6 +527,16 @@ impl FakeDevice {
         f: impl Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync + 'static,
     ) {
         *lock(&self.on_field) = Some(Box::new(f));
+    }
+
+    /// What a `fill` does: how many of its fields it set, in order, before refusing one, and the trees `tree()` returns
+    /// after it. Without this it sets none of them, so a caller that writes several fields in one request falls back to
+    /// what it did before.
+    pub fn on_fill(
+        &self,
+        f: impl Fn(&[FillField]) -> (Filled, Option<Vec<RawTree>>) + Send + Sync + 'static,
+    ) {
+        *lock(&self.on_fill) = Some(Box::new(f));
     }
 
     /// Declares `FRAMES` but no longer follows the screen, as a Simulator whose simio follower ended.
@@ -790,7 +806,7 @@ impl FakeDevice {
     /// crash watch registered.
     pub fn telling_faults(mut self) -> FakeDevice {
         let mut faults = crate::fault::Faults::default();
-        faults.watch(true);
+        faults.watch(true, Duration::ZERO);
         self.faults = Some(watch::channel(faults).0);
         self
     }
@@ -1495,6 +1511,15 @@ impl DeviceInput for FakeDevice {
         }
         self.record(Call::FieldSet(app.clone(), t))?;
         took
+    }
+    async fn fill(&self, app: &AppId, fields: &[FillField]) -> Result<Filled> {
+        let answer = lock(&self.on_fill).as_ref().map(|f| f(fields));
+        let (filled, trees) = answer.unwrap_or((Filled { set: 0 }, None));
+        if let Some(trees) = trees {
+            *lock(&self.trees) = trees.into_iter().rev().collect();
+        }
+        self.record(Call::Fill(app.clone(), fields.len()))?;
+        Ok(filled)
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut clip = lock(&self.clipboard);

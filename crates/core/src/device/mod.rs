@@ -19,7 +19,7 @@ pub use apps::DeviceApps;
 pub use environment::DeviceEnvironment;
 pub use files::DeviceFiles;
 pub use identity::DeviceCore;
-pub use input::DeviceInput;
+pub use input::{DeviceInput, FillField, Filled};
 pub use observe::DeviceObserve;
 pub use screen::DeviceScreen;
 

@@ -5,9 +5,9 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
-    DeviceScreen, DisplayMode, FieldWindow, FrameRef, Gesture, Image, ImageFormat, Installed, Key,
-    LogReply, LogRequest, Profile, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
+    DeviceScreen, DisplayMode, FieldWindow, FillField, Filled, FrameRef, Gesture, Image,
+    ImageFormat, Installed, Key, LogReply, LogRequest, Profile, Quality, Recorded, Result,
+    ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
 use phonedriver_core::element::Actions;
 use phonedriver_core::error::{Error, Op};
@@ -343,6 +343,68 @@ fn long_click_reply(app: &AppId, target: &RawNode, reply: &Value) -> Result<()> 
                 "the agent's long click reply says neither that it dispatched nor why it did not"
                     .into(),
         }),
+    }
+}
+
+/// Every reason the agent gives for not setting the text of a field of a `fill`, in the order its checks run.
+const FILL_REFUSALS: [&str; 15] = [
+    "identity",
+    "window",
+    "package",
+    "none",
+    "ambiguous",
+    "class",
+    "moved",
+    "hidden",
+    "disabled",
+    "area",
+    "covered",
+    "unsupported",
+    "uneditable",
+    "sensitive",
+    "declined",
+];
+
+/// The one request that sets the text of `fields` of `app`, each naming its own node and the class and bounds it was
+/// read at, so the agent checks every field against a walk taken now and asks the platform's own set for it. No point
+/// and no finger is in it (decisions D1328, D1357).
+fn fill_request(app: &AppId, fields: &[FillField]) -> Value {
+    let entries: Vec<Value> = fields
+        .iter()
+        .map(|f| {
+            let n = &f.node;
+            let b = n.bounds;
+            json!({
+                "package": app.0,
+                "node": n.source_id,
+                "window": n.window,
+                "class": &n.class,
+                "area": [b.x, b.y, b.x + b.w, b.y + b.h],
+                "text": f.text,
+                "sensitive": f.sensitive,
+            })
+        })
+        .collect();
+    json!({"op": "fill", "fields": entries})
+}
+
+/// What the agent answered to a `fill`: how many of its fields it set before the first it refused. The caller sets
+/// that field and every later one the way it always has, so the reason is not carried: a reason this daemon does not
+/// know is a transport error, as an unknown long click's is (decision D1328).
+fn fill_reply(reply: &Value) -> Result<Filled> {
+    let set = reply["set"]
+        .as_u64()
+        .map(|n| n as usize)
+        .ok_or_else(|| Error::Transport {
+            detail: format!("the agent's fill reply does not say how many fields it set: {reply}"),
+        })?;
+    match reply["refused"].as_str() {
+        Some(why) if !FILL_REFUSALS.contains(&why) => Err(Error::Transport {
+            detail: format!(
+                "the agent refused a fill for a reason this daemon does not know ({why})"
+            ),
+        }),
+        _ => Ok(Filled { set }),
     }
 }
 
@@ -1140,6 +1202,26 @@ impl DeviceInput for AndroidDevice {
             .timed(Op::Gesture, request, std::time::Duration::ZERO)
             .await?;
         long_click_reply(app, target, &reply)
+    }
+    /// Sets the text of each of `fields`, in one request, with `ACTION_SET_TEXT`: the agent refreshes each node on a
+    /// walk taken for it and asks the platform once per field, without focusing any of them and without a touch
+    /// (decision D1357). A field it refuses ends the run there — nothing is retried and nothing falls back to a tap —
+    /// and the caller sets that field and the rest the way it did before.
+    async fn fill(&self, app: &AppId, fields: &[FillField]) -> Result<Filled> {
+        let mut request = fill_request(app, fields);
+        let aimed = self
+            .aim
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| at.elapsed() < AIM_LIFE);
+        if let Some((windows, _)) = aimed {
+            request["aim"] = windows.into();
+        }
+        let reply = self
+            .timed(Op::Text, request, std::time::Duration::ZERO)
+            .await?;
+        fill_reply(&reply)
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.play(g, true).await
@@ -2840,7 +2922,7 @@ mod tests {
             1,
             "one node carries the row's identity"
         );
-        let (table, screen) = drawn(&tree);
+        let (_, screen) = drawn(&tree);
         let row = at(&screen, "Hold row");
 
         let mut aliased = tree.clone();
@@ -2972,6 +3054,66 @@ mod tests {
         ));
         assert!(matches!(
             long_click_reply(&testbed(), asked, &json!({})),
+            Err(Error::Transport { .. })
+        ));
+    }
+
+    /// D1357: one request carries every field, each named by its own node, window, class and area, with its text, and
+    /// keeps its text in the request alone: nothing names a point and nothing is focused.
+    #[test]
+    fn a_fill_names_every_field_it_asks_for_and_no_point_on_the_glass() {
+        let tree = hold_tab_over(None);
+        let fields: Vec<FillField> = tree.nodes[1..3]
+            .iter()
+            .map(|node| FillField {
+                node: node.clone(),
+                text: format!("for {}", node.label.clone().unwrap_or_default()),
+                sensitive: false,
+            })
+            .collect();
+        let request = fill_request(&testbed(), &fields);
+        assert_eq!(request["op"], "fill");
+        assert!(request.get("pointers").is_none(), "{request}");
+        let asked = request["fields"].as_array().unwrap();
+        assert_eq!(asked.len(), 2);
+        for (asked, field) in asked.iter().zip(&fields) {
+            assert_eq!(asked["package"], "dev.phonedriver.testbed");
+            assert_eq!(asked["node"], field.node.source_id.clone().unwrap());
+            assert_eq!(asked["window"], field.node.window);
+            assert_eq!(asked["class"], field.node.class);
+            assert_eq!(asked["text"], field.text);
+            assert_eq!(asked["sensitive"], false);
+            let b = field.node.bounds;
+            assert_eq!(
+                asked["area"],
+                json!([b.x, b.y, b.x + b.w, b.y + b.h]),
+                "{asked}"
+            );
+        }
+    }
+
+    /// D1357: a fill answers how many fields it set, and every reason it can give for stopping is read, while one this
+    /// daemon does not know is a transport error. Nothing is asked again.
+    #[test]
+    fn every_answer_the_agent_gives_to_a_fill_is_read_and_none_is_asked_again() {
+        assert_eq!(fill_reply(&json!({"set": 2})), Ok(Filled { set: 2 }));
+        assert_eq!(
+            fill_reply(&json!({"set": 1, "refused": "covered"})),
+            Ok(Filled { set: 1 })
+        );
+        for key in FILL_REFUSALS {
+            assert_eq!(
+                fill_reply(&json!({"set": 0, "refused": key})),
+                Ok(Filled { set: 0 }),
+                "{key}"
+            );
+        }
+        assert!(matches!(
+            fill_reply(&json!({"set": 1, "refused": "elsewhere"})),
+            Err(Error::Transport { .. })
+        ));
+        assert!(matches!(
+            fill_reply(&json!({})),
             Err(Error::Transport { .. })
         ));
     }
