@@ -62,6 +62,7 @@ public final class Main {
         }
         owner = read(OWNER);
         Workarounds.apply();
+        Video.prepare();
         Thread names = new Thread(() -> Apps.list(false), "app-names");
         names.setDaemon(true);
         names.start();

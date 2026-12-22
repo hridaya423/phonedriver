@@ -112,7 +112,9 @@ fn whole(jar: &str) -> String {
     )
 }
 
-/// One adb shell does the existence check of the jar, the owner check, the kill and the start. The owner file is read
+/// One adb shell does the jar check, the owner check, the start and the kill of agents left behind. A program costs 20
+/// to 40 ms to run on a phone, so only shell built-ins come before the start: a jar cut short fails to load, and is
+/// told from other failures after the agent has ended (decision D1367). The owner file is read
 /// only while an agent is running: an agent that adbd has already ended leaves a stale file, and an agent with no file
 /// is from a phonedriver that did not write one. The agent runs in a session of its own where the device has `setsid`,
 /// so a lost connection, which hangs up the shell's session, leaves it running (decision D820). A background command's
@@ -126,17 +128,19 @@ fn start_command(
     boot: Option<&str>,
 ) -> String {
     let there = boot.map_or_else(String::new, |boot| {
-        format!("[ \"$(cat /proc/sys/kernel/random/boot_id)\" = '{boot}' ] || exit {ELSEWHERE}; ")
+        format!(
+            "read -r b </proc/sys/kernel/random/boot_id; [ \"$b\" = '{boot}' ] || exit {ELSEWHERE}; "
+        )
     });
     let push = match crash_push {
         CrashPush::Off => "",
         CrashPush::AutoEmulator => " crash_push",
         CrashPush::Force => " crash_push_force",
     };
-    // `$M` keeps the class name out of this shell's own command line, which `pkill -f` would otherwise match.
+    // `$M` keeps the class name out of this shell's own command line, which `pgrep -f` would otherwise match.
     let whole = whole(jar);
     format!(
-        "{there}{whole} || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; S=$(command -v setsid); exec 3<&0; CLASSPATH={jar} $S app_process / dev.phonedriver.agent.$M {VERSION} {name}{push} <&3 3<&- & exec 3<&-; wait $!"
+        "{there}[ -s {jar} ] || exit {JAR_MISSING}; o=; [ -r {owner_file} ] && read -r o <{owner_file}; if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; echo '{me}' > {owner_file}; M=Main; S=$(command -v setsid); exec 3<&0; CLASSPATH={jar} $S app_process / dev.phonedriver.agent.$M {VERSION} {name}{push} <&3 3<&- & n=$!; exec 3<&-; for p in $(pgrep -f 'dev.phonedriver.agent.[M]ain'); do [ $p = $n ] || grep -q {name} /proc/$p/cmdline || kill $p; done; wait $n; c=$?; {whole} || exit {JAR_MISSING}; exit $c"
     )
 }
 
@@ -1020,6 +1024,7 @@ mod tests {
         owner_in_file: Option<&str>,
         agent_running: bool,
         me: &str,
+        jar_bytes: &[u8],
     ) -> (i32, String, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("bin");
@@ -1035,13 +1040,12 @@ mod tests {
                 .unwrap();
         };
         stub("pgrep", if agent_running { "exit 0" } else { "exit 1" });
-        stub("pkill", &format!("echo pkill >> {}", log.display()));
         stub(
             "app_process",
-            &format!("echo app_process >> {}", log.display()),
+            &format!("echo app_process >> {}; exit 1", log.display()),
         );
         let jar = dir.path().join("agent.jar");
-        std::fs::write(&jar, JAR).unwrap();
+        std::fs::write(&jar, jar_bytes).unwrap();
         let owner_file = dir.path().join("owner");
         if let Some(o) = owner_in_file {
             std::fs::write(&owner_file, format!("{o}\n")).unwrap();
@@ -1076,10 +1080,23 @@ mod tests {
     #[test]
     fn a_live_agent_another_daemon_owns_is_not_killed() {
         let (code, out, calls) =
-            run_start_command(Some("pid=4242 host=other"), true, "pid=7 host=mine");
+            run_start_command(Some("pid=4242 host=other"), true, "pid=7 host=mine", JAR);
         assert_eq!(code, OWNED, "{out}");
         assert_eq!(out, "owned pid=4242 host=other");
         assert!(calls.is_empty(), "{calls:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_jar_that_lost_bytes_is_asked_for_again_and_a_whole_one_that_fails_is_not() {
+        for (jar, expected) in [
+            (&JAR[..0], JAR_MISSING),
+            (&JAR[..JAR.len() / 2], JAR_MISSING),
+            (JAR, 1),
+        ] {
+            let (code, out, _) = run_start_command(None, false, "pid=7 host=mine", jar);
+            assert_eq!(code, expected, "{} bytes: {out}", jar.len());
+        }
     }
 
     #[test]

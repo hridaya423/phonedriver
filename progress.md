@@ -15915,6 +15915,16 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-22, connecting to a phone is shorter (D1367)
+
+**Measured** on the Honor X8 against 0d524123, turn about, the jar already on the phone, medians in ms (`.context/boom/conn.py`, 5 pairs): first launch of a session 1,312 to 1,024; in it `agent_start` 662 to 569 and `first_frame` 340 to 196. A second series of 35 starts each (`starts-phone.sh`, a snapshot as the first call, screen locked): median 1,832 to 1,586, slowest 3,399 to 1,641, no failures.
+
+**The emulator gains little.** API 37, 132 starts each with a launch: median 1,312 to 1,233, slowest tenth from 1,640 to 1,521; both builds had one start near 15 s, waiting for Settings to draw. In an earlier series of 40 each, soon after the emulator booted, two starts failed (`no picture came in 10 s`, `did not print ready within 10 s`) and the script did not say which build they were; 210 starts of each build after that had none.
+
+**Proof.** On the phone: a jar cut to 50,000 bytes and to 0 is pushed again and the launch answers; after the daemon is killed three times, the next one replaces the agent and answers in about 1 s, with one agent on the phone; a screenshot shows the page; 0 wrong of 42 pages opened with no pause; scrolls moved. win-pc, `cargo test --locked` on the three crates: 176, 529, 91, 7, 73 and 3 passed, 0 failed; clippy `--all-targets -- -D warnings`: finished, no warnings. The start shell's tests run on macOS (mini): 8 passed.
+
+**Looked at and left.** Three chained taps take about 2.5 s: each page is drawn 150 to 260 ms after the tap and slides for 300, and a tap during the slide could land on the page before.
+
 ## 2026-12-22, a session starts sooner (D1366)
 
 **Measured** on the Honor X8 against the commit before (09338291), turn about, three rounds, MacBook load average near 6 on 14 cores (`.context/boom/phone_ab.py`, `honor/v12a`), medians in ms: first launch of a session 1,696 to 1,350 (3 each); launch of an app already running 543 to 454 (6 each). In the trace: `apps` 257 to 45, `settle` of that launch 133 to 66, `zones` of the first tap 67 to 0. Back, scroll, new screens, same-page taps and chained taps did not change beyond noise. The whole run: 14.1 to 13.8 s.

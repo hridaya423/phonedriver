@@ -13132,3 +13132,13 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 **Rejected.** Letting a screen count as still while it moved less than 8 points. An easing animation spends 100 to 250 ms on its last few points, and a reply names no places. But in 1 of 2 runs Clock's stopwatch was answered with an unnamed button and without `Lap`: the controls were still coming in while the dial eased.
 
 **Also measured.** Pages open as fast with phonedriver's video and event stream on as with it off (12 page openings each way: displayed after 190 and 185 ms), so there is nothing to gain there.
+
+## D1367. The phone gets its video encoder ready while the agent starts, and nothing runs before the start (Android, 2026-12-22)
+
+**Found.** On an Honor X8 the first picture came 340 ms after the agent was ready. The encoder takes at most 1920 pixels on a side and the screen has 2388, so it refused the full size, was asked for the same size again under the limit of 2560, refused it again, and took 868x1920 at the third try: about 50 ms for each refusal. Before the agent, the start shell ran `cat`, `wc` and `pkill`, and a program costs 20 to 40 ms to run on that phone (`pkill -f` about 70).
+
+**Choice.** Three changes. A smaller limit that gives the size just refused is passed over. The agent configures an encoder for the main display on a thread of its own as soon as it runs; the first main-screen stream takes it, and if its size, bit rate or frame rate differ it is reset and configured as before. One that nobody took within 5 s is released, for a session that only uses a hidden display. The start shell reads the boot id and the owner file with `read`, starts the agent, and only then looks for agents left behind and kills them.
+
+**What stays safe.** An agent another daemon owns is still found before anything is started. A new agent can now meet the old one's accessibility registration a little more often; it already asked again for up to 3 s (D581). A jar that lost bytes (D582) fails to load, and its size is checked once its agent has ended; an empty or missing one is told before the start.
+
+**Rejected.** Preparing the encoder after the accessibility registration, so that the two do not compete for the phone: the agent was ready about 20 ms sooner and the first picture came 35 ms later (1,053 against 1,024 ms for the whole launch). Runtime options for a faster start of Java on the phone (`-Xusejit:false`, `-Xverify:none`, a set heap) gave nothing.

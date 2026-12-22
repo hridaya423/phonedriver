@@ -15,6 +15,7 @@ import com.genymobile.scrcpy.wrappers.SurfaceControl;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.locks.ReentrantLock;
 
 final class Video {
@@ -58,6 +59,93 @@ final class Video {
     private boolean capped;
     private boolean cappedFull;
     private int setFps;
+
+    /** An encoder of the main display, configured before a host asked for its stream (D1367). */
+    private static final class Prepared {
+        final MediaCodec codec = MediaCodec.createEncoderByType("video/avc");
+        int maxSize;
+        int[] size;
+
+        Prepared() throws IOException {
+            DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(0);
+            int w = di.getSize().getWidth();
+            int h = di.getSize().getHeight();
+            MediaCodecInfo.VideoCapabilities caps =
+                    codec.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities();
+            int align = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
+            boolean capped = software(codec);
+            int max = 0;
+            while (true) {
+                int[] asked = fit(w, h, limit(max, capped), align);
+                try {
+                    codec.configure(format(asked[0], asked[1], FPS), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    size = asked;
+                    maxSize = max;
+                    return;
+                } catch (RuntimeException e) {
+                    max = smaller(w, h, max, capped, align);
+                    if (max == 0) {
+                        codec.release();
+                        throw e;
+                    }
+                    codec.reset();
+                }
+            }
+        }
+    }
+
+    private static final long PREPARED_FOR_MS = 5_000;
+    private static FutureTask<Prepared> prepared;
+
+    static void prepare() {
+        FutureTask<Prepared> making = new FutureTask<>(Prepared::new);
+        prepared = making;
+        Thread t = new Thread(() -> {
+            making.run();
+            android.os.SystemClock.sleep(PREPARED_FOR_MS);
+            Prepared left = take(making);
+            if (left != null) {
+                left.codec.release();
+            }
+        }, "video-prepare");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static Prepared take(FutureTask<Prepared> only) {
+        FutureTask<Prepared> made;
+        synchronized (Video.class) {
+            made = prepared;
+            if (made == null || only != null && made != only) {
+                return null;
+            }
+            prepared = null;
+        }
+        try {
+            return made.get();
+        } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+            System.err.println("video: no encoder was prepared: " + e);
+            return null;
+        }
+    }
+
+    private static int limit(int maxSize, boolean capped) {
+        return capped && (maxSize == 0 || maxSize > SOFTWARE_MAX_SIZE) ? SOFTWARE_MAX_SIZE : maxSize;
+    }
+
+    /**
+     * The next smaller size limit that changes the size asked for; 0 when there is none. An Honor X8's encoder takes
+     * 1920 pixels and its screen has 2388: the limit of 2560 asked for the refused size again, 50 ms each connection.
+     */
+    private static int smaller(int w, int h, int maxSize, boolean capped, int align) {
+        int[] refused = fit(w, h, limit(maxSize, capped), align);
+        for (int next : MAX_SIZE_FALLBACK) {
+            if ((maxSize == 0 || next < maxSize) && !java.util.Arrays.equals(refused, fit(w, h, limit(next, capped), align))) {
+                return next;
+            }
+        }
+        return 0;
+    }
 
     Video(DataOutputStream out, int maxSize, int bitRate, int fps) {
         this.out = out;
@@ -199,7 +287,11 @@ final class Video {
             runHidden();
             return;
         }
-        MediaCodec codec = MediaCodec.createEncoderByType("video/avc");
+        Prepared made = take(null);
+        MediaCodec codec = made != null ? made.codec : MediaCodec.createEncoderByType("video/avc");
+        if (made != null && maxSize == 0) {
+            maxSize = made.maxSize;
+        }
         try {
             MediaCodecInfo.VideoCapabilities caps =
                     codec.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities();
@@ -211,7 +303,6 @@ final class Video {
             lane.fullSize = false;
             lane.askedFps = 0;
             boolean first = true;
-            int fallback = -1;
             while (true) {
                 DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(0);
                 int dw = di.getSize().getWidth();
@@ -219,16 +310,23 @@ final class Video {
                 int rotation = di.getRotation();
                 cappedFull = lane.fullSize;
                 setFps = lane.askedFps;
-                int limit = capped && !cappedFull && (maxSize == 0 || maxSize > SOFTWARE_MAX_SIZE) ? SOFTWARE_MAX_SIZE : maxSize;
-                int[] size = fit(dw, dh, limit, align);
+                int[] size = fit(dw, dh, limit(maxSize, capped && !cappedFull), align);
                 Surface surface = null;
                 GlRelay relay = null;
                 VirtualDisplay display = null;
                 IBinder legacyDisplay = null;
                 boolean started = false;
                 try {
-                    codec.configure(format(size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate), null, null,
-                            MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    boolean asMade = made != null && bitRate == BIT_RATE && fps == FPS && setFps == 0
+                            && java.util.Arrays.equals(size, made.size);
+                    if (!asMade) {
+                        if (made != null) {
+                            codec.reset();
+                        }
+                        codec.configure(format(size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate), null,
+                                null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    }
+                    made = null;
                     surface = codec.createInputSurface();
                     if (relayFallback || GlRelay.wanted()) {
                         try {
@@ -268,11 +366,12 @@ final class Video {
                 } catch (IOException e) {
                     throw e;
                 } catch (Exception e) {
-                    if (started || fallback + 1 >= MAX_SIZE_FALLBACK.length) {
+                    made = null;
+                    int next = started ? 0 : smaller(dw, dh, maxSize, capped && !cappedFull, align);
+                    if (next == 0) {
                         throw e;
                     }
-                    fallback++;
-                    maxSize = MAX_SIZE_FALLBACK[fallback];
+                    maxSize = next;
                     System.err.println("encoder rejected " + size[0] + "x" + size[1] + ": " + e + "; retrying with max size " + maxSize);
                 } finally {
                     try {
