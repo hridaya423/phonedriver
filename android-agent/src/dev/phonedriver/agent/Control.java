@@ -31,7 +31,10 @@ final class Control {
     volatile long usedAt = SystemClock.uptimeMillis();
 
     Control(DataInputStream in, DataOutputStream out) {
-        this.in = in;
+        // A request is a length and a body that arrive together: read on the raw stream, the four bytes of the length
+        // cost four reads of the socket before the body's own, and each read is a syscall, on the way to the first
+        // touch of a tap. Nothing else reads this stream (the hello came before, and the socket is only closed).
+        this.in = new DataInputStream(new java.io.BufferedInputStream(in, 8192));
         this.out = out;
     }
 

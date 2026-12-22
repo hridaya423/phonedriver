@@ -1,6 +1,7 @@
 use crate::fakes;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
@@ -164,6 +165,7 @@ fn drawn(nodes: &[N]) -> RawTree {
 const PLANS: [&str; 3] = ["Free", "Pro", "Team"];
 const DANGER: [&str; 2] = ["Keep", "Delete account"];
 
+#[derive(Clone)]
 struct Form {
     name: String,
     email: String,
@@ -172,6 +174,7 @@ struct Form {
     terms: bool,
     volume: f32,
     brightness: f32,
+    dark_level: f32,
     plan: &'static str,
     danger: &'static str,
     open: Option<&'static str>,
@@ -205,6 +208,15 @@ struct Form {
     beside: bool,
     /// Flutter's slider: a node the size of its thumb, at the thumb, its share in its description, in steps of ten.
     thumb_node: bool,
+    /// The theme switch reveals a slider of its own and moves every control below it down a row, as a settings screen
+    /// that inserts a section does.
+    reveals: bool,
+    /// A control whose new state the screen shows only after this many reads of it, as an app that repaints its row a
+    /// moment after it answers the tap does.
+    late: Option<(&'static str, usize)>,
+    /// A control whose tap turns it on and whose screen shows it back in its old state on the next read, as a form
+    /// whose validation refuses the change does.
+    rolls_back: Option<&'static str>,
 }
 
 fn top(i: usize) -> f32 {
@@ -234,6 +246,7 @@ impl Form {
             terms: false,
             volume: 30.0,
             brightness: 3.0,
+            dark_level: 2.0,
             plan: "Free",
             danger: "Keep",
             open: None,
@@ -254,6 +267,9 @@ impl Form {
             menu_in_row: false,
             beside: false,
             thumb_node: false,
+            reveals: false,
+            late: None,
+            rolls_back: None,
         }
     }
 
@@ -301,6 +317,13 @@ impl Form {
             return all;
         }
         let focused = |key: &str| if self.focus == Some(key) { "F" } else { "" };
+        let shift = |i: usize| {
+            if self.reveals && self.dark && i >= 5 {
+                i + 1
+            } else {
+                i
+            }
+        };
         let mut all = vec![
             n("name", FIELD, row(0))
                 .label("Name")
@@ -347,67 +370,76 @@ impl Form {
         if !self.thumb_node {
             volume.range = Some((self.volume, 0.0, 100.0, "percent"));
         }
-        let mut brightness = n("brightness", SLIDER, row(5)).label("Brightness");
+        let mut brightness = n("brightness", SLIDER, row(shift(5))).label("Brightness");
         brightness.range = Some((self.brightness, 0.0, 10.0, "int"));
         all.push(volume);
+        if self.reveals && self.dark {
+            let mut level = n("dark level", SLIDER, row(5)).label("Dark level");
+            level.range = Some((self.dark_level, 0.0, 10.0, "int"));
+            all.push(level);
+        }
         all.push(brightness);
         if self.beside {
             all.push(
-                n("plan label", TEXT, [0.0, top(6), 360.0, 20.0])
+                n("plan label", TEXT, [0.0, top(shift(6)), 360.0, 20.0])
                     .label("Plan")
                     .inert(),
             );
-            let mut plan = n("plan", SPINNER, under(6)).label(self.plan);
+            let mut plan = n("plan", SPINNER, under(shift(6))).label(self.plan);
             plan.source = Some(format!("plan {}", self.plan));
             all.push(plan);
         } else if self.menu_in_row {
-            all.push(n("plan_row", "android.widget.LinearLayout", row(6)).label("Plan"));
+            all.push(n("plan_row", "android.widget.LinearLayout", row(shift(6))).label("Plan"));
             all.push(
-                n("plan", BUTTON, [200.0, top(6), 160.0, 50.0])
+                n("plan", BUTTON, [200.0, top(shift(6)), 160.0, 50.0])
                     .label(format!("Plan, {}", self.plan))
                     .within("plan_row"),
             );
         } else {
-            all.push(n("plan", SPINNER, row(6)).label("Plan").value(self.plan));
+            all.push(
+                n("plan", SPINNER, row(shift(6)))
+                    .label("Plan")
+                    .value(self.plan),
+            );
         }
         all.push(
-            n("danger", SPINNER, row(7))
+            n("danger", SPINNER, row(shift(7)))
                 .label("Account")
                 .value(self.danger),
         );
         let tab = if self.segments { BUTTON } else { TAB };
         all.push(
-            n("monthly", tab, [0.0, top(8), 180.0, 50.0])
+            n("monthly", tab, [0.0, top(shift(8)), 180.0, 50.0])
                 .label("Monthly")
                 .flags(if self.yearly { "" } else { "s" }),
         );
         all.push(
-            n("yearly", tab, [180.0, top(8), 180.0, 50.0])
+            n("yearly", tab, [180.0, top(shift(8)), 180.0, 50.0])
                 .label("Yearly")
                 .flags(if self.yearly { "s" } else { "" }),
         );
         all.push(
-            n("email_me", RADIO, [0.0, top(9), 180.0, 50.0])
+            n("email_me", RADIO, [0.0, top(shift(9)), 180.0, 50.0])
                 .label("Email me")
                 .on(!self.text_me),
         );
         all.push(
-            n("text_me", RADIO, [180.0, top(9), 180.0, 50.0])
+            n("text_me", RADIO, [180.0, top(shift(9)), 180.0, 50.0])
                 .label("Text me")
                 .on(self.text_me),
         );
         let (y, m, d) = self.date;
         let shown = format!("{d} {} {y}", MONTHS[m as usize - 1]);
         if self.date_in_row {
-            all.push(n("date_row", "android.widget.LinearLayout", row(10)).label("Date"));
+            all.push(n("date_row", "android.widget.LinearLayout", row(shift(10))).label("Date"));
             all.push(
-                n("date", BUTTON, [240.0, top(10), 120.0, 50.0])
+                n("date", BUTTON, [240.0, top(shift(10)), 120.0, 50.0])
                     .label("Date Picker")
                     .value(shown)
                     .within("date_row"),
             );
         } else {
-            all.push(n("date", BUTTON, row(10)).label("Date").value(shown));
+            all.push(n("date", BUTTON, row(shift(10))).label("Date").value(shown));
         }
         if self.asking {
             all.push(
@@ -427,7 +459,7 @@ impl Form {
                     n(
                         format!("option {option}"),
                         TEXT,
-                        [60.0, top(from) + 50.0 + 50.0 * k as f32, 200.0, 50.0],
+                        [60.0, top(shift(from)) + 50.0 + 50.0 * k as f32, 200.0, 50.0],
                     )
                     .label(*option),
                 );
@@ -524,6 +556,7 @@ impl Form {
         let thumb = 360.0
             * match key {
                 "volume" => self.volume / 100.0,
+                "dark level" => self.dark_level / 10.0,
                 _ => self.brightness / 10.0,
             };
         if self.thumb_only && (from.x - thumb).abs() > 20.0 {
@@ -539,6 +572,7 @@ impl Form {
         };
         match key {
             "volume" => self.volume = (share * 100.0).round(),
+            "dark level" => self.dark_level = (share * 10.0).round(),
             _ => self.brightness = (share * 10.0).round(),
         }
     }
@@ -586,7 +620,7 @@ fn rig(form: Form) -> Rig {
             .map(|n| n.key.clone());
         let hit = thumb.or_else(|| drawn.into_iter().rev().find(|n| at(to)(n)).map(|n| n.key));
         match hit {
-            Some(key) if key == "volume" || key == "brightness" => {
+            Some(key) if key == "volume" || key == "brightness" || key == "dark level" => {
                 log.lock().unwrap().push(format!("slide {key}"));
                 let speed = path.windows(2).last().map_or(0.0, |w| {
                     (w[1].at.x - w[0].at.x) / w[1].t_ms.saturating_sub(w[0].t_ms).max(1) as f32
@@ -595,7 +629,27 @@ fn rig(form: Form) -> Rig {
             }
             Some(key) => {
                 log.lock().unwrap().push(key.clone());
+                let before = form.tree();
+                let original = form
+                    .rolls_back
+                    .is_some_and(|back| key == back)
+                    .then(|| (*form).clone());
                 form.tap(&key);
+                let after = form.tree();
+                let mut shown = Vec::new();
+                if let Some((late, reads)) = form.late
+                    && key == late
+                {
+                    for _ in 0..reads {
+                        shown.push(before.clone());
+                    }
+                }
+                shown.push(after);
+                if let Some(original) = original {
+                    shown.push(before);
+                    *form = original;
+                }
+                return Some(shown);
             }
             None => log.lock().unwrap().push(format!("{},{}", to.x, to.y)),
         }
@@ -682,6 +736,46 @@ async fn a_set_types_a_text_field_and_turns_a_switch_and_a_checkbox_on_and_reads
     assert_eq!(form.name, "Ada Lovelace");
     assert!(form.dark && form.terms);
     assert_eq!(rig.taps(), ["name", "dark", "terms"]);
+}
+
+/// The theme switch reveals a slider of its own and moves every control under it down a row, so the "Brightness"
+/// field after it names a slider that is no longer on the row it was read on. Each field is resolved on the screen
+/// the field before it left: the brightness slider at its new row, then the revealed one. Resolving on the screen
+/// the switch was found on drags the revealed slider in the brightness slider's place and leaves the brightness
+/// slider as it was.
+#[tokio::test]
+async fn a_field_after_a_non_text_write_is_resolved_on_the_screen_that_write_left() {
+    let mut form = Form::new();
+    form.reveals = true;
+    let rig = rig(form);
+    let r = rig
+        .set(&[
+            ("Dark theme", "on"),
+            ("Brightness", "8"),
+            ("Dark level", "7"),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Dark theme", "on"),
+            line("Brightness", "8"),
+            line("Dark level", "7")
+        ]),
+        "{r}"
+    );
+    let taps = rig.taps();
+    assert_eq!(taps.first().map(String::as_str), Some("dark"), "{taps:?}");
+    assert!(
+        taps.iter().any(|t| t == "slide brightness"),
+        "the brightness slider was not the one dragged: {taps:?}"
+    );
+    let form = rig.form.lock().unwrap();
+    assert!(form.dark);
+    assert_eq!(form.brightness, 8.0, "{taps:?}");
+    assert_eq!(form.dark_level, 7.0, "{taps:?}");
+    assert_eq!(form.volume, 30.0, "{taps:?}");
 }
 
 #[tokio::test]
@@ -992,4 +1086,214 @@ async fn set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a
     assert_eq!(form.holds("Full name"), "Leap Day", "{said}");
     assert_eq!(form.holds("Password"), LEAP_PASSWORD);
     assert_eq!(form.holds("Promo code"), "SAVE10");
+}
+
+/// Whether the daemon under this run proves a `set`'s native controls from the reads each tap left instead of
+/// settling after every tap: the switch `set` reads, so `PHONEDRIVER_SET_EARLY_TOGGLES=1` runs these same tests on
+/// the other path, and each of them holds on both.
+fn proving() -> bool {
+    std::env::var("PHONEDRIVER_SET_EARLY_TOGGLES").is_ok_and(|asked| asked != "0")
+}
+
+/// A `set` that stopped on a field, however the daemon says it: a single `act` is refused with the error itself
+/// (`-32029`, `not_set`) and carries the stop in its `data`, and a reply would carry it in `stopped`.
+struct Stopped {
+    code: i32,
+    field: Value,
+    done: Value,
+    not_tried: Value,
+    said: String,
+}
+
+fn stopped(r: Result<Value, RpcError>) -> Stopped {
+    let (code, field, done, not_tried, said) = match r {
+        Err(e) => (
+            e.code,
+            e.data["set"]["field"].clone(),
+            e.data["set"]["done"].clone(),
+            e.data["set"]["not_tried"].clone(),
+            e.to_json().to_string(),
+        ),
+        Ok(reply) => (
+            reply["stopped"]["error"]["code"]
+                .as_i64()
+                .unwrap_or_default() as i32,
+            reply["stopped"]["set"]["field"].clone(),
+            reply["stopped"]["set"]["done"].clone(),
+            reply["stopped"]["set"]["not_tried"].clone(),
+            reply.to_string(),
+        ),
+    };
+    Stopped {
+        code,
+        field,
+        done,
+        not_tried,
+        said,
+    }
+}
+
+/// A run of native controls is set from the state each tap left: the reply names every field, the app holds every
+/// state, and the three taps go once each, in order.
+///
+/// The work the one call is held to is the same three controls set one field per call, measured in the same run on a
+/// fixture of its own: with `PHONEDRIVER_SET_EARLY_TOGGLES=1` each state is proved from the reads its tap left, so the
+/// call pays for one settle where three calls pay for three, and it ends sooner. A call of a single field never proves
+/// a state (there is no intermediate settle to save), so those three keep the ordinary path even in that run. Both
+/// figures are the fake device's paused clock, in one process: no wall-clock budget is asserted.
+#[tokio::test(start_paused = true)]
+async fn a_set_of_native_controls_is_read_from_the_state_each_tap_left() {
+    let fields = [
+        ("Dark theme", "on"),
+        ("Accept terms", "on"),
+        ("Text me", "on"),
+    ];
+    let rig = rig(Form::new());
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let began = tokio::time::Instant::now();
+    let r = rig
+        .daemon
+        .call("s", "act", json!({"action": pairs(&fields)}))
+        .await
+        .unwrap();
+    let together = began.elapsed();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["settled"], true, "{r}");
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Dark theme", "on"),
+            line("Accept terms", "on"),
+            line("Text me", "on"),
+        ]),
+        "{r}"
+    );
+    {
+        let form = rig.form.lock().unwrap();
+        assert!(form.dark && form.terms && form.text_me);
+    }
+    assert_eq!(
+        rig.taps(),
+        ["dark", "terms", "text_me"],
+        "a tap went twice, or the fields went in another order"
+    );
+    // The same three controls, one field per call: the ordinary path even under the flag, so the one call is measured
+    // against it here, in this run, rather than against a number from another machine.
+    let apart = {
+        let rig = self::rig(Form::new());
+        rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+        let began = tokio::time::Instant::now();
+        for (field, value) in fields {
+            rig.daemon
+                .call("s", "act", json!({"action": pairs(&[(field, value)])}))
+                .await
+                .unwrap();
+        }
+        began.elapsed()
+    };
+    if proving() {
+        assert!(
+            together < apart,
+            "three controls in one call took {together:?}, and one field per call took {apart:?}"
+        );
+    } else {
+        // Three settles on this fixture measure 1.05 s (`.context/settle-live/linked.log`): the ordinary path is not
+        // under a second, and the band sits a tenth below what the fixture itself measured.
+        assert!(
+            together >= Duration::from_millis(1_000),
+            "three settles took {together:?}"
+        );
+    }
+}
+
+/// A control whose new state the screen shows one read after its tap is set as it was before: the state is not taken
+/// from the first read after the tap alone, and the reply does not stop on it.
+#[tokio::test(start_paused = true)]
+async fn a_toggle_the_app_repaints_one_read_late_is_still_set() {
+    let mut form = Form::new();
+    form.late = Some(("dark", 1));
+    let rig = rig(form);
+    let r = rig
+        .set(&[("Dark theme", "on"), ("Accept terms", "on")])
+        .await
+        .unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["fields"],
+        json!([line("Dark theme", "on"), line("Accept terms", "on")]),
+        "{r}"
+    );
+    assert_eq!(rig.taps(), ["dark", "terms"]);
+    let form = rig.form.lock().unwrap();
+    assert!(form.dark && form.terms);
+}
+
+/// A tap the app does nothing for is not reported as a state: the call is refused with that field named and the fields
+/// after it untried, and its one tap is not sent again or followed by the next field's. The reads that prove a state
+/// fall back to the same read-back here, so the refusal is this either way.
+#[tokio::test(start_paused = true)]
+async fn a_toggle_the_app_does_not_turn_is_not_reported_and_its_tap_is_sent_once() {
+    let mut form = Form::new();
+    form.stubborn = vec!["dark"];
+    let rig = rig(form);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let stop = stopped(
+        rig.daemon
+            .call(
+                "s",
+                "act",
+                json!({"action": pairs(&[("Dark theme", "on"), ("Accept terms", "on")])}),
+            )
+            .await,
+    );
+    assert_eq!(stop.code, -32029, "the refusal was {}", stop.said);
+    assert_eq!(stop.field, json!("\"Dark theme\""), "{}", stop.said);
+    assert_eq!(stop.not_tried, json!(["\"Accept terms\""]), "{}", stop.said);
+    assert_eq!(
+        stop.done,
+        json!([]),
+        "a field the app never turned was reported as set: {}",
+        stop.said
+    );
+    assert!(
+        stop.said.contains("still shows off after it was tapped"),
+        "{}",
+        stop.said
+    );
+    assert_eq!(
+        rig.taps(),
+        ["dark"],
+        "the tap that changed nothing was sent again, or the next field was tried on it"
+    );
+    assert!(!rig.form.lock().unwrap().terms);
+}
+
+/// A control the app turns on and then back to its old state is not reported as set, though a read between the two
+/// saw it on: the state the last read holds is the one the call gives or refuses, and no second tap follows.
+#[tokio::test(start_paused = true)]
+async fn a_toggle_whose_state_comes_back_after_it_showed_is_not_reported_as_set() {
+    let mut form = Form::new();
+    form.rolls_back = Some("dark");
+    let rig = rig(form);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let stop = stopped(
+        rig.daemon
+            .call(
+                "s",
+                "act",
+                json!({"action": pairs(&[("Dark theme", "on"), ("Accept terms", "on")])}),
+            )
+            .await,
+    );
+    assert_eq!(stop.code, -32029, "the refusal was {}", stop.said);
+    assert_eq!(stop.field, json!("\"Dark theme\""), "{}", stop.said);
+    assert_eq!(
+        stop.done,
+        json!([]),
+        "a field whose state went back was reported as set: {}",
+        stop.said
+    );
+    assert_eq!(stop.not_tried, json!(["\"Accept terms\""]), "{}", stop.said);
+    assert_eq!(rig.taps(), ["dark"], "{}", stop.said);
+    assert!(!rig.form.lock().unwrap().dark);
 }

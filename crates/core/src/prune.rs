@@ -60,6 +60,22 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         .iter()
         .find(|w| w.kind == "input_method")
         .map(|w| w.bounds);
+    let keyboard_windows: std::collections::HashSet<i32> = tree
+        .windows
+        .iter()
+        .filter(|w| w.kind == "input_method")
+        .map(|w| w.id)
+        .collect();
+    // The WebView nearest above each node, read once per node instead of walked per candidate: a web page is deep, and
+    // every block of it asks.
+    let mut web_above: Vec<Option<usize>> = vec![None; n];
+    for i in 0..n {
+        web_above[i] = match tree.nodes[i].parent {
+            Some(p) if tree.nodes[p].role == Role::WebView => Some(p),
+            Some(p) => web_above[p],
+            None => None,
+        };
+    }
     let mut clipped: Vec<Option<Rect>> = tree
         .nodes
         .iter()
@@ -157,17 +173,16 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         }
     }
 
-    let in_keyboard = |i: usize| {
-        let w = tree.nodes[i].window;
-        tree.windows
-            .iter()
-            .any(|win| win.id == w && win.kind == "input_method")
-    };
+    let in_keyboard = |i: usize| keyboard_windows.contains(&tree.nodes[i].window);
     let mut out: Vec<Node> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut kept_as: Vec<Option<usize>> = vec![None; n];
+    // The nearest ancestor each node has among the nodes kept so far. A screen is read once, and its depth is walked
+    // per node otherwise.
+    let mut kept_above: Vec<Option<usize>> = vec![None; n];
     for i in reading_order(tree, &children) {
         let node = &tree.nodes[i];
+        let parent = node.parent.and_then(|p| kept_above[p]);
+        kept_above[i] = parent;
         let Some(bounds) = clipped[i] else { continue };
         if absorbed_by[i].is_some() || dissolved[i] {
             continue;
@@ -175,7 +190,7 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         if in_keyboard(i) {
             // Typing is `type`, not tapping keys, and sixty key nodes turn every typed character into a new screen.
             if node.parent.is_none() {
-                kept_as[i] = Some(out.len());
+                kept_above[i] = Some(out.len());
                 out.push(Node {
                     raw: i,
                     parent: None,
@@ -195,20 +210,21 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             }
             continue;
         }
-        let texts: Vec<&str> = merged[i]
-            .iter()
-            .filter_map(|&d| tree.nodes[d].label.as_deref())
-            .collect();
         let state_word = |l: &Option<String>| {
             node.flags.contains(NodeFlags::CHECKABLE)
-                && l.as_deref()
-                    .is_some_and(|l| matches!(l.trim().to_lowercase().as_str(), "on" | "off"))
+                && l.as_deref().is_some_and(|l| {
+                    let l = l.trim();
+                    l.eq_ignore_ascii_case("on") || l.eq_ignore_ascii_case("off")
+                })
         };
-        let (label, hint) = match texts.split_first() {
-            Some((first, rest)) => {
+        let mut texts = merged[i]
+            .iter()
+            .filter_map(|&d| tree.nodes[d].label.as_deref());
+        let (label, hint) = match texts.next() {
+            Some(first) => {
                 let mut hints: Vec<&str> = Vec::new();
-                for h in node.hint.as_deref().into_iter().chain(rest.iter().copied()) {
-                    if h != *first && !hints.contains(&h) {
+                for h in node.hint.as_deref().into_iter().chain(texts) {
+                    if h != first && !hints.contains(&h) {
                         hints.push(h);
                     }
                 }
@@ -235,7 +251,7 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             || node.role == Role::Keyboard
             || node.role == Role::WebView
             || scrollable
-            || fixed_bar(tree, &children, &clipped, i);
+            || fixed_bar(tree, &children, &clipped, &web_above, i);
         // The header's `app` line names the app, so iOS's application node, whose label is that name, says nothing.
         if !keep || (node.class == "XCUIElementTypeApplication" && node.actions.is_empty()) {
             continue;
@@ -251,8 +267,6 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         if role == Role::Other && node.actions.intersects(Actions::TAP | Actions::LONG_PRESS) {
             role = Role::Button;
         }
-        let parent =
-            std::iter::successors(node.parent, |&p| tree.nodes[p].parent).find_map(|p| kept_as[p]);
         let key = (
             parent,
             role,
@@ -262,7 +276,7 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         if label.is_some() && !seen.insert(key) {
             continue;
         }
-        kept_as[i] = Some(out.len());
+        kept_above[i] = Some(out.len());
         out.push(Node {
             raw: i,
             parent,
@@ -340,7 +354,13 @@ pub fn page_head(bar: Rect, web: Rect) -> bool {
 /// Whether node `i` is a page's fixed bar, kept for its bounds; it prints no line of its own. A block of the page that
 /// an edge of the web view cuts off is flush with it too, but parts of it are off screen, while all of a fixed bar
 /// shows (Wikipedia's main page in Chrome).
-fn fixed_bar(tree: &RawTree, children: &[Vec<usize>], clipped: &[Option<Rect>], i: usize) -> bool {
+fn fixed_bar(
+    tree: &RawTree,
+    children: &[Vec<usize>],
+    clipped: &[Option<Rect>],
+    web_above: &[Option<usize>],
+    i: usize,
+) -> bool {
     let node = &tree.nodes[i];
     let Some(bounds) = clipped[i] else {
         return false;
@@ -352,6 +372,12 @@ fn fixed_bar(tree: &RawTree, children: &[Vec<usize>], clipped: &[Option<Rect>], 
     {
         return false;
     }
+    let Some(web) = web_above[i].and_then(|p| clipped[p]) else {
+        return false;
+    };
+    if !page_bar(bounds, web) {
+        return false;
+    }
     let mut below = children[i].clone();
     while let Some(c) = below.pop() {
         if !tree.nodes[c].flags.contains(NodeFlags::VISIBLE_TO_USER) {
@@ -359,20 +385,28 @@ fn fixed_bar(tree: &RawTree, children: &[Vec<usize>], clipped: &[Option<Rect>], 
         }
         below.extend(&children[c]);
     }
-    std::iter::successors(node.parent, |&p| tree.nodes[p].parent)
-        .find(|&p| tree.nodes[p].role == Role::WebView)
-        .and_then(|p| clipped[p])
-        .is_some_and(|web| page_bar(bounds, web))
+    true
+}
+
+/// Whether a web view is above each node, read in one pass for the whole screen: a page is deep, and every node of it
+/// asks.
+fn within_web(nodes: &[Node]) -> Vec<bool> {
+    let mut web_at_or_above = vec![false; nodes.len()];
+    let mut above = vec![false; nodes.len()];
+    for i in 0..nodes.len() {
+        above[i] = nodes[i].parent.is_some_and(|p| web_at_or_above[p]);
+        web_at_or_above[i] = nodes[i].role == Role::WebView || above[i];
+    }
+    above
 }
 
 /// Chrome names a link that has no text by its address: Hacker News's vote arrows read
 /// `vote?id=50427362&how=up&goto=news`. The path before the query names it as well in fewer tokens.
 fn web_link_names(mut nodes: Vec<Node>) -> Vec<Node> {
+    let in_web = within_web(&nodes);
     for i in 0..nodes.len() {
-        let in_web = std::iter::successors(nodes[i].parent, |&p| nodes[p].parent)
-            .any(|p| nodes[p].role == Role::WebView);
         let n = &mut nodes[i];
-        if !in_web || !n.actions.contains(Actions::TAP) {
+        if !in_web[i] || !n.actions.contains(Actions::TAP) {
             continue;
         }
         let Some((path, query)) = n.label.as_deref().and_then(|l| l.split_once('?')) else {
@@ -389,35 +423,73 @@ fn web_link_names(mut nodes: Vec<Node>) -> Vec<Node> {
     nodes
 }
 
+/// The name a label is compared by: its case, the space around it and a trailing colon name nothing more.
+fn normalize(label: &str) -> String {
+    label.trim().trim_end_matches(':').trim().to_lowercase()
+}
+
+/// The scroll bars a page lists as elements of their own ("Scroll bar, vertical pages"), by their normalized name.
+fn is_scroll_bar(normalized: &str) -> bool {
+    normalized.contains(" scroll bar, ")
+        && (normalized.ends_with(" page") || normalized.ends_with(" pages"))
+}
+
+/// The number a label was first seen under, so two labels are compared as numbers while the nodes may still be
+/// relabelled in place.
+fn numbered<'a>(names: &mut std::collections::HashMap<&'a str, u32>, name: &'a str) -> u32 {
+    let next = names.len() as u32;
+    *names.entry(name).or_insert(next)
+}
+
 /// Safari forms (run i8f): a radio button is a group whose value is "0" or "1" beside a text with its label, every
 /// control (a time input is a group) has a text beside it that repeats its label (the page's `<label>`), a fieldset's legend repeats the group's
 /// name, and the scroll bars are elements of their own. Chrome's labels repeat their field the same way.
 fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
-    let key = |l: &str| l.trim().trim_end_matches(':').trim().to_lowercase();
-    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); nodes.len() + 1];
-    for (i, n) in nodes.iter().enumerate() {
-        kids[n.parent.unwrap_or(nodes.len())].push(i);
+    let in_web = within_web(&nodes);
+    if !in_web.contains(&true) {
+        // A screen with no page on it holds none of these forms, so it pays for none of them: only the scroll bars a
+        // page lists as elements of their own.
+        let drop: Vec<bool> = nodes
+            .iter()
+            .map(|n| {
+                n.role == Role::Other
+                    && n.actions.is_empty()
+                    && n.label
+                        .as_deref()
+                        .is_some_and(|l| is_scroll_bar(&normalize(l)))
+            })
+            .collect();
+        return remove(nodes, &drop);
     }
-    let in_web = |nodes: &[Node], i: usize| {
-        std::iter::successors(nodes[i].parent, |&p| nodes[p].parent)
-            .any(|p| nodes[p].role == Role::WebView)
-    };
-    let siblings = |nodes: &[Node], i: usize| kids[nodes[i].parent.unwrap_or(nodes.len())].clone();
+    let root = nodes.len();
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); root + 1];
+    for (i, n) in nodes.iter().enumerate() {
+        kids[n.parent.unwrap_or(root)].push(i);
+    }
+    // Every name is normalized once, so a sibling is compared by its name instead of being normalized again for each
+    // node beside it.
+    let norm: Vec<Option<String>> = nodes
+        .iter()
+        .map(|n| n.label.as_deref().map(normalize))
+        .collect();
+    let hint: Vec<Option<String>> = nodes
+        .iter()
+        .map(|n| n.hint.as_deref().map(normalize))
+        .collect();
+    let group: Vec<usize> = nodes.iter().map(|n| n.parent.unwrap_or(root)).collect();
     for i in 0..nodes.len() {
         let n = &nodes[i];
-        let Some(label) = n.label.as_deref().map(key) else {
+        let Some(label) = norm[i].as_deref() else {
             continue;
         };
         let radio = n.role == Role::Other
             && matches!(n.value.as_deref(), Some("0" | "1"))
-            && in_web(&nodes, i)
-            && siblings(&nodes, i).iter().any(|&j| {
-                j != i
-                    && nodes[j].role == Role::Text
-                    && nodes[j].label.as_deref().map(key).as_deref() == Some(label.as_str())
+            && in_web[i]
+            && kids[group[i]].iter().any(|&j| {
+                j != i && nodes[j].role == Role::Text && norm[j].as_deref() == Some(label)
             });
         if radio {
-            let on = nodes[i].value.as_deref() == Some("1");
+            let on = n.value.as_deref() == Some("1");
             let m = &mut nodes[i];
             m.role = Role::Radio;
             m.value = None;
@@ -428,30 +500,21 @@ fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
     let drop: Vec<bool> = (0..nodes.len())
         .map(|i| {
             let n = &nodes[i];
-            let Some(label) = n.label.as_deref().map(key) else {
-                return false;
-            };
             let scroll_bar = n.role == Role::Other
                 && n.actions.is_empty()
-                && label.contains(" scroll bar, ")
-                && (label.ends_with(" page") || label.ends_with(" pages"));
+                && norm[i].as_deref().is_some_and(is_scroll_bar);
             let echo = n.role == Role::Text
                 && n.actions.is_empty()
                 && kids[i].is_empty()
-                && in_web(&nodes, i)
-                && (n.parent.is_some_and(|p| {
-                    nodes[p].label.as_deref().map(key).as_deref() == Some(label.as_str())
-                }) || siblings(&nodes, i).iter().any(|&j| {
-                    j != i
-                        && !matches!(nodes[j].role, Role::Text | Role::Link | Role::Heading)
-                        && nodes[j]
-                            .label
-                            .as_deref()
-                            .or(nodes[j].hint.as_deref())
-                            .map(key)
-                            .as_deref()
-                            == Some(label.as_str())
-                }));
+                && in_web[i]
+                && norm[i].as_deref().is_some_and(|label| {
+                    n.parent.is_some_and(|p| norm[p].as_deref() == Some(label))
+                        || kids[group[i]].iter().any(|&j| {
+                            j != i
+                                && !matches!(nodes[j].role, Role::Text | Role::Link | Role::Heading)
+                                && norm[j].as_deref().or(hint[j].as_deref()) == Some(label)
+                        })
+                });
             scroll_bar || echo
         })
         .collect();
@@ -515,6 +578,14 @@ fn remove(nodes: Vec<Node>, drop: &[bool]) -> Vec<Node> {
 /// Points of a scrolled-off row that can still show; less than any tap target.
 const SLIVER: f32 = 12.0;
 
+/// A node's label, by number, and its bounds as bits: what decides whether two nodes are the same control.
+fn place(label: Option<u32>, bounds: Rect) -> (Option<u32>, [u32; 4]) {
+    (
+        label,
+        [bounds.x, bounds.y, bounds.w, bounds.h].map(f32::to_bits),
+    )
+}
+
 /// MagicOS wraps one control in unlabeled tappable layouts (three around the Settings search box) and names a card
 /// on the layout around its unlabeled button (the Light and Dark cards, "Dark,Selected"). Either way the screen holds
 /// one control, and so is a group named like its only child or an inert copy lying on a control. An unlabeled row the list has almost scrolled away shows a few points of nothing.
@@ -528,29 +599,34 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
     let tappable = |n: &Node| n.actions.intersects(Actions::TAP | Actions::LONG_PRESS);
     let bare = |n: &Node| n.label.is_none() && n.value.is_none() && n.hint.is_none();
     let mut drop = vec![false; nodes.len()];
-    let place = |n: &Node| {
-        (
-            n.label.clone(),
-            [n.bounds.x, n.bounds.y, n.bounds.w, n.bounds.h].map(f32::to_bits),
-        )
+    // Each label is numbered once, and the page each node is in is read down the list, so neither is walked per node.
+    let label_of: Vec<Option<u32>> = {
+        let mut names: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        nodes
+            .iter()
+            .map(|n| n.label.as_deref().map(|l| numbered(&mut names, l)))
+            .collect()
     };
     let controls: std::collections::HashSet<_> = nodes
         .iter()
-        .filter(|n| !n.actions.is_empty() && n.label.is_some())
-        .map(place)
+        .enumerate()
+        .filter(|(_, n)| !n.actions.is_empty() && n.label.is_some())
+        .map(|(i, n)| place(label_of[i], n.bounds))
         .collect();
+    let mut in_page = vec![false; nodes.len()];
     for i in 0..nodes.len() {
         let n = &nodes[i];
+        in_page[i] = n
+            .parent
+            .is_some_and(|p| (nodes[p].role == Role::WebView && !drop[p]) || in_page[p]);
         // Safari wraps its page in an unlabeled group and three web views; the one that scrolls carries the pages.
         if let [c] = kids[i][..]
             && n.actions.is_empty()
             && bare(n)
             && n.collection.is_none()
         {
-            let in_page = std::iter::successors(n.parent, |&p| nodes[p].parent)
-                .any(|p| nodes[p].role == Role::WebView && !drop[p]);
             let wrapper = match n.role {
-                Role::WebView => nodes[c].role == Role::WebView || in_page,
+                Role::WebView => nodes[c].role == Role::WebView || in_page[i],
                 Role::Other => true,
                 _ => false,
             };
@@ -570,8 +646,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             && tappable(&nodes[c])
             && nodes[c].label.is_some()
             && kids[c].is_empty()
-            && std::iter::successors(n.parent, |&p| nodes[p].parent)
-                .any(|p| nodes[p].role == Role::WebView)
+            && in_page[i]
         {
             drop[i] = true;
             continue;
@@ -582,7 +657,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             && n.label.is_some()
             && kids[c].is_empty()
             && nodes[c].value.is_none()
-            && place(&nodes[c]) == place(n)
+            && place(label_of[c], nodes[c].bounds) == place(label_of[i], n.bounds)
         {
             drop[c] = true;
         }
@@ -592,7 +667,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             && tappable(n)
             && tappable(&nodes[c])
             && n.label.is_some()
-            && nodes[c].label == n.label
+            && label_of[c] == label_of[i]
             && (n.value.is_none() || nodes[c].value == n.value)
             && (n.hint.is_none() || nodes[c].hint == n.hint)
         {
@@ -604,7 +679,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             && n.value.is_none()
             && n.hint.is_none()
             && n.label.is_some()
-            && controls.contains(&place(n))
+            && controls.contains(&place(label_of[i], n.bounds))
         {
             drop[i] = true;
             continue;
@@ -646,23 +721,28 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             continue;
         }
         if let [c] = kids[i][..]
-            && nodes[c].label.as_ref() == Some(&label)
+            && label_of[c] == label_of[i]
         {
             drop[i] = true;
             continue;
         }
-        let (buttons, rest): (Vec<usize>, Vec<usize>) = kids[i]
-            .iter()
-            .partition(|&&c| tappable(&nodes[c]) && bare(&nodes[c]) && kids[c].is_empty());
-        let echoes = rest.iter().all(|&c| {
-            kids[c].is_empty()
-                && nodes[c].actions.is_empty()
-                && nodes[c].label.as_deref().is_some_and(|l| label.contains(l))
-        });
-        let [b] = buttons[..] else { continue };
-        if !echoes {
-            continue;
+        let mut button = None;
+        let mut buttons = 0;
+        let mut echoes = true;
+        for &c in &kids[i] {
+            let child = &nodes[c];
+            if tappable(child) && bare(child) && kids[c].is_empty() {
+                buttons += 1;
+                button = Some(c);
+            } else if echoes {
+                echoes = kids[c].is_empty()
+                    && child.actions.is_empty()
+                    && child.label.as_deref().is_some_and(|l| label.contains(l));
+            }
         }
+        let (Some(b), 1, true) = (button, buttons, echoes) else {
+            continue;
+        };
         let (name, selected) = match label.rsplit_once(',') {
             Some((name, flag)) if flag.trim().eq_ignore_ascii_case("selected") => {
                 (name.trim().to_string(), true)
@@ -678,8 +758,10 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             button.role = Role::Button;
         }
         drop[i] = true;
-        for &c in &rest {
-            drop[c] = true;
+        for &c in &kids[i] {
+            if c != b {
+                drop[c] = true;
+            }
         }
     }
     remove(nodes, &drop)
@@ -705,12 +787,13 @@ fn hide_repeats(
     label: &str,
     absorbed_by: &mut [Option<usize>],
 ) {
+    let control_label = label.to_lowercase();
     let mut stack: Vec<usize> = children[control].clone();
     while let Some(d) = stack.pop() {
         let child = &tree.nodes[d];
         let repeats = child.label.as_deref().is_some_and(|l| {
             let l = l.trim().to_lowercase();
-            !l.is_empty() && label.to_lowercase().contains(&l)
+            !l.is_empty() && control_label.contains(&l)
         });
         // Android rows put a tappable TextView over the row's own label (the Clock alarm's time); it is the row.
         if !child.actions.is_empty() && !(child.role == Role::Text && repeats) {
@@ -731,27 +814,33 @@ const ROW_HEIGHT_RATIO: f32 = 1.5;
 /// Orders `(id, bounds)` items top to bottom, then left to right inside a row. A row starts at the first item whose
 /// center is more than `ROW_BAND_PT` below the row's first center, unless it is a tile of about the same height whose
 /// top lines up with the first's (decision D878); fixed bands would split two controls whose centers straddle a band
-/// edge.
-fn rows_then_columns(mut items: Vec<(usize, Rect)>) -> Vec<usize> {
+/// edge. The ids go into `ordered`, and `row` is scratch: a screen orders the children of every node it holds, and
+/// three lists per node is three allocations each.
+fn rows_then_columns(
+    items: &mut Vec<(usize, Rect)>,
+    row: &mut Vec<(usize, Rect)>,
+    ordered: &mut Vec<usize>,
+) {
     let center = |r: &Rect| r.y + r.h / 2.0;
     items.sort_by(|a, b| center(&a.1).total_cmp(&center(&b.1)));
-    let mut ordered = Vec::with_capacity(items.len());
-    let mut row: Vec<(usize, Rect)> = Vec::new();
-    for item in items {
+    row.clear();
+    for item in items.drain(..) {
         if row.first().is_some_and(|(_, first)| {
             let r = &item.1;
             let level = (r.y - first.y).abs() <= ROW_BAND_PT
                 && r.h.max(first.h) <= ROW_HEIGHT_RATIO * r.h.min(first.h);
             center(r) - center(first) > ROW_BAND_PT && !level
         }) {
-            row.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-            ordered.extend(row.drain(..).map(|r| r.0));
+            sorted_row(row, ordered);
         }
         row.push(item);
     }
+    sorted_row(row, ordered);
+}
+
+fn sorted_row(row: &mut Vec<(usize, Rect)>, ordered: &mut Vec<usize>) {
     row.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-    ordered.extend(row.into_iter().map(|r| r.0));
-    ordered
+    ordered.extend(row.drain(..).map(|r| r.0));
 }
 
 /// Preorder with siblings top to bottom by center, then left to right (the agent lists a window's views in z
@@ -769,15 +858,22 @@ fn reading_order(tree: &RawTree, children: &[Vec<usize>]) -> Vec<usize> {
     roots.sort_by_key(is_keyboard);
     let mut order = Vec::with_capacity(tree.nodes.len());
     let mut stack: Vec<usize> = roots.into_iter().rev().collect();
+    let mut items: Vec<(usize, Rect)> = Vec::new();
+    let mut row: Vec<(usize, Rect)> = Vec::new();
+    let mut rowed: Vec<usize> = Vec::new();
     while let Some(i) = stack.pop() {
         order.push(i);
-        let kids = rows_then_columns(
-            children[i]
-                .iter()
-                .map(|&k| (k, tree.nodes[k].bounds))
-                .collect(),
-        );
-        stack.extend(kids.into_iter().rev());
+        match &children[i][..] {
+            [] => {}
+            [only] => stack.push(*only),
+            kids => {
+                items.clear();
+                items.extend(kids.iter().map(|&k| (k, tree.nodes[k].bounds)));
+                rowed.clear();
+                rows_then_columns(&mut items, &mut row, &mut rowed);
+                stack.extend(rowed.iter().rev().copied());
+            }
+        }
     }
     order
 }
@@ -811,6 +907,13 @@ mod tests {
 
     fn settings() -> Vec<Node> {
         prune(&RawTree::from_android_json(FIXTURE, Scale { density: 3.0 }).unwrap())
+    }
+
+    fn rows_then_columns(mut items: Vec<(usize, Rect)>) -> Vec<usize> {
+        let mut row = Vec::new();
+        let mut ordered = Vec::new();
+        super::rows_then_columns(&mut items, &mut row, &mut ordered);
+        ordered
     }
 
     #[test]

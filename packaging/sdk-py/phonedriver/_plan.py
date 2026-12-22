@@ -37,6 +37,7 @@ _STEP_KEYS = {
     "launch": ("app", "url", "restart", "grant"),
     "wait": ("condition", "vpn", "log", "notification", "human", "app", "timeout_ms"),
     "check": ("target", "equals", "as"),
+    "check_same": ("target", "from"),
     "assert": ("that", "target", "text", "equals", "timeout_ms", "jank", "slow_ui", "worst_ms", "mem_mb", "cpu", "threads", "clean", "max_added", "no_secrets"),
     "set": ("fields",),
 }
@@ -198,6 +199,57 @@ def _check(a: Args) -> Args:
     return _compact({"target": target(a.get("target")), **_pick(a, "equals", "as")})
 
 
+def _check_same(a: Args) -> Args:
+    name = _string(a.get("from"), "from")
+    if not name.strip():
+        raise refuse("`from` is the `as` of an earlier `check` of this batch, and is not empty")
+    return {"kind": "check_same", "target": target(a.get("target")), "from": name}
+
+
+def refused_step(step: int, reason: str) -> str:
+    return f"step {step}: {reason}; no step ran"
+
+
+def check_same_plan(steps: List[Any]) -> Optional[str]:
+    """The whole of a batch's `check_same` grammar, as the daemon reads it before its first step (D1325), or None: a
+    `from` that names no earlier `check` of the batch with `as`, one that names a later step, a name two checks took,
+    and a point target. A batch with no `check_same` step costs one look at each step's kind and nothing else. The
+    daemon's own budget of readings per batch is not counted here: that plan costs no step either."""
+    if not any(isinstance(step, Mapping) and step.get("kind") == "check_same" for step in steps):
+        return None
+    named: List[Tuple[str, int]] = []
+    for i, step in enumerate(steps):
+        name = step.get("as") if isinstance(step, Mapping) and step.get("kind") == "check" else None
+        if not isinstance(name, str) or not name:
+            continue
+        first = next((at for other, at in named if other == name), None)
+        if first is not None:
+            return refused_step(
+                i + 1, f'`as` "{name}" names step {first + 1} of this batch too, and a `check_same` reads one reading'
+            )
+        named.append((name, i))
+    for i, step in enumerate(steps):
+        if not isinstance(step, Mapping) or step.get("kind") != "check_same":
+            continue
+        aimed = step.get("target") if isinstance(step.get("target"), Mapping) else {}
+        if "point" in aimed:
+            return refused_step(
+                i + 1, "a check_same reads an element, so its target is a text, an id or a ref, not a point"
+            )
+        name = step.get("from")
+        if not isinstance(name, str) or not name.strip():
+            return refused_step(i + 1, "`from` is the `as` of an earlier `check` of this batch, and is not empty")
+        at = next((at for other, at in named if other == name), None)
+        if at is None:
+            return refused_step(i + 1, f'`from` "{name}" names no earlier `check` of this batch with `as`')
+        if at > i:
+            return refused_step(
+                i + 1,
+                f'`from` "{name}" names step {at + 1}, which comes after this one, and a `check_same` reads a step before it',
+            )
+    return None
+
+
 def _region(raw: Any) -> Args:
     numbers = [n.strip() for n in _string(raw, "region").split(",")]
     if len(numbers) != 4 or not all(_NUMBER.fullmatch(n) for n in numbers):
@@ -247,6 +299,8 @@ def _step(step: Any) -> List[Args]:
         return [_compact({"kind": "wait", "condition": _wait(a), "timeout_ms": a.get("timeout_ms")})]
     if tool == "check":
         return [{"kind": "check", **_check(a)}]
+    if tool == "check_same":
+        return [_check_same(a)]
     if tool == "assert":
         return [{"kind": "assert", **_assert(a)}]
     return [{"kind": "set", "fields": _fields(a.get("fields"))}]

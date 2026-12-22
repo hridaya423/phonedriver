@@ -11,6 +11,8 @@ use crate::map;
 
 pub(crate) struct Held {
     generation: u64,
+    /// The nodes as the last reply said them, each with the `p` it had then: a patch lists the parent of every node,
+    /// so that `p` is only where the next rebuild writes, and it is there to write over.
     nodes: Vec<Value>,
     tree: RawTree,
 }
@@ -54,38 +56,37 @@ fn rebuild(base: &[Value], patch: &Value) -> Result<Vec<Value>, Error> {
     Ok(nodes)
 }
 
-fn without_parent(mut node: Value) -> Value {
-    if let Some(map) = node.as_object_mut() {
-        map.remove("p");
-    }
-    node
-}
-
+/// The tree a patch's nodes stand for, parsed as a whole reply of the same screen would be: the reply's windows,
+/// bar and cut, and the nodes with the parent the reply lists for each. The nodes leave here as the next patch of
+/// them must find them.
 fn parsed(
     reply: &Value,
-    nodes: &[Value],
+    mut nodes: Vec<Value>,
     parents: &[Value],
     density: f32,
-) -> Result<RawTree, Error> {
+) -> Result<(RawTree, Vec<Value>), Error> {
     if parents.len() != nodes.len() {
         return Err(unfit("as many parents as nodes"));
     }
-    let nodes: Vec<Value> = nodes
-        .iter()
-        .zip(parents)
-        .map(|(node, parent)| {
-            let mut node = node.clone();
-            node["p"] = parent.clone();
-            node
-        })
-        .collect();
-    let mut tree = json!({"windows": reply["windows"], "nodes": nodes});
+    for (node, parent) in nodes.iter_mut().zip(parents) {
+        match node.get_mut("p") {
+            Some(slot) => slot.clone_from(parent),
+            None => node["p"] = parent.clone(),
+        }
+    }
+    let mut tree = json!({"windows": reply["windows"]});
+    tree["nodes"] = Value::Array(nodes);
     for key in ["bar", "cut"] {
         if let Some(value) = reply.get(key) {
             tree[key] = value.clone();
         }
     }
-    map::raw_tree(&tree, density)
+    let parsed = map::raw_tree(&tree, density)?;
+    let nodes = match tree["nodes"].take() {
+        Value::Array(nodes) => nodes,
+        _ => Vec::new(),
+    };
+    Ok((parsed, nodes))
 }
 
 impl TreeMemo {
@@ -170,11 +171,11 @@ impl TreeMemo {
                 .ok_or_else(|| unfit("a patch of a tree that is not held"))?;
             let nodes = rebuild(&base.nodes, patch)?;
             let parents = reply["p"].as_array().ok_or_else(|| unfit("no parents"))?;
-            (parsed(reply, &nodes, parents, density)?, nodes)
+            parsed(reply, nodes, parents, density)?
         } else {
             let tree = map::raw_tree(reply, density)?;
             let nodes = reply["nodes"].as_array().cloned().unwrap_or_default();
-            (tree, nodes.into_iter().map(without_parent).collect())
+            (tree, nodes)
         };
         let new = generation.map(|generation| Held {
             generation,
@@ -280,7 +281,14 @@ mod tests {
             json!({"gen": 5, "from": 4, "windows": [], "patch": [[3, 2]], "p": [-1, 0]}),
             json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 2]], "p": [-1]}),
             json!({"gen": 5, "from": 4, "windows": [], "patch": [[18446744073709551615u64, 2]], "p": [-1, 0]}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 18446744073709551615u64]], "p": [-1, 0]}),
             json!({"gen": 5, "from": 4, "windows": [], "patch": [7], "p": [-1]}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": 7, "p": [-1]}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 1]]}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 1]], "p": 7}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 2]], "p": [-1, 0, 1]}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 1]], "p": [0]}),
+            json!({"gen": 5, "from": 4, "windows": [], "patch": [[0, 1]], "p": [1]}),
         ];
         for reply in broken {
             let memo = TreeMemo::default();
@@ -288,6 +296,102 @@ mod tests {
             let e = memo.accept(memo.held(), &reply, 2.0).unwrap_err();
             assert!(matches!(e, Error::Transport { .. }), "{reply}: {e:?}");
             assert!(memo.held().is_none(), "{reply}");
+        }
+    }
+
+    /// A patch reply of `whole`, as the agent writes one: its windows and bar, the runs it lists and every parent.
+    fn patch_of(whole: &Value, from: u64, patch: Value, parents: Vec<Value>) -> Value {
+        let mut reply = json!({"gen": from + 1, "from": from, "patch": patch, "p": parents,
+                               "windows": whole["windows"]});
+        for key in ["bar", "cut"] {
+            if let Some(value) = whole.get(key) {
+                reply[key] = value.clone();
+            }
+        }
+        reply
+    }
+
+    /// Screens the agent was recorded saying, so a patch of each stands for the tree its whole reply did.
+    const SCREENS: [(&str, &str); 5] = [
+        (
+            "real settings",
+            include_str!("../../core/tests/fixtures/android/real_settings_main.json"),
+        ),
+        (
+            "honor wikipedia",
+            include_str!("../../core/tests/fixtures/android/honor_wikipedia_main.json"),
+        ),
+        (
+            "hn front page",
+            include_str!("../../core/tests/fixtures/android/hn_front_page.json"),
+        ),
+        (
+            "chrome fixed bar",
+            include_str!("../../core/tests/fixtures/android/chrome_fixed_bar.json"),
+        ),
+        (
+            "flutter form",
+            include_str!("../../core/tests/fixtures/android/flutter_form.json"),
+        ),
+    ];
+
+    #[test]
+    fn a_patch_of_a_recorded_screen_parses_to_the_tree_its_whole_reply_parsed_to() {
+        for (name, json) in SCREENS {
+            let mut whole: Value = serde_json::from_str(json).unwrap();
+            whole["gen"] = 1.into();
+            let density = whole["density"].as_f64().unwrap_or(2.625) as f32;
+            let nodes = whole["nodes"].as_array().unwrap().clone();
+            let parents: Vec<Value> = nodes.iter().map(|n| n["p"].clone()).collect();
+            let memo = TreeMemo::default();
+            let want = memo.accept(None, &whole, density).unwrap();
+            for held in 2..4 {
+                let patch = patch_of(&whole, held - 1, json!([[0, nodes.len()]]), parents.clone());
+                let got = memo.accept(memo.held(), &patch, density).unwrap();
+                assert_eq!(got, want, "{name}, generation {held}");
+            }
+            let replaced = nodes.len() / 2;
+            let mut edited = nodes.clone();
+            edited[replaced]["desc"] = json!("changed");
+            let mut again = whole.clone();
+            again["nodes"] = Value::Array(edited.clone());
+            again["gen"] = 4.into();
+            let want = TreeMemo::default().accept(None, &again, density).unwrap();
+            let plan = json!([
+                [0, replaced],
+                edited[replaced],
+                [replaced + 1, nodes.len() - replaced - 1]
+            ]);
+            let patch = patch_of(&again, 3, plan, parents.clone());
+            let got = memo.accept(memo.held(), &patch, density).unwrap();
+            assert_eq!(got, want, "{name}, one node replaced");
+        }
+    }
+
+    /// A patch lists the parent of every node: the ones it lists are the ones the tree gets, not those of the walk
+    /// the runs come from, which the host keeps only to rebuild them.
+    #[test]
+    fn a_patch_takes_the_parents_it_lists_not_those_of_the_walk_it_patches() {
+        let memo = TreeMemo::default();
+        memo.accept(None, &full(1, &screen()), 2.0).unwrap();
+        for (round, parents) in [[-1, 0, 0, 0], [-1, 0, 1, 0]].into_iter().enumerate() {
+            let once = [
+                node(-1, "root"),
+                node(0, "first row of the list"),
+                node(parents[2], "inside the first row"),
+                node(0, "second row of the list"),
+            ];
+            let whole = full(round as u64 + 20, &once);
+            let want = TreeMemo::default().accept(None, &whole, 2.0).unwrap();
+            let patch = patch_of(
+                &whole,
+                round as u64 + 1,
+                json!([[0, 4]]),
+                parents.iter().map(|p| json!(p)).collect(),
+            );
+            let got = memo.accept(memo.held(), &patch, 2.0).unwrap();
+            assert_eq!(got, want, "round {round}");
+            assert_eq!(got.nodes[2].parent, usize::try_from(parents[2]).ok());
         }
     }
 

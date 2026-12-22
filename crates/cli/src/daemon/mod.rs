@@ -759,7 +759,10 @@ impl Daemon {
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(session.to_string());
                 }
-                Ok(json!({"version": VERSION, "pid": std::process::id()}))
+                Ok(
+                    json!({"version": VERSION, "pid": std::process::id(), "check_same": true,
+                          "inline_shot": true, "until_checked": true}),
+                )
             }
             "mask" => Ok(json!({"text": params["text"]})),
             "expect" => {
@@ -1121,6 +1124,9 @@ impl Daemon {
                                 ));
                             }
                         }
+                        if let Err(why) = crate::wire::check_same_plan(&batch.steps) {
+                            return Err(RpcError::invalid_params(why));
+                        }
                         Call::Batch(batch)
                     }
                     "check" => Call::Check(rpc::params(params)?),
@@ -1476,6 +1482,7 @@ impl Daemon {
                 self.scope.clone(),
                 self.notices.clone(),
                 self.stops.clone(),
+                self.traces.options(),
             )
         };
         let mut actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());

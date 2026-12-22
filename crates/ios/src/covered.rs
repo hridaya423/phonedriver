@@ -50,18 +50,44 @@ fn meet(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-fn within(nodes: &[Value], list: usize) -> Vec<bool> {
-    let mut under = vec![false; nodes.len()];
-    for i in list + 1..nodes.len() {
-        under[i] = nodes[i]["p"]
-            .as_u64()
+/// Each node's parent, as the wire names it, read once.
+fn parents_of(nodes: &[Value]) -> Vec<Option<u64>> {
+    nodes.iter().map(|n| n["p"].as_u64()).collect()
+}
+
+fn within(parents: &[Option<u64>], list: usize) -> Vec<bool> {
+    let mut under = vec![false; parents.len()];
+    for i in list + 1..parents.len() {
+        under[i] = parents[i]
             .map(|p| p as usize)
             .is_some_and(|p| p == list || under.get(p) == Some(&true));
     }
     under
 }
 
+/// The kinds of node `covers` tells apart, from a `cls` already read.
+const OTHER: u8 = 0;
+const LIST: u8 = 1;
+const ROW: u8 = 2;
+const TEXT: u8 = 3;
+const KEYBOARD: u8 = 4;
+
+fn kind_code(kind: &str) -> u8 {
+    match kind {
+        "Table" | "CollectionView" | "ScrollView" => LIST,
+        "Button" | "Link" | "Switch" => ROW,
+        "StaticText" => TEXT,
+        "Keyboard" => KEYBOARD,
+        _ => OTHER,
+    }
+}
+
 /// The lists of a runner's snapshot with text over their rows.
+///
+/// A list of 2,710 rows asked for each node's kind twice over and for its parent once more, so the kind and the parent
+/// are read once for the whole screen; the name and the frame a row's own search wants are read as the search reaches
+/// the row, because a screen of a list and its text over it holds few rows that are candidates and thousands that are
+/// not.
 pub fn covers(reply: &Value) -> Vec<Cover> {
     let Some(nodes) = reply["nodes"].as_array() else {
         return Vec::new();
@@ -69,44 +95,50 @@ pub fn covers(reply: &Value) -> Vec<Cover> {
     let Some(screen) = nodes.first().map(frame) else {
         return Vec::new();
     };
-    let keys_top = nodes
-        .iter()
-        .filter(|n| kind(n) == "Keyboard" || n["id"] == "inputView")
-        .map(|n| frame(n)[1])
+    let kinds: Vec<u8> = nodes.iter().map(|n| kind_code(kind(n))).collect();
+    let lists = (0..nodes.len()).any(|i| kinds[i] == LIST && visible(&nodes[i]));
+    if !lists {
+        return Vec::new();
+    }
+    let parents = parents_of(nodes);
+    let keys_top = (0..nodes.len())
+        .filter(|&i| kinds[i] == KEYBOARD || nodes[i]["id"] == "inputView")
+        .map(|i| frame(&nodes[i])[1])
         .fold(screen[3], f64::min);
     let clear = [screen[0], screen[1], screen[2], keys_top];
     let mut found = Vec::new();
-    for (list, l) in nodes.iter().enumerate() {
-        if !matches!(kind(l), "Table" | "CollectionView" | "ScrollView") || !visible(l) {
+    for list in 0..nodes.len() {
+        if kinds[list] != LIST || !visible(&nodes[list]) {
             continue;
         }
-        let under = within(nodes, list);
-        let of = |wanted: &[&str]| -> Vec<usize> {
+        let seen = frame(&nodes[list]);
+        let under = within(&parents, list);
+        let of = |wanted: &[u8]| -> Vec<usize> {
             (0..nodes.len())
                 .filter(|&i| {
                     let n = &nodes[i];
                     under[i]
-                        && wanted.contains(&kind(n))
+                        && wanted.contains(&kinds[i])
                         && visible(n)
                         && named(n)
                         && inside(frame(n), clear)
                 })
                 .collect()
         };
-        let mut rows = of(&["Button", "Link", "Switch"]);
+        let mut rows = of(&[ROW]);
         if rows.len() < 2 {
-            rows = of(&["Button", "Link", "Switch", "StaticText"]);
+            rows = of(&[ROW, TEXT]);
         }
         if rows.len() < 2 {
             continue;
         }
         let over = (list + 1..nodes.len()).find(|&i| {
             let n = &nodes[i];
-            n["p"] == l["p"]
-                && kind(n) == "StaticText"
+            parents[i] == parents[list]
+                && kinds[i] == TEXT
                 && visible(n)
                 && named(n)
-                && inside(frame(n), frame(l))
+                && inside(frame(n), seen)
                 && rows.iter().any(|&r| meet(frame(&nodes[r]), frame(n)))
         });
         let Some(text) = over else {
@@ -132,7 +164,7 @@ pub fn hide(reply: &mut Value, cover: &Cover, shown: &[bool]) {
     let Some(nodes) = reply["nodes"].as_array_mut() else {
         return;
     };
-    let under = within(nodes, cover.list);
+    let under = within(&parents_of(nodes), cover.list);
     for (i, n) in nodes.iter_mut().enumerate() {
         if (i == cover.list || under[i])
             && let Some(f) = n["f"].as_str()
@@ -146,6 +178,7 @@ pub fn hide(reply: &mut Value, cover: &Cover, shown: &[bool]) {
 mod tests {
     use super::*;
     use phonedriver_core::geometry::Size;
+    use serde_json::json;
 
     /// Settings' search with no results on an iOS 26.5 Simulator, with XCTest's visibility attribute for each node.
     fn no_results() -> Value {
@@ -188,5 +221,40 @@ mod tests {
                 "{hidden} is still shown: {after:?}"
             );
         }
+    }
+
+    /// A list with nothing over its rows is asked nothing, so XCTest is never asked for the visibility of a long
+    /// list's rows on a screen that hides nothing.
+    #[test]
+    fn a_list_with_no_text_over_its_rows_is_left_alone() {
+        let reply = json!({"nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeTable", "b": [0, 62, 402, 874], "f": "vVeS"},
+            {"p": 1, "cls": "XCUIElementTypeCell", "b": [0, 100, 402, 140], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeButton", "text": "General", "b": [16, 100, 386, 140], "f": "vVe"},
+            {"p": 1, "cls": "XCUIElementTypeCell", "b": [0, 140, 402, 180], "f": "vVe"},
+            {"p": 4, "cls": "XCUIElementTypeButton", "text": "Camera", "b": [16, 140, 386, 180], "f": "vVe"}
+        ]});
+        assert_eq!(covers(&reply), Vec::new());
+    }
+
+    /// A form's rows are text alone and a list of them is still a list with text over it: the rows asked about widen
+    /// to `StaticText` when a few texts make no button, no link and no switch.
+    #[test]
+    fn a_list_of_texts_alone_has_a_cover_and_asks_about_its_text_first() {
+        let reply = json!({"nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeTable", "b": [0, 62, 402, 874], "f": "vVeS"},
+            {"p": 1, "cls": "XCUIElementTypeCell", "b": [0, 100, 402, 140], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeStaticText", "text": "Alpha", "b": [16, 100, 386, 140], "f": "vVe"},
+            {"p": 1, "cls": "XCUIElementTypeCell", "b": [0, 140, 402, 180], "f": "vVe"},
+            {"p": 4, "cls": "XCUIElementTypeStaticText", "text": "Beta", "b": [16, 140, 386, 180], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeStaticText", "text": "No Results", "b": [16, 100, 386, 160], "f": "vVe"}
+        ]});
+        let found = covers(&reply);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let ask = found[0].ask();
+        assert_eq!(ask[0], 6, "the text over the list is asked about first");
+        assert_eq!(ask.len(), 3, "the text and the two rows it has");
     }
 }

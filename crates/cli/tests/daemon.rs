@@ -1642,6 +1642,220 @@ async fn a_check_in_a_batch_that_reads_another_value_stops_the_steps_after_it() 
     assert!(e.message.contains("no `equal`"), "{e:?}");
 }
 
+/// The handshake a client gates `check_same` on (0.2.5 task 3): a daemon that can keep the step says so at the top of
+/// its `hello` reply, and one older than the step says nothing, so a client can refuse to send it. Everything the
+/// reply said before is still there.
+#[tokio::test]
+async fn a_daemon_that_can_keep_check_same_says_so_in_its_hello_reply() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "hello",
+        json!({"version": env!("CARGO_PKG_VERSION"), "client": "test"}),
+    )
+    .await;
+    assert_eq!(r["check_same"], true, "{r}");
+    assert_eq!(r["version"], env!("CARGO_PKG_VERSION"), "{r}");
+    assert!(r["pid"].as_u64().unwrap() > 0, "{r}");
+}
+
+/// A cart whose two buttons change the total as they are pressed: `One` adds a line (€37.48) and `Two` takes it back
+/// (€24.99), so one batch can leave the screen as it found it or not.
+fn quantity(fake: &FakeDevice) {
+    fake.on_gesture(|g| {
+        let y = g.fingers.first()?.first()?.at.y;
+        Some(vec![match y as i32 {
+            200..=259 => receipt("€37.48"),
+            300..=359 => receipt("€24.99"),
+            _ => return None,
+        }])
+    });
+}
+
+/// Issue #52's other half, 0.2.5 task 3: `check … as` names a reading, and a later step of the same batch holds the
+/// screen to it exactly, so "note the total, change the quantity, undo it, the total is back" is one request. The
+/// value compared is the screen's on both sides: nothing is folded and nothing comes from the request. The step names
+/// the reading it is held to, not the nearest one: a second check of a button that reads no value is passed over.
+#[tokio::test(start_paused = true)]
+async fn a_check_same_holds_a_later_step_to_the_value_an_earlier_one_read() {
+    let (source, fake) = FakeSource::with(vec![receipt("€24.99")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    quantity(&fake);
+    let r = ok(
+        &d,
+        "default",
+        "batch",
+        batch(json!([
+            {"kind": "check", "target": {"text": "Total"}, "as": "total"},
+            {"kind": "check", "target": {"text": "One"}, "as": "button"},
+            {"kind": "tap", "target": {"text": "One"}},
+            {"kind": "tap", "target": {"text": "Two"}},
+            {"kind": "check_same", "target": {"text": "Total"}, "from": "total"},
+        ])),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let steps = r["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 5, "{r}");
+    assert_eq!(steps[0]["summary"], "\"Total\" = \"€24.99\" · total", "{r}");
+    assert_eq!(steps[1]["summary"], "\"One\" is shown · button", "{r}");
+    assert_eq!(
+        steps[4]["summary"], "\"Total\" = \"€24.99\" · the same as step 1 read",
+        "{r}"
+    );
+    assert_eq!(tapped_at(&fake).len(), 2, "{r}");
+    let saved = ok(&d, "default", "journal", json!({})).await;
+    let last = saved["steps"].as_array().unwrap().last().unwrap();
+    assert!(
+        last["manual"].is_string(),
+        "a replay must stop at a step whose reading is gone, not re-run it: {saved}"
+    );
+    assert!(last["params"].is_null(), "{saved}");
+}
+
+/// The wrong result the step exists to catch: the quantity went up and nothing put it back, so the total is not the
+/// one step 1 read and the step after the comparison does not run.
+#[tokio::test(start_paused = true)]
+async fn a_check_same_stops_the_batch_when_the_value_is_not_the_one_the_earlier_step_read() {
+    let (source, fake) = FakeSource::with(vec![receipt("€24.99")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    quantity(&fake);
+    let r = ok(
+        &d,
+        "default",
+        "batch",
+        batch(json!([
+            {"kind": "check", "target": {"text": "Total"}, "as": "total"},
+            {"kind": "tap", "target": {"text": "One"}},
+            {"kind": "check_same", "target": {"text": "Total"}, "from": "total"},
+            {"kind": "tap", "target": {"text": "Two"}},
+        ])),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["failed"]["step"], 3, "{r}");
+    assert_eq!(
+        r["failed"]["error"]["data"]["code_name"], "not_as_expected",
+        "{r}"
+    );
+    assert_eq!(
+        r["failed"]["error"]["message"], "\"Total\" shows \"€37.48\", not \"€24.99\"",
+        "{r}"
+    );
+    assert_eq!(r["steps"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(
+        tapped_at(&fake).len(),
+        1,
+        "the step after the comparison did not run: {r}"
+    );
+}
+
+/// A `check_same` the daemon cannot keep refuses the whole batch before its first step, so the tap in front of it
+/// never happens: an unknown name, a forward reference, a name two checks took, a point, a ninth reading, and a step
+/// this daemon would have to guess at.
+#[tokio::test(start_paused = true)]
+async fn a_check_same_that_cannot_be_kept_refuses_the_batch_before_any_step_runs() {
+    let (source, fake) = FakeSource::with(vec![receipt("€24.99")]);
+    let (d, _home) = daemon(source);
+    let tap = json!({"kind": "tap", "target": {"text": "One"}});
+    let check = |name: &str| json!({"kind": "check", "target": {"text": "Total"}, "as": name});
+    let same =
+        |from: &str| json!({"kind": "check_same", "target": {"text": "Total"}, "from": from});
+    let nine: Vec<Value> = (0..9)
+        .flat_map(|i| [check(&format!("t{i}")), same(&format!("t{i}"))])
+        .collect();
+    let mut over_limit = vec![tap.clone()];
+    over_limit.extend(nine);
+    over_limit.push(same("t8"));
+    let point =
+        json!({"kind": "check_same", "target": {"point": {"x": 10.0, "y": 10.0}}, "from": "total"});
+    let extra = json!({"kind": "check_same", "target": {"text": "Total"}, "from": "total", "equals": "€24.99"});
+    let blank = json!({"kind": "check_same", "target": {"text": "Total"}, "from": " "});
+    let unnamed = json!({"kind": "check_same", "target": {"text": "Total"}});
+    let cases: Vec<(Vec<Value>, &str)> = vec![
+        (
+            vec![tap.clone(), same("total")],
+            "step 2: `from` \"total\" names no earlier `check` of this batch with `as`; no step ran",
+        ),
+        (
+            vec![tap.clone(), same("later"), check("later")],
+            "step 2: `from` \"later\" names step 3, which comes after this one, and a `check_same` reads a step before it; no step ran",
+        ),
+        (
+            vec![tap.clone(), check("total"), check("total"), same("total")],
+            "step 3: `as` \"total\" names step 2 of this batch too, and a `check_same` reads one reading; no step ran",
+        ),
+        (
+            vec![tap.clone(), check("total"), point],
+            "step 3: a check_same reads an element, so its target is a text, an id or a ref, not a point; no step ran",
+        ),
+        (
+            vec![tap.clone(), check("total"), extra],
+            "step 3: a check_same step takes only `target` and `from`, not `equals`; no step ran",
+        ),
+        (
+            vec![tap.clone(), check("total"), blank],
+            "step 3: a check_same step's `from` is the `as` of an earlier `check` of this batch, and is not empty; no step ran",
+        ),
+        (
+            vec![tap.clone(), check("total"), unnamed],
+            "step 3: the check_same step is malformed: missing field `from`; no step ran",
+        ),
+        (
+            over_limit,
+            "step 19: a batch holds at most 8 readings for `check_same`, and this one holds another; no step ran",
+        ),
+    ];
+    for (steps, said) in cases {
+        let e = err(&d, "default", "batch", batch(json!(steps))).await;
+        assert_eq!(e.code, -32602, "{e:?}");
+        assert!(e.message.contains(said), "{said:?} not in {:?}", e.message);
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+        assert_eq!(fake.tree_reads(), 0, "{:?}", fake.calls());
+    }
+}
+
+/// A reading belongs to the batch that made it: the next call cannot name it, so no value is revived by a retry, a
+/// resumed approval or a batch written against an older plan.
+#[tokio::test(start_paused = true)]
+async fn a_reading_from_one_batch_holds_nothing_in_the_next() {
+    let (source, fake) = FakeSource::with(vec![receipt("€24.99")]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "batch",
+        batch(json!([{"kind": "check", "target": {"text": "Total"}, "as": "total"}])),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let e = err(
+        &d,
+        "default",
+        "batch",
+        batch(json!([
+            {"kind": "tap", "target": {"text": "One"}},
+            {"kind": "check_same", "target": {"text": "Total"}, "from": "total"},
+        ])),
+    )
+    .await;
+    assert_eq!(e.code, -32602, "{e:?}");
+    assert!(
+        e.message
+            .contains("step 2: `from` \"total\" names no earlier `check`"),
+        "{e:?}"
+    );
+    assert!(
+        tapped_at(&fake).is_empty(),
+        "the tap in front of it did not run: {:?}",
+        fake.calls()
+    );
+}
+
 /// Issue #37: a tap that found no element answered with a hint to run `snapshot`, a model turn spent fetching the
 /// screen the daemon had just read. The failure carries that screen, against the one the agent last saw.
 #[tokio::test(start_paused = true)]
@@ -4775,4 +4989,356 @@ async fn a_secret_for_a_field_that_became_a_web_page_s_is_refused() {
             fake.calls()
         );
     }
+}
+
+/// The 0.2.5 Task 3 spike's departures board (`spikes/025-selection/`): one list that scrolls, one tappable row per
+/// service, and the fare in the row's own hint, so which row is the answer is public screen text and changes while
+/// a caller is deciding.
+const BOARD_APP: &str = "com.example.departures";
+
+fn board(rows: &[(&str, &str)]) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#.to_string(),
+        r#"{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down","scroll_up"],"coll":{"rows":3,"cols":1}}"#
+            .to_string(),
+    ];
+    for (i, (name, fare)) in rows.iter().enumerate() {
+        let top = 100 + 100 * i as i32;
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{name}","hint":"{fare}","b":[0,{top},360,{}],"f":"vVe","a":["tap"],"item":{{"row":{i},"col":0}}}}"#,
+            top + 90
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{BOARD_APP}","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The same app showing one line and no list.
+fn title_screen(title: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{BOARD_APP}","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"{title}","b":[0,100,360,190],"f":"vVe"}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+const LEEDS: &str = "Leeds · 11:20";
+const YORK: &str = "York · 11:40";
+
+/// The ref the screen this session was shown gave the element with this label.
+fn ref_of(shown: &Value, label: &str) -> String {
+    shown["elements"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["label"] == label))
+        .and_then(|e| e["ref"].as_str())
+        .unwrap_or_else(|| panic!("no element reads {label:?} in {shown}"))
+        .to_string()
+}
+
+/// Where the one touch the device was sent went, in points.
+fn tapped_at(fake: &FakeDevice) -> Vec<Point> {
+    fake.calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Gesture(g) => g.fingers.first()?.first().map(|p| p.at),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Issue: the spike found the guarded arm of 0.2.5 Task 3 wrong in all 12 `stale_price` runs, because a rival row
+/// became cheaper while the chosen row stayed as it was, and a `check` of the chosen row's own operands passes.
+#[tokio::test(start_paused = true)]
+async fn a_check_of_the_chosen_row_passes_while_another_row_of_the_list_became_cheaper() {
+    let (source, fake) = FakeSource::with(vec![board(&[
+        (LEEDS, "€16.90 each"),
+        (YORK, "€17.50 each"),
+    ])]);
+    let (d, _home) = daemon(source);
+    let shown = ok(&d, "s", "snapshot", json!({"elements": true})).await;
+    let leeds = ref_of(&shown, LEEDS);
+    fake.set_tree(board(&[(LEEDS, "€16.90 each"), (YORK, "€12.00 each")]));
+    let r = ok(
+        &d,
+        "s",
+        "batch",
+        batch(json!([
+            {"kind": "check", "target": {"ref": leeds}, "equals": "€16.90 each"},
+            {"kind": "tap", "target": {"ref": leeds}},
+        ])),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 2, "{r}");
+    let went = tapped_at(&fake);
+    assert_eq!(went.len(), 1, "{r}");
+    assert!(went[0].y < 200.0, "the touch went to {}: {r}", went[0].y);
+}
+
+/// The guarded tap of 0.2.5 Task 3: a row decided from a screen this session showed it, sent only while that row
+/// and every row of its list still read as they read then.
+async fn guarded(d: &Daemon, session: &str, shown: &Value, label: &str) -> Value {
+    let row = ref_of(shown, label);
+    ok(
+        d,
+        session,
+        "batch",
+        batch(json!([{"kind": "tap_observed", "row": row}])),
+    )
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_guarded_tap_lands_on_the_row_while_the_list_reads_as_it_did() {
+    let (source, fake) = FakeSource::with(vec![board(&[
+        (LEEDS, "€16.90 each"),
+        (YORK, "€17.50 each"),
+    ])]);
+    let (d, _home) = daemon(source);
+    let shown = ok(&d, "s", "snapshot", json!({"elements": true})).await;
+    let r = guarded(&d, "s", &shown, LEEDS).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 1, "{r}");
+    let went = tapped_at(&fake);
+    assert_eq!(went.len(), 1, "{r}");
+    assert!(went[0].y < 200.0, "the touch went to {}: {r}", went[0].y);
+    let saved = ok(&d, "s", "journal", json!({})).await;
+    assert!(
+        saved["steps"][0]["manual"].is_string(),
+        "a replay must stop at a guarded tap rather than tap the row unguarded: {saved}"
+    );
+    assert!(saved["steps"][0]["params"].is_null(), "{saved}");
+}
+
+/// What the spike's `stale_price` and the other ways the decided screen stops being the screen in front have in
+/// common: the touch is not sent, and the reply says what moved. Every case is the same board, read once, moved.
+#[tokio::test(start_paused = true)]
+async fn a_guarded_tap_sends_nothing_when_the_list_is_not_what_it_read() {
+    type Moved = fn(&Arc<FakeDevice>);
+    let cheaper: Moved = |fake| {
+        fake.set_tree(board(&[(LEEDS, "€16.90 each"), (YORK, "€12.00 each")]));
+    };
+    let own_row: Moved = |fake| {
+        fake.set_tree(board(&[(LEEDS, "€19.90 each"), (YORK, "€17.50 each")]));
+    };
+    let appeared: Moved = |fake| {
+        fake.set_tree(board(&[
+            (LEEDS, "€16.90 each"),
+            (YORK, "€17.50 each"),
+            ("Hull · 12:05", "€9.00 each"),
+        ]));
+    };
+    let list_gone: Moved = |fake| {
+        fake.set_tree(title_screen(LEEDS));
+    };
+    let row_gone: Moved = |fake| {
+        fake.set_tree(title_screen("All services"));
+    };
+    let another_app: Moved = |fake| {
+        fake.set_tree(
+            RawTree::from_android_json(
+                r#"{"windows":[{"id":1,"type":"application","package":"com.example.elsewhere","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Leeds · 11:20","b":[0,100,360,190],"f":"vVe"}]}"#,
+                Scale { density: 1.0 },
+            )
+            .unwrap(),
+        );
+    };
+    for (moved, why, says) in [
+        (
+            cheaper,
+            "another row became cheaper",
+            "row 2 of the list reads",
+        ),
+        (
+            own_row,
+            "the chosen row's own fare moved",
+            "row 1 of the list reads",
+        ),
+        (
+            appeared,
+            "a third row appeared",
+            "holds 3 rows now and held 2",
+        ),
+        (
+            list_gone,
+            "the list is gone",
+            "the list the row was read in is not on the screen now; nothing was touched",
+        ),
+        (row_gone, "the row is gone", "is no longer on screen"),
+        (
+            another_app,
+            "another app is in front",
+            "com.example.elsewhere is in front, and the row was read on com.example.departures; nothing was touched",
+        ),
+    ] {
+        let (source, fake) = FakeSource::with(vec![board(&[
+            (LEEDS, "€16.90 each"),
+            (YORK, "€17.50 each"),
+        ])]);
+        let (d, _home) = daemon(source);
+        let shown = ok(&d, "s", "snapshot", json!({"elements": true})).await;
+        moved(&fake);
+        let r = guarded(&d, "s", &shown, LEEDS).await;
+        assert_eq!(r["ok"], false, "{why}: {r}");
+        assert_eq!(r["failed"]["step"], 1, "{why}: {r}");
+        let message = r["failed"]["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{why}: {message}");
+        assert_eq!(tapped_at(&fake).len(), 0, "{why}: a touch was sent");
+    }
+}
+
+/// A guarded tap has nothing to hold a row to when the session was shown no whole screen: no read at all, a read
+/// with lines left out, or the screen of a session whose last action failed.
+#[tokio::test(start_paused = true)]
+async fn a_guarded_tap_without_a_whole_screen_in_hand_sends_nothing() {
+    let (source, fake) = FakeSource::with(vec![board(&[
+        (LEEDS, "€16.90 each"),
+        (YORK, "€17.50 each"),
+    ])]);
+    let (d, _home) = daemon(source);
+    let none = ok(
+        &d,
+        "s",
+        "batch",
+        batch(json!([{"kind": "tap_observed", "row": "e2"}])),
+    )
+    .await;
+    assert_eq!(none["ok"], false, "{none}");
+    assert!(
+        none["failed"]["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no screen of this session is in hand"),
+        "{none}"
+    );
+    let part = ok(
+        &d,
+        "s",
+        "snapshot",
+        json!({"max_lines": 1, "elements": true}),
+    )
+    .await;
+    let r = guarded(&d, "s", &part, LEEDS).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["failed"]["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("read with lines left out"),
+        "{r}"
+    );
+    assert_eq!(tapped_at(&fake).len(), 0);
+}
+
+/// The binding is to the screen this session was shown before the batch began, so a guarded tap after another step
+/// would be held to a screen that step moved: it is refused, and the step before it stays done.
+#[tokio::test(start_paused = true)]
+async fn a_guarded_tap_is_the_first_step_of_its_batch() {
+    let (source, fake) = FakeSource::with(vec![board(&[
+        (LEEDS, "€16.90 each"),
+        (YORK, "€17.50 each"),
+    ])]);
+    let (d, _home) = daemon(source);
+    let shown = ok(&d, "s", "snapshot", json!({"elements": true})).await;
+    let row = ref_of(&shown, LEEDS);
+    let r = ok(
+        &d,
+        "s",
+        "batch",
+        batch(json!([
+            {"kind": "check", "target": {"ref": row}},
+            {"kind": "tap_observed", "row": row},
+        ])),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["failed"]["step"], 2, "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 1, "{r}");
+    assert!(
+        r["failed"]["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("is the first step of its batch"),
+        "{r}"
+    );
+    assert_eq!(tapped_at(&fake).len(), 0);
+}
+
+/// A board whose rows are containers with the service and its fare as children, which is how a list of clickable
+/// rows is built. The fare is a control of its own, so the tree keeps it under the row instead of merging its text
+/// into it: what a row reads as is everything under it, not the row element's own text alone.
+fn wrapped_board(rows: &[(&str, &str)]) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#.to_string(),
+        r#"{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down","scroll_up"],"coll":{"rows":3,"cols":1}}"#
+            .to_string(),
+    ];
+    let mut next = 2;
+    for (i, (name, fare)) in rows.iter().enumerate() {
+        let row = next;
+        next += 3;
+        let top = 100 + 100 * i as i32;
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.LinearLayout","b":[0,{top},360,{}],"f":"vVe","a":["tap"],"item":{{"row":{i},"col":0}}}}"#,
+            top + 90
+        ));
+        nodes.push(format!(
+            r#"{{"p":{row},"w":1,"cls":"android.widget.TextView","text":"{name}","b":[0,{top},200,{}],"f":"vVe"}}"#,
+            top + 90
+        ));
+        nodes.push(format!(
+            r#"{{"p":{row},"w":1,"cls":"android.widget.Button","text":"{fare}","b":[200,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 90
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{BOARD_APP}","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// A row's own element carries no text when the row is a container: the fare that moved is a child's, and the
+/// row still has to be refused for it.
+#[tokio::test(start_paused = true)]
+async fn a_guarded_tap_sends_nothing_when_a_child_of_a_rival_row_changed() {
+    let (source, fake) = FakeSource::with(vec![wrapped_board(&[
+        (LEEDS, "€16.90 each"),
+        (YORK, "€17.50 each"),
+    ])]);
+    let (d, _home) = daemon(source);
+    let shown = ok(&d, "s", "snapshot", json!({"elements": true})).await;
+    let leeds = shown["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["label"] == LEEDS)
+        .map(|e| e["ref"].as_str().unwrap().to_string())
+        .expect("the Leeds row's own text is on the screen");
+    fake.set_tree(wrapped_board(&[
+        (LEEDS, "€16.90 each"),
+        (YORK, "€12.00 each"),
+    ]));
+    let r = ok(
+        &d,
+        "s",
+        "batch",
+        batch(json!([{"kind": "tap_observed", "row": leeds}])),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["failed"]["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("row 2 of the list reads"),
+        "{r}"
+    );
+    assert_eq!(tapped_at(&fake).len(), 0);
 }

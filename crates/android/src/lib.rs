@@ -18,6 +18,7 @@ mod flutter;
 pub mod identity;
 pub mod install;
 mod keys;
+mod launch_timing;
 mod layouts;
 mod logs;
 pub mod map;

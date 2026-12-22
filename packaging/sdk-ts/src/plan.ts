@@ -129,6 +129,45 @@ function waitCondition(a: Args): Args {
 
 const checkParams = (a: Args): Args => compact({ target: target(a.target), equals: a.equals, as: a.as });
 
+function binding(raw: unknown): string {
+  const name = text(raw, "from");
+  if (!name.trim()) throw refuse("`from` is the `as` of an earlier `check` of this batch, and is not empty");
+  return name;
+}
+
+const refusedStep = (step: number, reason: string): string => `step ${step}: ${reason}; no step ran`;
+
+const kindOf = (step: unknown): unknown => (typeof step === "object" && step !== null ? (step as Args).kind : undefined);
+
+/**
+ * The whole of a batch's `check_same` grammar, as the daemon reads it before its first step (D1325), or undefined: a
+ * `from` that names no earlier `check` of the batch with `as`, one that names a later step, a name two checks took,
+ * and a point target. A batch with no `check_same` step costs one look at each step's kind and nothing else. The
+ * daemon's own budget of readings per batch is not counted here: that plan costs no step either.
+ */
+export function checkSamePlan(steps: unknown[]): string | undefined {
+  if (!steps.some((step) => kindOf(step) === "check_same")) return undefined;
+  const named: Array<[string, number]> = [];
+  for (const [i, step] of steps.entries()) {
+    const name = kindOf(step) === "check" ? (step as Args).as : undefined;
+    if (typeof name !== "string" || !name) continue;
+    const first = named.find(([other]) => other === name);
+    if (first) return refusedStep(i + 1, `\`as\` ${JSON.stringify(name)} names step ${first[1] + 1} of this batch too, and a \`check_same\` reads one reading`);
+    named.push([name, i]);
+  }
+  for (const [i, step] of steps.entries()) {
+    if (kindOf(step) !== "check_same") continue;
+    const aimed = (step as Args).target;
+    if (typeof aimed === "object" && aimed !== null && "point" in aimed) return refusedStep(i + 1, "a check_same reads an element, so its target is a text, an id or a ref, not a point");
+    const name = (step as Args).from;
+    if (typeof name !== "string" || !name.trim()) return refusedStep(i + 1, "`from` is the `as` of an earlier `check` of this batch, and is not empty");
+    const at = named.find(([other]) => other === name)?.[1];
+    if (at === undefined) return refusedStep(i + 1, `\`from\` ${JSON.stringify(name)} names no earlier \`check\` of this batch with \`as\``);
+    if (at > i) return refusedStep(i + 1, `\`from\` ${JSON.stringify(name)} names step ${at + 1}, which comes after this one, and a \`check_same\` reads a step before it`);
+  }
+  return undefined;
+}
+
 function region(raw: unknown): Args {
   const n = text(raw, "region").split(",").map((v) => v.trim());
   if (n.length !== 4 || !n.every((v) => NUMBER.test(v))) throw refuse(`\`region\` is \`x,y,width,height\` in points, not ${JSON.stringify(raw)}`);
@@ -147,6 +186,7 @@ const STEP_KEYS: Readonly<Record<string, string[]>> = {
   launch: ["app", "url", "restart", "grant"],
   wait: ["condition", "vpn", "log", "notification", "human", "app", "timeout_ms"],
   check: ["target", "equals", "as"],
+  check_same: ["target", "from"],
   assert: ["that", "target", "text", "equals", "timeout_ms", "jank", "slow_ui", "worst_ms", "mem_mb", "cpu", "threads", "clean", "max_added", "no_secrets"],
   set: ["fields"],
 };
@@ -182,6 +222,8 @@ function stepActions(step: unknown): Args[] {
       return [compact({ kind: "wait", condition: waitCondition(a), timeout_ms: a.timeout_ms })];
     case "check":
       return [{ kind: "check", ...checkParams(a) }];
+    case "check_same":
+      return [{ kind: "check_same", target: target(a.target), from: binding(a.from) }];
     case "assert":
       return [{ kind: "assert", ...assertParams(a) }];
     default:

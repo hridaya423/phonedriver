@@ -6,6 +6,7 @@ use super::{
 };
 use crate::element::Element;
 use crate::error::{Error, Op};
+use crate::raw::RawNode;
 
 /// Touches, keys, text and the clipboard.
 #[async_trait]
@@ -17,6 +18,16 @@ pub trait DeviceInput: DeviceCore {
         Ok(())
     }
     async fn gesture(&self, g: Gesture) -> Result<()>;
+    /// Performs the platform's own long click on `target`, a node of `app`'s screen that a caller resolved from a read
+    /// it holds (decision D1328). No touch is sent and nothing falls back to one: a device that cannot ask its platform
+    /// for a node refuses with `Unsupported` rather than tapping where the node is. The caller keeps the guards above
+    /// this — the approval guard, the aim, the settle whose diff reads the effect — and the device answers once.
+    async fn long_click(&self, _app: &AppId, _target: &RawNode) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Gesture,
+            reason: "this device cannot perform the platform's own long click on a node",
+        })
+    }
     /// Tells the device which windows, by id, the next touch was checked against. A device that can list its own
     /// windows just before it touches sends nothing and refuses with `AIM_CHANGED` when a window outside them (not the
     /// keyboard, a bar or an overlay of the accessibility service) has appeared since. `None` forgets it.

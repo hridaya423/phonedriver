@@ -5,7 +5,7 @@ import org.json.JSONObject;
 final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
             "gesture", "key", "text", "caret_end", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications",
-            "shell", "wake"));
+            "shell", "wake", "long_click"));
 
     private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
         long ms = Input.slowestKeyMs();
@@ -48,6 +48,11 @@ final class Ops {
                 }
                 Input.gesture(q.getJSONArray("pointers"));
                 return r;
+            case "long_click":
+                if (q.has("aim") && Accessibility.windowOutside(q.getJSONArray("aim"))) {
+                    return r.put("aim_changed", true);
+                }
+                return Accessibility.longClick(q);
             case "key": {
                 try {
                     TextInput.meantFor(q, q.has("app") ? Accessibility.focusedInput() : null);

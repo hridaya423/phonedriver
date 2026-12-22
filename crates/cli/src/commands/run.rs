@@ -263,6 +263,7 @@ pub fn run(cli: Cli) -> ExitCode {
                 approved: None,
                 files: files_folder(),
                 ask,
+                until_checked: None,
                 folder: None,
                 mcp: false,
             };
@@ -342,6 +343,9 @@ pub(crate) struct Globals {
     /// What the human approved, so the daemon runs the action only if the screen still shows it (decision D104).
     pub approved: Option<crate::wire::Approved>,
     pub ask: Vec<Category>,
+    /// The state a standalone `tap` asked to see on the control it taps (`until_checked` on the wire), and `None` for
+    /// every other call: the MCP server sets it, and it is sent only to a daemon that greets with the capability.
+    pub until_checked: Option<bool>,
     /// Where `paths/` is looked for (decision D118): the MCP server's folder, else the working directory.
     pub folder: Option<PathBuf>,
     /// The call is the MCP server's.
@@ -593,6 +597,9 @@ pub(super) fn act_params(g: &Globals, approval: Option<Approval>, action: Value)
     }
     if !g.expect.is_empty() {
         p["expect"] = json!(g.expect);
+    }
+    if let Some(checked) = g.until_checked {
+        p["until_checked"] = json!(checked);
     }
     on_device(g, p)
 }

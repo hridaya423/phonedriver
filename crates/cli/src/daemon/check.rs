@@ -63,6 +63,27 @@ fn plain(t: &str) -> String {
     fold(t).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The value a reading can be held to by a `check_same` (decision D1325): the text it read, when it read one and the
+/// device did not cut it. A cut reading is refused rather than compared, because the part it hides is the part two
+/// readings of one long value would differ in, and a total is not something to call the same on a prefix.
+pub fn hold(before: &Reading) -> Result<&str, &'static str> {
+    if before.cut {
+        return Err("a value the device cut short");
+    }
+    before.value.as_deref().ok_or("no value at all")
+}
+
+/// Whether `after` reads exactly `value`, which is what a `check_same` asks of the screen (decision D1325). Exact:
+/// nothing is folded, trimmed, joined or interpreted, so `€24.99` is not `€24.99 ` and not `€24.98`, and the value
+/// compared is always one a previous read of this screen made, never one from a request. A reading the device cut is
+/// refused for the reason [`hold`] gives.
+pub fn same_value(value: &str, after: &Reading) -> Result<bool, &'static str> {
+    if after.cut {
+        return Err("a value the device cut short");
+    }
+    Ok(after.value.as_deref() == Some(value))
+}
+
 fn wants_whole(whole: &str, value: &str, expected: &str) -> bool {
     let cut = plain(whole).replace(&plain(value), "");
     let cut = cut.trim_matches(|c: char| c.is_whitespace() || SEPARATORS.contains(&c));
@@ -304,6 +325,39 @@ mod tests {
             reading(&stacked, "Delivery", Some("Delivery")).line(),
             "\"Delivery\" is shown"
         );
+    }
+
+    #[test]
+    fn a_check_same_holds_a_target_to_exactly_the_value_an_earlier_read_made() {
+        fn reading(value: Option<&str>, cut: bool) -> Reading {
+            Reading {
+                name: "\"Total\"".into(),
+                value: value.map(str::to_string),
+                cut,
+                whole: None,
+            }
+        }
+        let before = reading(Some("€24.99"), false);
+        assert_eq!(hold(&before), Ok("€24.99"));
+        for other in ["€24.9", "€24.99 ", "€ 24.99", "€124.99", "24.99", "€24,99"] {
+            assert_eq!(
+                same_value("€24.99", &reading(Some(other), false)),
+                Ok(false),
+                "{other} is not the value that was read"
+            );
+        }
+        assert_eq!(
+            same_value("€24.99", &reading(Some("€24.99"), false)),
+            Ok(true)
+        );
+        assert_eq!(same_value("€24.99", &reading(None, false)), Ok(false));
+        let cut = reading(Some("Lorem ipsum dolor sit amet, cons…"), true);
+        assert_eq!(hold(&cut), Err("a value the device cut short"));
+        assert_eq!(
+            same_value("Lorem ipsum dolor sit amet, cons…", &cut),
+            Err("a value the device cut short")
+        );
+        assert_eq!(hold(&reading(None, false)), Err("no value at all"));
     }
 
     #[test]

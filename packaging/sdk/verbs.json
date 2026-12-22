@@ -1959,6 +1959,9 @@
  "not_in_sdk": {
   "devices": [
    "use"
+  ],
+  "tap": [
+   "until"
   ]
  }
 }

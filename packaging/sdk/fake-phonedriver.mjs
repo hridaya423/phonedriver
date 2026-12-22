@@ -120,7 +120,7 @@ export function serve(path) {
           send({ error: { code: -32010, message: `daemon is version ${VERSION}`, data: { code_name: "version_mismatch", daemon_version: VERSION, others } } });
         } else {
           client = m.params.client;
-          send({ result: { version: VERSION, pid: process.pid } });
+          send({ result: { version: VERSION, pid: process.pid, ...(env.FAKE_NO_CHECK_SAME ? {} : { check_same: true }) } });
         }
       } else if (m.method === "shutdown") {
         if (env.FAKE_WEDGED === "silent") return;

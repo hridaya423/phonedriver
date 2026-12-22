@@ -585,7 +585,8 @@ pub struct DeviceEntry {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScreenshotResult {
-    /// Empty when there is no picture: an `unlabeled` screenshot of a screen with no unlabeled controls.
+    /// Empty when there is no picture: an `unlabeled` screenshot of a screen with no unlabeled controls. Also empty
+    /// when the caller asked for the picture only (`inline_only`), which keeps no file to read.
     #[serde(default)]
     pub path: String,
     #[serde(default)]
@@ -632,6 +633,7 @@ pub struct Part {
     pub origin: PointJson,
     pub width: u32,
     pub height: u32,
+    /// Empty when the caller asked for the pictures only (`inline_only`), which keeps no files to read.
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_b64: Option<String>,
@@ -641,6 +643,11 @@ pub struct Part {
 pub struct ScreenshotParams {
     #[serde(default)]
     pub inline: bool,
+    /// The picture in the reply only: the daemon keeps no file and `path` comes back empty. A caller that hands the path
+    /// to something that reads it leaves this out. A daemon that does not know the parameter refuses a request that
+    /// carries it, so a client asks only a daemon whose greeting said `inline_shot`.
+    #[serde(default)]
+    pub inline_only: bool,
     /// The whole screen at its own pixels, for `store-shots`.
     #[serde(default)]
     pub pixels: bool,
@@ -1067,6 +1074,10 @@ pub struct ActParams {
     /// settled, which `diff-builds` compares (decision D610).
     #[serde(default)]
     pub drawn: bool,
+    /// A tap that asked to see one control's own state (`until` on the `tap` tool): the daemon reports that one fact,
+    /// and the screen may still change, instead of waiting for all of it to settle (plan 2 of the 0.2.5 speed plan).
+    #[serde(default)]
+    pub until_checked: Option<bool>,
 }
 
 /// `expect`: set the session's standing orders, clear them, or (with neither) list them.
@@ -1281,10 +1292,105 @@ pub enum Step {
     Look {
         find: Option<String>,
     },
+    /// A tap of the one row the caller chose from the screen this session showed it (decision D1323), sent only
+    /// when that row and every row of the list it is in still read as they read then.
+    Observed(ObservedTap),
+    /// A check held to the value an earlier `check … as` of the same batch read (decision D1325): it reads a fresh
+    /// screen and refuses unless the value is exactly that one. Nothing is touched, and the readings live in the one
+    /// batch that bound them.
+    CheckSame(CheckSameParams),
+    /// The platform's own long click on the row the session was shown (decision D1328), by the ref that screen gave
+    /// it. The trial of the semantic long press, and nothing an agent can name as an action: it takes no duration, no
+    /// count and no point, so an ordinary `tap --long` is never read as one.
+    LongPress(ObservedLongPress),
+}
+
+/// The kind of a [`Step::LongPress`], which no `Action` has: a daemon older than this step refuses it by name, so a
+/// caller cannot be told a press that daemon does not keep.
+pub const LONG_PRESS_OBSERVED: &str = "long_press_observed";
+
+/// A long press of a row of the testbed's own hold surface, made by the platform's long click instead of a finger held
+/// for a time (decision D1328): the row is the ref the screen this session was shown gave it, and it is the only field
+/// the step takes — a duration, a count or a point would be the conversion the trial exists to avoid.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ObservedLongPress {
+    /// The row the caller chose, by the ref the screen this session was shown gave it.
+    pub row: Ref,
+}
+
+/// The kind of a [`Step::Observed`], which no `Action` has: a daemon older than this step refuses it by name, so a
+/// caller cannot be told a guard that daemon does not keep.
+pub const TAP_OBSERVED: &str = "tap_observed";
+
+/// A tap bound to the screen the session was shown: the row is the ref that screen gave it, and the guard is the
+/// list's own public facts, so a rival row that became cheaper stops the touch instead of being tapped past.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ObservedTap {
+    /// The row the caller chose, by the ref the screen this session was shown gave it.
+    pub row: Ref,
+}
+
+/// The kind of a [`Step::CheckSame`], which no `Action` has: a daemon older than the step refuses it by name rather
+/// than reading a step it cannot keep as one it can (decision D1325). A newer daemon says `check_same` in its `hello`
+/// reply, so a client can tell before it sends one.
+pub const CHECK_SAME: &str = "check_same";
+
+/// The most readings one batch may hold for `check_same`: 0.2.5 task 3's budget for bound values.
+pub const CHECK_SAME_BINDINGS: usize = 8;
+
+/// `{"kind": "check_same", "target": …, "from": "<as of an earlier check of this batch>"}`: reads a target on a fresh
+/// screen and holds it to the value an earlier `check … as` of the same batch read, exactly (decision D1325). It
+/// touches nothing, and the value it compares is the screen's, never the request's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckSameParams {
+    /// The element to read now, as `check` names one: a text, an id or a ref, never a point.
+    pub target: Target,
+    /// The `as` of an earlier `check` step of this batch, whose reading this step is held to.
+    #[serde(rename = "from")]
+    pub from: String,
 }
 
 impl Step {
     pub fn parse(v: &serde_json::Value) -> Result<Step, String> {
+        if v["kind"] == TAP_OBSERVED {
+            let mut own = v.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove("kind");
+                if let Some(other) = fields.keys().find(|k| k.as_str() != "row") {
+                    return Err(format!(
+                        "a {TAP_OBSERVED} step takes only `row`, not `{other}`"
+                    ));
+                }
+            }
+            return serde_json::from_value(own)
+                .map(Step::Observed)
+                .map_err(|e| {
+                    format!(
+                        "the {TAP_OBSERVED} step is malformed: {}",
+                        malformed_reason(&e)
+                    )
+                });
+        }
+        if v["kind"] == LONG_PRESS_OBSERVED {
+            let mut own = v.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove("kind");
+                if let Some(other) = fields.keys().find(|k| k.as_str() != "row") {
+                    return Err(format!(
+                        "a {LONG_PRESS_OBSERVED} step takes only `row`, not `{other}`"
+                    ));
+                }
+            }
+            return serde_json::from_value(own)
+                .map(Step::LongPress)
+                .map_err(|e| {
+                    format!(
+                        "the {LONG_PRESS_OBSERVED} step is malformed: {}",
+                        malformed_reason(&e)
+                    )
+                });
+        }
         if v["kind"] == "snapshot" {
             if let Some(other) = v
                 .as_object()
@@ -1332,6 +1438,32 @@ impl Step {
             }
             return Ok(Step::Assert(step));
         }
+        if v["kind"] == CHECK_SAME {
+            let mut own = v.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove("kind");
+                if let Some(other) = fields
+                    .keys()
+                    .find(|k| !["target", "from"].contains(&k.as_str()))
+                {
+                    return Err(format!(
+                        "a {CHECK_SAME} step takes only `target` and `from`, not `{other}`"
+                    ));
+                }
+            }
+            let step: CheckSameParams = serde_json::from_value(own).map_err(|e| {
+                format!(
+                    "the {CHECK_SAME} step is malformed: {}",
+                    malformed_reason(&e)
+                )
+            })?;
+            if step.from.trim().is_empty() {
+                return Err(format!(
+                    "a {CHECK_SAME} step's `from` is the `as` of an earlier `check` of this batch, and is not empty"
+                ));
+            }
+            return Ok(Step::CheckSame(step));
+        }
         if v["kind"] == "check" {
             let mut own = v.clone();
             if let Some(fields) = own.as_object_mut() {
@@ -1365,6 +1497,93 @@ impl Step {
                 }
             })
     }
+}
+
+/// Reads the whole of a batch's `check_same` grammar before any step runs (decision D1325), giving for each step the
+/// earlier step it is held to, if it is one: the `from` name a `check` of this batch bound with `as`, in a step
+/// before it. A batch with no `check_same` step is `Ok` after one look at each step's kind and nothing else, so a
+/// batch written for an older daemon costs no read and no parse.
+///
+/// Everything is refused whole, as [`refused_step`] writes it, so nothing is touched on the strength of a plan this
+/// daemon cannot keep: a name no earlier `check` bound, a name a later step binds (a forward reference), a name two
+/// checks of this batch took, a point target, and more than [`CHECK_SAME_BINDINGS`] readings held in one batch.
+pub fn check_same_plan(steps: &[serde_json::Value]) -> Result<Vec<Option<usize>>, String> {
+    let mut plan = vec![None; steps.len()];
+    if !steps.iter().any(|raw| raw["kind"] == CHECK_SAME) {
+        return Ok(plan);
+    }
+    let mut parsed = Vec::with_capacity(steps.len());
+    for raw in steps {
+        parsed.push(Step::parse(raw)?);
+    }
+    let mut named: Vec<(&str, usize)> = Vec::new();
+    for (i, step) in parsed.iter().enumerate() {
+        let Step::Check(check) = step else {
+            continue;
+        };
+        let Some(name) = check.name.as_deref() else {
+            continue;
+        };
+        if let Some((_, first)) = named.iter().find(|(other, _)| *other == name) {
+            return Err(refused_step(
+                i + 1,
+                &format!(
+                    "`as` {name:?} names step {} of this batch too, and a `check_same` reads one reading",
+                    first + 1
+                ),
+            ));
+        }
+        named.push((name, i));
+    }
+    let mut bound: Vec<&str> = Vec::new();
+    for (i, step) in parsed.iter().enumerate() {
+        let Step::CheckSame(held_to) = step else {
+            continue;
+        };
+        if matches!(held_to.target, Target::Point { .. }) {
+            return Err(refused_step(
+                i + 1,
+                "a check_same reads an element, so its target is a text, an id or a ref, not a point",
+            ));
+        }
+        if !bound.contains(&held_to.from.as_str()) {
+            if bound.len() == CHECK_SAME_BINDINGS {
+                return Err(refused_step(
+                    i + 1,
+                    &format!(
+                        "a batch holds at most {CHECK_SAME_BINDINGS} readings for `check_same`, and this one holds another"
+                    ),
+                ));
+            }
+            bound.push(&held_to.from);
+        }
+        match named
+            .iter()
+            .find(|(name, _)| *name == held_to.from.as_str())
+        {
+            Some((_, at)) if *at < i => plan[i] = Some(*at),
+            Some((_, at)) => {
+                return Err(refused_step(
+                    i + 1,
+                    &format!(
+                        "`from` {:?} names step {}, which comes after this one, and a `check_same` reads a step before it",
+                        held_to.from,
+                        at + 1
+                    ),
+                ));
+            }
+            None => {
+                return Err(refused_step(
+                    i + 1,
+                    &format!(
+                        "`from` {:?} names no earlier `check` of this batch with `as`",
+                        held_to.from
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(plan)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1489,9 +1708,149 @@ impl std::fmt::Debug for PersonInput {
 
 #[cfg(test)]
 mod tests {
-    use super::device_line_at;
+    use super::{
+        Action, CheckSameParams, ObservedTap, Step, Target, check_same_plan, device_line_at,
+    };
+    use phonedriver_core::element::Ref;
+    use serde_json::json;
 
     const DEVICE: &str = "device android:a · Pixel · Android API 37 · 1280x800pt · landscape";
+
+    /// The step a daemon older than `check_same` reads: no `Action` has its shape, so it is refused by name before any
+    /// touch rather than run as an action that daemon can keep (decision D1325).
+    #[test]
+    fn a_check_same_step_is_not_an_action_an_older_daemon_can_run() {
+        let step = json!({"kind": "check_same", "target": {"text": "Total"}, "from": "total"});
+        assert_eq!(
+            Step::parse(&step).unwrap(),
+            Step::CheckSame(CheckSameParams {
+                target: Target::Text {
+                    text: "Total".into(),
+                    role: None,
+                },
+                from: "total".into(),
+            })
+        );
+        assert!(serde_json::from_value::<Action>(step.clone()).is_err());
+        let extra = json!({"kind": "check_same", "target": {"text": "Total"}, "from": "total", "equals": "€1"});
+        assert_eq!(
+            Step::parse(&extra).unwrap_err(),
+            "a check_same step takes only `target` and `from`, not `equals`"
+        );
+        let blank = json!({"kind": "check_same", "target": {"text": "Total"}, "from": " "});
+        assert_eq!(
+            Step::parse(&blank).unwrap_err(),
+            "a check_same step's `from` is the `as` of an earlier `check` of this batch, and is not empty"
+        );
+        let unnamed = json!({"kind": "check_same", "target": {"text": "Total"}});
+        assert!(
+            Step::parse(&unnamed)
+                .unwrap_err()
+                .contains("missing field `from`")
+        );
+    }
+
+    /// A whole batch's `check_same` grammar, settled before its first step runs (decision D1325): the earlier `check`
+    /// each one reads, and a refusal for a name it does not have, a forward reference, a shared name, a point, and a
+    /// ninth reading. A batch that holds nothing this way costs one look at each step's kind and no parse.
+    #[test]
+    fn a_check_same_plan_names_an_earlier_binding_and_refuses_every_other() {
+        fn plan(steps: serde_json::Value) -> Result<Vec<Option<usize>>, String> {
+            check_same_plan(steps.as_array().unwrap())
+        }
+        let check = |name: &str| json!({"kind": "check", "target": {"text": "Total"}, "as": name});
+        let same =
+            |from: &str| json!({"kind": "check_same", "target": {"text": "Total"}, "from": from});
+        assert_eq!(
+            plan(json!([check("a"), same("a")])),
+            Ok(vec![None, Some(0)])
+        );
+        assert_eq!(
+            plan(json!([check("a"), {"kind": "tap"}])),
+            Ok(vec![None, None])
+        );
+        assert_eq!(
+            plan(json!([check("a"), same("a"), same("a")])),
+            Ok(vec![None, Some(0), Some(0)])
+        );
+        assert_eq!(
+            plan(json!([check("a"), same("b")])).unwrap_err(),
+            "step 2: `from` \"b\" names no earlier `check` of this batch with `as`; no step ran"
+        );
+        assert_eq!(
+            plan(json!([same("b"), check("b")])).unwrap_err(),
+            "step 1: `from` \"b\" names step 2, which comes after this one, and a `check_same` reads a step before it; no step ran"
+        );
+        assert_eq!(
+            plan(json!([check("a"), check("a"), same("a")])).unwrap_err(),
+            "step 2: `as` \"a\" names step 1 of this batch too, and a `check_same` reads one reading; no step ran"
+        );
+        let point =
+            json!({"kind": "check_same", "target": {"point": {"x": 1.0, "y": 2.0}}, "from": "a"});
+        assert_eq!(
+            plan(json!([check("a"), point])).unwrap_err(),
+            "step 2: a check_same reads an element, so its target is a text, an id or a ref, not a point; no step ran"
+        );
+        let nine: Vec<serde_json::Value> = (0..9)
+            .flat_map(|i| [check(&format!("t{i}")), same(&format!("t{i}"))])
+            .collect();
+        assert_eq!(
+            plan(json!(nine)).unwrap_err(),
+            "step 18: a batch holds at most 8 readings for `check_same`, and this one holds another; no step ran"
+        );
+        let mut eight = nine[..16].to_vec();
+        eight.push(same("t7"));
+        let plan_of_eight: Vec<Option<usize>> = (0..17)
+            .map(|i| match i {
+                16 => Some(14),
+                i if i % 2 == 1 => Some(i - 1),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(plan(json!(eight)), Ok(plan_of_eight));
+    }
+
+    /// The semantic long press is opted into by naming the row it is for and nothing else: a duration, a count or a
+    /// point is refused with the field named, before anything is read or sent, so no `tap --long` can become one.
+    #[test]
+    fn a_long_press_observed_step_takes_a_row_and_nothing_a_tap_would_carry() {
+        let step = json!({"kind": "long_press_observed", "row": "@e12"});
+        let parsed = Step::parse(&step).unwrap();
+        match &parsed {
+            Step::LongPress(held_to) => assert_eq!(held_to.row, Ref(12)),
+            other => panic!("a long_press_observed step parsed as {other:?}"),
+        }
+        assert!(serde_json::from_value::<Action>(step.clone()).is_err());
+        for (field, value) in [
+            ("long", json!(800)),
+            ("count", json!(2)),
+            ("point", json!({"x": 50.0, "y": 60.0})),
+        ] {
+            let mut extra = step.clone();
+            extra[field] = value;
+            assert_eq!(
+                Step::parse(&extra).unwrap_err(),
+                format!("a long_press_observed step takes only `row`, not `{field}`")
+            );
+        }
+    }
+
+    /// A daemon older than this step reads every kind it does not know as an `Action`, and no `Action` has this
+    /// shape: the step is refused by name before any touch, never run as a plain tap without the guard.
+    #[test]
+    fn a_tap_observed_step_is_not_an_action_an_older_daemon_can_run() {
+        let step = json!({"kind": "tap_observed", "row": "@e12"});
+        assert_eq!(
+            Step::parse(&step).unwrap(),
+            Step::Observed(ObservedTap { row: Ref(12) })
+        );
+        assert!(serde_json::from_value::<Action>(step.clone()).is_err());
+        let extra = json!({"kind": "tap_observed", "row": "@e12", "count": 2});
+        assert_eq!(
+            Step::parse(&extra).unwrap_err(),
+            "a tap_observed step takes only `row`, not `count`"
+        );
+    }
 
     #[test]
     fn shell_output_shaped_like_a_device_line_is_not_taken_for_one() {

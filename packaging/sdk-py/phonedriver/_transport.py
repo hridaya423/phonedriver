@@ -6,11 +6,12 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, TypeVar
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, TypeVar
 
 from ._cli import Binary, cancelled
 from ._errors import PhonedriverError, ServerError
-from ._generated import ERROR_CLASSES, ERROR_CODES
+from ._generated import ERROR_CLASSES, ERROR_CODES, VersionMismatch
+from ._plan import check_same_plan, refuse
 from ._socket import Stream, socket_path
 
 VERSION = "0.2.1"
@@ -46,6 +47,29 @@ class _Refused(Exception):
         self.error = error
 
 
+def _check_same_stop(method: str, params: Dict[str, Any], connection: "_Connection") -> Optional[PhonedriverError]:
+    """What stops a batch with a `check_same` step before it is written, or None: a daemon that did not answer `true`
+    to `check_same` in this connection's own `hello`, or a step held to a reading the call does not bind (D1325).
+    Nothing is sent in either case, and neither check is a call of its own."""
+    steps = params.get("steps") if method == "batch" else None
+    if not isinstance(steps, (list, tuple)):
+        return None
+    first = next((i for i, step in enumerate(steps) if isinstance(step, Mapping) and step.get("kind") == "check_same"), None)
+    if first is None:
+        return None
+    if not connection.check_same:
+        return VersionMismatch(
+            "version_mismatch",
+            f"step {first + 1}: the daemon on this connection is older than this SDK, and keeps no `check_same` step, "
+            "so the value it reads could not be held to; no step ran",
+            code=_VERSION_MISMATCH,
+            hint="Upgrade the phonedriver binary this SDK runs (`bin`, or PHONEDRIVER_BIN), then run `phonedriver daemon "
+            "stop` and send this batch again: the next call starts the new daemon.",
+        )
+    why = check_same_plan(list(steps))
+    return None if why is None else refuse(why)
+
+
 class _Connection:
     def __init__(self, stream: Stream, cancel: Callable[[], bool]) -> None:
         self._stream: Optional[Stream] = stream
@@ -54,6 +78,7 @@ class _Connection:
         self._next = 1
         self._gone = ServerError("this phone is closed")
         self._busy = False
+        self.check_same = False
 
     @property
     def alive(self) -> bool:
@@ -265,7 +290,9 @@ class Session:
 
         def hello(version: str) -> None:
             params = {"version": version, "client": "sdk", "progress": False, "session": session, "app_scope": self._app_scope}
-            connection.request("hello", params, timeout)
+            greeted = connection.request("hello", params, timeout)
+            # Only a `true` says the daemon keeps a `check_same` step: this connection's own greeting, not a remembered one.
+            connection.check_same = isinstance(greeted, dict) and greeted.get("check_same") is True
 
         try:
             try:
@@ -373,6 +400,9 @@ class Session:
 
         def send(connection: _Connection) -> Any:
             try:
+                stop = _check_same_stop(method, params, connection)
+                if stop is not None:
+                    raise stop
                 result = connection.request(method, {**params, "session": self.id}, limit)
             except _Refused as e:
                 raise refusal(e.error) from None

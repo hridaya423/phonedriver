@@ -84,6 +84,15 @@ final class Lane {
         stirs.incrementAndGet();
     }
 
+    /**
+     * The compositor drew a frame on this lane's display, so what it showed a moment ago says nothing about what it
+     * shows now and every held tree is stale.
+     */
+    void painted() {
+        stirredAt = System.nanoTime();
+        stirs.incrementAndGet();
+    }
+
     long stirs() {
         return stirs.get();
     }

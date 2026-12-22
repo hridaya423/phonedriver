@@ -756,6 +756,7 @@ impl Actor {
                 on: None,
                 next: None,
                 expect: Vec::new(),
+                until_checked: None,
             };
             let mut result = self.act(s, act).await?;
             result.summary = format!("opened the settings screen {screen}");
@@ -1304,7 +1305,8 @@ impl Actor {
         s: &mut Session,
         p: ScreenshotParams,
     ) -> Result<ScreenshotResult, Error> {
-        let inline = p.inline;
+        let inline = p.inline || p.inline_only;
+        let keep = !p.inline_only;
         self.need(
             Capabilities::SCREENSHOT,
             Op::Screenshot,
@@ -1393,7 +1395,7 @@ impl Actor {
                     h: bar,
                 });
             }
-            return self.unexplained(image, explained, inline).await;
+            return self.unexplained(image, explained, inline, keep).await;
         }
         let mut strip_refs = None;
         if let Some(controls) = controls {
@@ -1459,7 +1461,7 @@ impl Actor {
                     h: e.bounds.h,
                 })
                 .collect();
-            let png = image.bytes.clone();
+            let png = std::mem::take(&mut image.bytes);
             let drawn = tokio::task::spawn_blocking(move || {
                 phonedriver_video::marks::draw_marks(&png, &marks).map(|b| (b, marks.len()))
             })
@@ -1487,13 +1489,19 @@ impl Actor {
             })?;
             (image.width, image.height, image.bytes) = (w, h, bytes);
         }
-        let path = self.tmp_file("png");
-        path.parent()
-            .map_or(Ok(()), crate::private::dir)
-            .and_then(|()| crate::private::write(&path, &image.bytes))
-            .map_err(|e| Error::Transport {
-                detail: format!("cannot write {}: {e}", path.display()),
-            })?;
+        let path = match keep {
+            false => String::new(),
+            true => {
+                let path = self.tmp_file("png");
+                path.parent()
+                    .map_or(Ok(()), crate::private::dir)
+                    .and_then(|()| crate::private::write(&path, &image.bytes))
+                    .map_err(|e| Error::Transport {
+                        detail: format!("cannot write {}: {e}", path.display()),
+                    })?;
+                path.display().to_string()
+            }
+        };
         let bar = self
             .shown
             .lock()
@@ -1512,7 +1520,7 @@ impl Actor {
         let system_strip = Some(self.above_the_system_strip(image.height as usize) as u32)
             .filter(|&end| whole && end < image.height);
         Ok(ScreenshotResult {
-            path: path.display().to_string(),
+            path,
             width: image.width,
             height: image.height,
             scale: 1.0,
@@ -1561,12 +1569,14 @@ impl Actor {
             .collect())
     }
 
-    /// Cuts the parts with detail outside `explained` out of a screenshot and writes each to a file (decision D224).
+    /// Cuts the parts with detail outside `explained` out of a screenshot and, unless the caller asked for the pictures
+    /// only, writes each to a file (decision D224).
     async fn unexplained(
         &self,
         image: phonedriver_core::device::Image,
         explained: Vec<Rect>,
         inline: bool,
+        keep: bool,
     ) -> Result<ScreenshotResult, Error> {
         let rects: Vec<(f32, f32, f32, f32)> =
             explained.iter().map(|r| (r.x, r.y, r.w, r.h)).collect();
@@ -1588,13 +1598,19 @@ impl Actor {
         })?;
         let mut parts = Vec::new();
         for ((x, y), (width, height, bytes)) in cut {
-            let path = self.tmp_file("png");
-            path.parent()
-                .map_or(Ok(()), crate::private::dir)
-                .and_then(|()| crate::private::write(&path, &bytes))
-                .map_err(|e| Error::Transport {
-                    detail: format!("cannot write {}: {e}", path.display()),
-                })?;
+            let path = match keep {
+                false => String::new(),
+                true => {
+                    let path = self.tmp_file("png");
+                    path.parent()
+                        .map_or(Ok(()), crate::private::dir)
+                        .and_then(|()| crate::private::write(&path, &bytes))
+                        .map_err(|e| Error::Transport {
+                            detail: format!("cannot write {}: {e}", path.display()),
+                        })?;
+                    path.display().to_string()
+                }
+            };
             parts.push(crate::wire::Part {
                 origin: crate::wire::PointJson {
                     x: x as f32,
@@ -1602,7 +1618,7 @@ impl Actor {
                 },
                 width,
                 height,
-                path: path.display().to_string(),
+                path,
                 data_b64: inline.then(|| base64::engine::general_purpose::STANDARD.encode(&bytes)),
             });
         }
@@ -1805,4 +1821,235 @@ fn taps(sent: &[(Instant, Gesture)], began: Instant) -> Vec<compose::Tap> {
             })
         })
         .collect()
+}
+
+/// The screenshot's own end-to-end tests over the fake device: the picture a caller asks for in the reply only keeps
+/// no file, the file a caller asks for holds the same bytes, and a trace that keeps screens keeps the picture the
+/// daemon did not. They live beside the actor rather than in `tests/` because a test target needs the crate's binary
+/// profile, which `blaze` cannot codegen in this tree (`ios_setup`'s coroutine, no-rustc E #85).
+#[cfg(test)]
+mod shot_tests {
+    use std::sync::Arc;
+
+    use phonedriver_core::device::{Device, DeviceCore, Image, ImageFormat};
+    use phonedriver_core::error::Error;
+    use phonedriver_core::geometry::Scale;
+    use phonedriver_core::raw::RawTree;
+    use phonedriver_core::testing::FakeDevice;
+    use serde_json::{Value, json};
+
+    use crate::daemon::policy::Policy;
+    use crate::daemon::trace::TraceOptions;
+    use crate::daemon::{Config, Daemon, DeviceSource, Listed};
+
+    struct OneDevice(Arc<FakeDevice>);
+
+    #[async_trait::async_trait]
+    impl DeviceSource for OneDevice {
+        async fn list(&self) -> Result<Vec<Listed>, Error> {
+            let capabilities = <FakeDevice as DeviceCore>::info(&self.0).capabilities;
+            Ok(vec![Listed {
+                id: "fake:1".into(),
+                model: "Fake".into(),
+                os: Some("FakeOS 1".into()),
+                tier: "fake".into(),
+                capabilities,
+            }])
+        }
+        async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// A screen of one app with one control on it, which a screenshot of the whole screen does not read.
+    fn screen() -> RawTree {
+        let json = r#"{"windows":[{"id":41,"type":"application","package":"dev.phonedriver.testbed","layer":1,"bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":41,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vV","n":"1"},
+            {"p":0,"w":41,"cls":"android.widget.Button","text":"One","b":[0,0,360,100],"f":"vVe","a":["tap"],"n":"2"}]}"#;
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+    }
+
+    /// A screen's picture at one pixel per point: every luma pixel `y`.
+    fn picture(y: u8) -> Image {
+        let (w, h) = (360usize, 800usize);
+        let frame = phonedriver_video::frame_store::Frame::from_i420(
+            w as u32,
+            h as u32,
+            vec![y; w * h],
+            vec![128; w * h / 4],
+            vec![128; w * h / 4],
+        );
+        Image {
+            width: w as u32,
+            height: h as u32,
+            format: ImageFormat::Png,
+            bytes: phonedriver_video::image::encode_png(&frame, 1.0).unwrap(),
+        }
+    }
+
+    fn daemon(trace: TraceOptions) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+        let png = picture(128);
+        let fake = Arc::new(FakeDevice::new(vec![screen()]).with_screenshot(png));
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::start(
+            Arc::new(OneDevice(fake.clone())),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+            trace,
+            Vec::new(),
+            Policy::default(),
+            None,
+        );
+        (d, fake, home)
+    }
+
+    async fn shot(d: &Daemon, params: Value) -> Value {
+        let said = params.clone();
+        d.call("default", "screenshot", params)
+            .await
+            .unwrap_or_else(|e| panic!("screenshot {said} failed: {e:?}"))
+    }
+
+    fn picture_of(reply: &Value) -> Vec<u8> {
+        let data = reply["data_b64"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no picture in {reply}"));
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap()
+    }
+
+    /// Every file under `dir`, and none when it is not there.
+    fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(files(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The picture goes into the reply alone: no file is kept, and its bytes are the device's own. The same request
+    /// without the opt-in, which is what every other caller sends, keeps the file and the same bytes in it.
+    #[tokio::test]
+    async fn a_picture_asked_for_in_the_reply_only_keeps_no_file_and_the_same_bytes() {
+        let (d, _fake, home) = daemon(TraceOptions::default());
+        let shown = shot(&d, json!({"inline": true, "inline_only": true})).await;
+        assert_eq!(
+            shown["path"], "",
+            "the reply names the file {:?}",
+            shown["path"]
+        );
+        assert_eq!(picture_of(&shown), picture(128).bytes);
+        assert!(
+            files(&home.path().join("tmp")).is_empty(),
+            "a picture asked for in the reply only left {:?}",
+            files(&home.path().join("tmp"))
+        );
+        let kept = shot(&d, json!({"inline": true})).await;
+        let path = std::path::PathBuf::from(kept["path"].as_str().unwrap());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            picture(128).bytes,
+            "{}",
+            path.display()
+        );
+        assert_eq!(picture_of(&kept), picture_of(&shown));
+    }
+
+    /// Each call's picture is the frame taken for it, not one kept from the call before.
+    #[tokio::test]
+    async fn a_picture_asked_for_in_the_reply_only_is_the_frame_of_that_call() {
+        let (d, fake, _home) = daemon(TraceOptions::default());
+        let first = shot(&d, json!({"inline": true, "inline_only": true})).await;
+        let later = picture(20);
+        fake.set_screenshot(later.clone());
+        let second = shot(&d, json!({"inline": true, "inline_only": true})).await;
+        assert_eq!(picture_of(&first), picture(128).bytes);
+        assert_eq!(
+            picture_of(&second),
+            later.bytes,
+            "the second call sent an older frame"
+        );
+    }
+
+    /// A trace that keeps screens keeps the picture of a screenshot the daemon kept no file for.
+    #[tokio::test]
+    async fn a_trace_that_keeps_screens_keeps_a_picture_the_daemon_did_not() {
+        let (d, _fake, home) = daemon(TraceOptions {
+            full: false,
+            screens: true,
+        });
+        let shown = shot(&d, json!({"inline": true, "inline_only": true})).await;
+        assert_eq!(
+            shown["path"], "",
+            "the reply names the file {:?}",
+            shown["path"]
+        );
+        let traces = home.path().join("traces");
+        let trace = files(&traces)
+            .into_iter()
+            .find(|f| f.extension().is_some_and(|e| e == "jsonl"))
+            .unwrap_or_else(|| panic!("no trace under {}", traces.display()));
+        let line: Value = serde_json::from_str(
+            std::fs::read_to_string(&trace)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        let name = line["screen"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the trace names no screen: {line}"));
+        assert_eq!(
+            std::fs::read(traces.join(name)).unwrap(),
+            picture(128).bytes,
+            "the trace's picture is not the one the device gave"
+        );
+    }
+
+    /// What the file writes a caller asked to skip cost on this host, over the same fake device.
+    #[tokio::test]
+    async fn the_reply_only_form_writes_the_file_that_the_other_form_writes() {
+        let (d, _fake, home) = daemon(TraceOptions::default());
+        let rounds = 40;
+        let mut only = Vec::new();
+        for _ in 0..rounds {
+            let started = std::time::Instant::now();
+            let _ = shot(&d, json!({"inline": true, "inline_only": true})).await;
+            only.push(started.elapsed());
+        }
+        assert!(
+            files(&home.path().join("tmp")).is_empty(),
+            "{rounds} pictures in the reply only left {:?}",
+            files(&home.path().join("tmp"))
+        );
+        let mut kept = Vec::new();
+        for _ in 0..rounds {
+            let started = std::time::Instant::now();
+            let _ = shot(&d, json!({"inline": true})).await;
+            kept.push(started.elapsed());
+        }
+        assert_eq!(
+            files(&home.path().join("tmp")).len(),
+            rounds,
+            "the kept form did not write one file per call"
+        );
+        let p50 = |mut v: Vec<std::time::Duration>| {
+            v.sort();
+            v[v.len() / 2]
+        };
+        eprintln!(
+            "screenshot of {} bytes on the fake device, {} calls each: reply only p50 {:.2} ms, file p50 {:.2} ms",
+            picture(128).bytes.len(),
+            rounds,
+            p50(only).as_secs_f64() * 1000.0,
+            p50(kept).as_secs_f64() * 1000.0
+        );
+    }
 }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
 use serde_json::{Value, json};
 
 use super::rpc::RpcError;
@@ -37,6 +38,10 @@ impl Traces {
             options,
             files: Mutex::default(),
         }
+    }
+
+    pub fn options(&self) -> TraceOptions {
+        self.options
     }
 
     pub fn close(&self, session: &str) {
@@ -185,13 +190,21 @@ impl Traces {
         };
         if self.options.screens
             && let Ok(v) = result
-            && let Some(path) = v["path"].as_str().filter(|_| method == "screenshot")
+            && method == "screenshot"
         {
             open.shots += 1;
             let name = format!("{}-{}.png", open.stem, open.shots);
-            if std::fs::read(path)
-                .and_then(|bytes| self.create(&name)?.write_all(&bytes))
-                .is_ok()
+            let picture = match v["path"].as_str().filter(|p| !p.is_empty()) {
+                Some(path) => std::fs::read(path).ok(),
+                None => base64::engine::general_purpose::STANDARD
+                    .decode(v["data_b64"].as_str().unwrap_or_default())
+                    .ok(),
+            };
+            if let Some(bytes) = picture.filter(|b| !b.is_empty())
+                && self
+                    .create(&name)
+                    .and_then(|mut file| file.write_all(&bytes))
+                    .is_ok()
             {
                 line["screen"] = json!(name);
             }

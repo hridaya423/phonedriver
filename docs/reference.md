@@ -278,12 +278,14 @@ Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (i
 | `PHONEDRIVER_HOST_SHELL` | off | `1` lets `shell` act on this computer as well as the device: on an iOS Simulator it runs any program (without it only `defaults` and `log show|stream`, with no file named) and the `simctl` forms that read or write a Mac file, on an Android emulator it sends any console command. Read when the daemon starts; see [Shell](#shell) and decision D108. |
 | `PHONEDRIVER_EMULATOR_ARGS` | none | Extra flags, separated by spaces, that `boot` puts after the ones it sets when it starts an Android emulator (`-no-window -no-audio` on a machine with no display). Read when the daemon starts. See [A camera and a place for the device](#a-camera-and-a-place-for-the-device-emulator-simulator). |
 | `PHONEDRIVER_FILES` | none | The one folder on the machine with the device that `files` copies from and to (an absolute path). Without it every transfer and every listing is refused. For the MCP server, set it in the server's `env`. |
+| `PHONEDRIVER_MCP_PROFILE` | none | `compact` makes `phonedriver mcp` advertise six operations instead of the twenty (`devices`, `snapshot`, `batch`, `wait`, `screenshot`, `replay`), with shorter instructions, for a small model or a client that pays for the list on every turn: see [Six tools instead of the whole list](#six-tools-instead-of-the-whole-list-experimental). Any other value, or none, is the whole list. It changes only what is advertised: every tool and argument is still taken, and the approval guard asks the same questions. Set it in the MCP server's `env`; `phonedriver expose` carries it too. |
 | `PHONEDRIVER_SECRET` | none | The text for `type --secret`, instead of stdin. The daemon shows it as `•••` wherever it later appears on a screen it reads or in a command's output, until the daemon stops; one under four characters (a card security code) only where it is a whole text, such as the value of the field it went into (D1230). A screenshot still shows what the phone shows. |
 | `PHONEDRIVER_SIM_SECRET_KEYS` | off | `1` types a Simulator's secrets as keys instead of setting them on their field, for a web page's field or a multi-line view, which cannot be set. Keys go to whatever has the keyboard, so an app that comes to the front meanwhile can receive some of the secret. Read when the daemon connects the Simulator; there is no tool argument for it (D625). |
 | `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD` | off | `1` lets `replay` type a secret it reads from `PHONEDRIVER_SECRET_*` into any field. Without it a replayed secret goes only into a password or one-time code field (D105). Read by the process that replays: the CLI, or the MCP server. |
 | `PHONEDRIVER_TRACE_FULL` | off | `1` keeps observation text and the text of text targets in the traced requests (the daemon reads it at start). Replies are traced as returned either way: a summary or an error can name an element, as in `tapped @e6 "Busy"` or `no element matches "Pay"`. On an iPhone with nothing installed it also writes every message to and from the accessibility service to `daemon.log` as `ax <ms> …` lines, and why the video stream ended (D265): its time and direction, kind, selector, request, attribute, notification and error, elements as process and object numbers, the kind of each answer and its size in bytes, and the bundle id of the app in front. They hold nothing an element shows. On a Simulator it writes one `ax <ms> simio <op> <n> ms` or `ax <ms> runner <op> <n> ms, <w> ms waiting` line per request to simio or the runner, and on an iPhone or iPad driven through the runner the latter, which tells how many reads a call made, through which route, and how long each took (D285). `w` is the part of `n` spent waiting for the request in front of it, often a polled screenshot (D771). |
 | `PHONEDRIVER_CRASH_PUSH` | on for an emulator, off for a physical device | `0` turns off, and `1` turns on for a physical device too, Android telling phonedriver of an app's crash or hang as it happens, through the activity controller. A stall there can restart the phone's system; no physical phone has run it. See [Logs and crashes](#logs-and-crashes), D685 and D1145. Read when the daemon starts. |
 | `PHONEDRIVER_TREE_AUDIT` | off | Android: `1` has every tree read come with a whole walk of the screen and writes to `daemon.log` whether the answer matched it, without the tree's text (D638). It doubles the work of a read. Read when the daemon starts. |
+| `PHONEDRIVER_LAUNCH_TIMING` | off | Android: any value, even `0`, turns it on, and the daemon then writes one line to `daemon.log` per connect to a device, not per call: the connect's own time and its parts, `agent_start`, `deploy` (the jar's push), `hello`, `video` and `first_frame`. A part is timed inside the part it names as `within` (`deploy` in `agent_start`, the rest in `connect`), so two parts of one connect are never added. A part that did not run carries the reason in `skipped` instead of 0 ms, and the line names what it leaves out, `daemon_start`, `device_reach` and `app_draw`, with where each is measured. Written as the connect ends, a failed one too. Read when the daemon first connects, so it holds until the daemon stops. |
 | `PHONEDRIVER_TRACE_SCREENS` | off | `1` copies every screenshot next to its trace file. |
 | `PHONEDRIVER_AGENT_JAR` | built by `android-agent/build.sh` | Build time only: use this prebuilt Android agent jar. |
 | `ADB_SERVER_SOCKET` | `tcp:127.0.0.1:5037` | The adb server to use, for example a tunnel to another machine. |
@@ -954,7 +956,7 @@ $ phonedriver check "Brightness level" --equals "0%"
 error: "Brightness level" shows "83%", not "0%"
 ```
 
-The value is, in this order: `on` or `off` for a switch or checkbox; a field's text; the second text on the element's own line (a settings row's summary); the rest of a label that holds the text and more (`Total: €24.99`); the text on the same row to its right, or the plain text right under it. A value cut from a label (`Last tap: b4` gives `b4`) also matches `--equals` given as the whole label, and the failure line shows the whole label when that is what was asked for. An element that is there with nothing to read answers `"Order placed" is shown`. A text that names a row and the switch inside it reads the switch. In a web page, a dropdown or a date field is read by what it holds, not by its name (D980). A password field is never read. `--equals` compares without regard to case or runs of spaces and fails with exit 1 when the screen says anything else. `--as total` adds the name to the line, for a script that reads several.
+The value is, in this order: `on` or `off` for a switch or checkbox; a field's text; the second text on the element's own line (a settings row's summary); the rest of a label that holds the text and more (`Total: €24.99`); the text on the same row to its right, or the plain text right under it. A value cut from a label (`Last tap: b4` gives `b4`) also matches `--equals` given as the whole label, and the failure line shows the whole label when that is what was asked for. An element that is there with nothing to read answers `"Order placed" is shown`. A text that names a row and the switch inside it reads the switch. In a web page, a dropdown or a date field is read by what it holds, not by its name (D980). A password field is never read. `--equals` compares without regard to case or runs of spaces and fails with exit 1 when the screen says anything else. `--as total` adds the name to the line, for a script that reads several; in a `batch` over MCP the same `as` is what a later `check_same` step reads.
 
 Its use is inside a `batch`, where it saves a model turn and stops a flow that went wrong before the next tap:
 
@@ -963,6 +965,37 @@ phonedriver batch 'tap "Checkout"' 'check "Total" --equals "€24.99"' 'tap "Pay
 ```
 
 Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24.99"}`. A check is saved by `save` and replayed, so a saved run can prove a value and not only that a text is somewhere on the screen. A value that looks like an instruction to an agent is marked `(ai-instruction)`, as a snapshot line is. Decision D113.
+
+#### A value that has to come back: `check_same`
+
+A `check` step of a batch can name the value it read with `as`, and a later `check_same` step of the same call reads a target and holds it to exactly that value. So a change and its undo are one request: read the total, change it, undo the change, and prove the total is back:
+
+```json
+{"steps": [
+  {"tool": "check", "target": "Total", "as": "before"},
+  {"tool": "tap", "target": "Plus"},
+  {"tool": "tap", "target": "Undo"},
+  {"tool": "check_same", "target": "Total", "from": "before"}
+]}
+```
+
+That is one tool call, one reply:
+
+```
+ok 4 steps · new screen
+1. "Total" = "10" · before
+2. tapped "Plus"
+3. tapped "Undo"
+4. "Total" = "10" · the same as step 1 read
+```
+
+When the total is not what step 1 read, the batch stops at that step and says what the screen shows: `step 4 of 4 failed: "Total" shows "11", not "10"`. Nothing is touched by the `check_same` step itself.
+
+The comparison is exact: nothing is folded, trimmed or interpreted, so `€24.99` is not `€24.99 ` and not `€24.98`. The value compared is always one a read of this screen made, never text from the request, and a reading the device cut short (a value that ends with `…`) is refused rather than compared, because the part it hides is the part two readings would differ in.
+
+A name belongs to the one call that made it: it is bound by a `check` step earlier in the same `batch`, never by an earlier call, and each name is bound once. A step that reads a name no earlier step bound, a name bound by a later step, a name bound twice, a point instead of an element, and a reading past the eighth in one batch are each refused whole before the first step runs, so nothing is typed or tapped on the strength of a plan that cannot be kept. A batch that went on after an approval sends only the steps after the held one, so a binding made before that point is not in the call: that is refused too, and the reply says so — the value is in the reply of the step that read it, and `equals` compares against that text.
+
+A daemon older than the step keeps no `check_same`, and says so in its greeting, so the whole batch is refused on this side before it is sent, naming the command that restarts the daemon; no other call pays for the greeting, which is the one the client already makes. A guarded step stays guarded: the approval guard asks about the same taps inside the batch, and a refused `check_same` stops the batch where it did. Decision D1325.
 
 On iOS an element's value is handed over as its first 512 characters (UTF-16 units), with nothing to say that there was more, while a label comes whole. A value of that length therefore ends with `…` wherever it is shown, `--json` included, and text typed with `--secret` that the cut split is masked up to the `…`; one or two of its characters can still show. `--equals`, `type`'s own check and `set` compare what iOS handed over, without the `…`. `teach` keeps such a typed value as a blank with no example. One or two characters of a secret just before the cut, or a number cut while the field shows it in groups, are dropped from the value. A value that is exactly 512 characters long reads with the `…` too. Decisions D802 and D860.
 
@@ -1524,6 +1557,25 @@ $ PHONEDRIVER_SECRET_1=hunter2-test phonedriver replay login.steps
 
 The line in the file is `{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{...}}}}`. `replay` reads the variable from the environment of the process that runs it (the `phonedriver` command, or for MCP the MCP server, so set it in the server's `env`, never in a tool argument), and types it as a secret: masked in replies and traces, never in an error, a log or a file (D70). The name may be changed in the file, but it must begin `PHONEDRIVER_SECRET_`, so an edited file cannot make a replay type another variable of the process. The daemon types a replayed secret only into a field it sees as a password or one-time code field, and refuses the step before typing otherwise; `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs allows any field (D105). When the variable is not set (or is empty) the replay stops at that step as before, and the hint names it. A file saved by an earlier version, whose secret step has no variable, still stops there for you to type it. Other typed text is in the file. A step that held a secret anywhere else, such as in the address of `open` or in a `shell` command, is saved as a manual step that says so, and `replay` stops there (D749).
 
+#### Six tools instead of the whole list (experimental)
+
+`PHONEDRIVER_MCP_PROFILE=compact`, set in the MCP server's `env`, advertises six operations instead of the twenty: `devices`, `snapshot`, `batch`, `wait`, `screenshot` and `replay` (D1324). Their names, descriptions and input schemas come to 2,110 bytes against the default list's 6,431, which is about 810 tokens against 2,470 at the 2.6 characters per token the [token audit](audits/token-audit.md) measured, and the server's instruction is one shorter sentence about those six.
+
+`batch` is the whole flow in one request. Its steps take `tap`, `type`, `set`, `swipe`, `scroll`, `press`, `launch`, `wait`, `check`, `check_same`, `assert` and `snapshot`, and its description names each one's arguments, because those tools are not in the list to be read. A `check` can name what it read with `as` and a later `check_same` holds a value to it, so a change and its undo are one step list (see [A value that has to come back](#a-value-that-has-to-come-back-check_same)):
+
+```json
+{"steps": [
+  {"tool": "launch", "app": "Settings"},
+  {"tool": "tap", "target": "Network & internet"},
+  {"tool": "check", "target": "@e3", "equals": "on"},
+  {"tool": "assert", "that": "text", "text": "Saved"}
+]}
+```
+
+A step's `target` is a text, an `@e4` from a snapshot, or a point `x,y`, and `long` holds a press for that many milliseconds. A text target is found on the screen its step runs on, so a list that reordered between two steps still taps the row it names. An `@e4` names the element the snapshot read: a screen that moved can leave it naming another element.
+
+Nothing else changes. Every tool the list leaves out is still taken with every argument, so an agent that learned one from `SKILL.md` can call it: the profile narrows what is advertised, not what is allowed. The approval guard asks the same questions, a `batch` is checked before its first step as before, and the daemon, the trace and the replies are a default server's. Any other value of the variable, or none, is the whole list; `phonedriver expose` carries the profile too, and still adds the app's saved runs to it.
+
 #### An app's saved runs as tools (experimental)
 
 `phonedriver expose <app id>` is the MCP server of `phonedriver mcp` with one more tool for each run saved under `paths/<app id>/` in the folder it starts in. An agent picks a run from its tool list and goes down it in one call, its blanks named arguments:
@@ -1651,7 +1703,7 @@ With a build command after `--`, a change to native code or build files (anythin
 
 #### A control that was renamed: `replay --heal`
 
-A tap or a swipe is saved with where its control sat: its kind, its place among the controls beside it, the labels either side and the labels of all of them. When a replay cannot find the label or id a step names, `--heal` looks for the one control of that kind in that place, taps it, and says why in the step's line:
+A tap, a `clear` or a `type --into` is saved with where its control sat: its kind, its place among the controls beside it, the labels either side and the labels of all of them. On Android, a control the app itself named (`com.example:id/b7`) is saved with that name, its own label and the app it was on. When a replay cannot find the label or id a step names, `--heal` looks for the one control of that kind in that place, makes it the step's target, and says why in the step's line:
 
 ```
 $ phonedriver replay run.steps --heal
@@ -1659,7 +1711,9 @@ replayed 3 steps in 4.1 s, 1 step healed; `replay run.steps --heal --write` save
 2. tapped @e34 "Seven" · healed: "b7" is gone; the button now called "Seven" (id q7) sits between "b6" and "b8", where it was
 ```
 
-It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed, and neither is a step whose target is filled from a `{{blank}}`: what fills it is what the run was told to tap, so a value that is not on the screen fails the step and `--write` leaves the blank as it was (D665). It runs on Android and on the iOS Simulator; on a physical iPhone or iPad, where it has not been tried, it is refused with that reason. Decisions D385, D386, D388 and D390.
+It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed, and neither is a step whose target is filled from a `{{blank}}`: what fills it is what the run was told to tap, so a value that is not on the screen fails the step and `--write` leaves the blank as it was (D665). It runs on Android and on the iOS Simulator; on a physical iPhone or iPad, where it has not been tried, it is refused with that reason.
+
+When a release renames a control and moves it within its row, so that something else of its kind sits where it sat, `--heal` asks the name the app gave the control. That is Android only, and it is asked only after the place rule has refused. It needs the same app in front, a screen read whole, exactly one control carrying the saved name, that control of the saved kind, and a row that reads as it read: the saved row's labels without this control's own, as a multiset, equal to the labels beside it now, with at least one of them there. The step then runs on that control as it usually does, and its line says why: `"b7" is gone; the button now called "Seven" (id b7) carries the id the step saved, and the rest of its row reads as it read`. It refuses, with a reason of its own, when two controls carry the name, the screen is another app's, the kind changed, the control is now labelled with a name the saved screen had elsewhere, its row no longer reads as it read, or the control is one the approval guard asks about. A step saved before these three keys were kept has no name to go by, so it is healed by its place exactly as before; so is a control with no label of its own, and one in a row of more than 60 controls, which keeps no labels. `--write` writes a step found this way like any other healed step, and still only once every step of the run has passed. Decisions D385, D386, D388, D390 and D1330.
 
 #### Variables in a saved run
 

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use base64::Engine;
 use phonedriver_core::error::Category;
+use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
@@ -37,7 +39,9 @@ use hints::{for_mcp, message_for_mcp, success_text};
 
 struct Shot {
     device: Option<String>,
-    png: Vec<u8>,
+    /// The picture as the reply gave it, still base64: a `compare` decodes the two it needs, so no other screenshot
+    /// pays for a decode.
+    png: String,
 }
 
 #[derive(Clone)]
@@ -58,6 +62,11 @@ pub struct Mcp {
     files: Option<PathBuf>,
     /// The app whose saved runs are tools beside the ordinary ones, and those runs (decision D305).
     exposed: Arc<(String, Vec<crate::expose::Run>)>,
+    /// Whether the list is the compact profile's six operations rather than the whole list (decision D1324).
+    compact: bool,
+    /// The connection this server began when its session opened, which the first call takes instead of opening its
+    /// own (decision D1329).
+    warm: Arc<Mutex<Option<tokio::task::JoinHandle<Result<Client, Failure>>>>>,
 }
 
 /// The call a held question belongs to, as a keyed hash of its tool and arguments: a retry is matched to it without
@@ -171,13 +180,16 @@ struct BatchArgs {
     keep: Option<bool>,
 }
 
-/// What a call asks besides its verb: to skip the guard, and its standing orders (decision D150).
+/// What a call asks besides its verb: to skip the guard, its standing orders (decision D150), and the one control
+/// state a standalone `tap` asked to see.
 #[derive(Clone, Default)]
 struct Extras {
     autonomous: bool,
     expect: Vec<String>,
     /// The call leaves the screen (`launch`), so what it was held at is tapped where it is instead of sending it again.
     launches: bool,
+    /// The `until_checked` a tap sends, for a daemon that greeted with the capability.
+    until_checked: Option<bool>,
 }
 
 impl From<bool> for Extras {
@@ -186,6 +198,7 @@ impl From<bool> for Extras {
             autonomous,
             expect: Vec::new(),
             launches: false,
+            until_checked: None,
         }
     }
 }
@@ -582,6 +595,11 @@ struct TapArgs {
     long: Option<u32>,
     /// Picker this opens: `2026-12-18` or `19:45`.
     select: Option<String>,
+    /// After the tap, answer with one fact instead of the whole screen: the control reads this state
+    /// (`{"checked": true}`). The screen may still change.
+    #[serde(default)]
+    #[schemars(schema_with = "until_state")]
+    until: Option<Until>,
     /// Texts to tap next, in order (a menu path); stops at first missing.
     #[serde(default, deserialize_with = "texts")]
     then: Option<Vec<String>>,
@@ -593,6 +611,24 @@ struct TapArgs {
     /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
+}
+
+/// The state a tap asked to see on the control it taps: a switch or a check box reads `checked` afterwards, and the
+/// reply says that and nothing more, because the rest of the screen may still change.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Until {
+    /// `true` for a control that ends up on, `false` for one that ends up off.
+    checked: bool,
+}
+
+fn until_state(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "description": "After the tap: the control reads this state; the screen may still change.",
+        "properties": {"checked": {"type": "boolean", "description": "true to end on, false to end off."}},
+        "required": ["checked"]
+    })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -787,6 +823,34 @@ impl TapArgs {
 }
 
 impl TapArgs {
+    /// Why this tap cannot answer with one control's state, or `None` when it can: `until` is the state the one tap
+    /// this call makes leaves one control in, so a menu path, a second tap, a held finger and a picker are other calls.
+    /// Each is refused here, before the guard and before the daemon hears anything, rather than dropped.
+    fn until_conflict(&self) -> Option<&'static str> {
+        self.until.as_ref()?;
+        if self.then.as_ref().is_some_and(|t| !t.is_empty()) {
+            return Some(
+                "`until` is the state the one tap of this call leaves a control in, and `then` taps more after it: tap with `until`, then send the rest in another call",
+            );
+        }
+        if self.count.is_some_and(|c| c != 1) {
+            return Some(
+                "`until` is what one tap leaves a control in, and `count` taps it more than once: tap once with `until`, or read the state with `snapshot` after",
+            );
+        }
+        if self.long.is_some() {
+            return Some(
+                "`until` is the state one tap leaves a control in, and `long` holds the finger down instead: a held control may read its old state",
+            );
+        }
+        if self.select.is_some() {
+            return Some(
+                "`until` reads a switch's or a check box's own state, and `select` picks the row that shows a value: use `set` for a value",
+            );
+        }
+        None
+    }
+
     fn chain(&mut self) -> Option<Vec<serde_json::Value>> {
         let then = self.then.take().filter(|t| !t.is_empty())?;
         let first = json!({"tool": "tap", "target": self.target, "role": self.role, "count": self.count, "long": self.long});
@@ -949,6 +1013,17 @@ struct SnapshotStep {
     find: Option<String>,
 }
 
+/// A step of `batch` that reads a value and holds it to the one an earlier `check` step of the same call bound: the
+/// `target` a check names, and the binding's name. It reads on the screen its step stands on, and answers `false`
+/// as a failed step, so a batch that undid something can prove the value came back in the one call it took.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckSameStep {
+    target: String,
+    #[serde(rename = "from")]
+    from: String,
+}
+
 fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> {
     let serde_json::Value::Object(mut fields) = step else {
         return Err("a step is an object with a `tool`".into());
@@ -1010,9 +1085,23 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         step["kind"] = json!("assert");
         return Ok(vec![step]);
     }
+    if tool == crate::wire::CHECK_SAME {
+        let a = serde_json::from_value::<CheckSameStep>(rest).map_err(args)?;
+        return Ok(vec![json!({
+            "kind": crate::wire::CHECK_SAME,
+            "target": crate::commands::parse_target(&a.target),
+            "from": a.from,
+        })]);
+    }
     let verb = match tool.as_str() {
         "tap" => {
             let mut a = serde_json::from_value::<TapArgs>(rest).map_err(args)?;
+            if a.until.is_some() {
+                return Err(
+                    "`until` is the one fact a standalone `tap` answers with, and a step of a batch answers nothing of its own: send that tap alone, then go on with the batch, or read the state with a `check` step"
+                        .into(),
+                );
+            }
             let then = a.then.take();
             return std::iter::once(a.verb())
                 .chain(taps(then))
@@ -1076,7 +1165,7 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         }
         other => {
             return Err(format!(
-                "`{other}` cannot be a step; use tap, type, set, swipe, scroll, press, launch, wait, check, assert or snapshot"
+                "`{other}` cannot be a step; use tap, type, set, swipe, scroll, press, launch, wait, check, check_same, assert or snapshot"
             ));
         }
     };
@@ -1098,7 +1187,16 @@ impl Mcp {
             folder: None,
             files: None,
             exposed: Arc::default(),
+            compact: false,
+            warm: Arc::default(),
         }
+    }
+
+    /// The same server, advertising the six operations of decision D1324 instead of the whole list. Every tool is
+    /// still taken, and every guard, approval and prevalidation is the one a call went through before.
+    pub fn compact(mut self, on: bool) -> Mcp {
+        self.compact = on;
+        self
     }
 
     /// The same server, copying files from and to `folder` whatever the environment says.
@@ -1184,6 +1282,51 @@ impl Mcp {
         }
     }
 
+    /// Begins the connection the first call would open, on a task of its own, in the compact profile only: a socket
+    /// connect and this connection's own `hello`, which touches no device, lists nothing and takes no lease, so the
+    /// caller's first planning turn pays for it rather than the first call (decision D1329). It never waits on a call
+    /// — a connection already in place, or the lock of a call about to make one, ends it at once — but the look at
+    /// that lock and the slot it fills are one step under it, so a first call that starts in between takes the warm
+    /// connection rather than opening a second. Nothing waits on it either: the tool list and any call that arrives
+    /// first take the ordinary path, and it starts once.
+    async fn warm(&self) {
+        if !self.compact {
+            return;
+        }
+        let Ok(held) = self.client.try_lock() else {
+            return;
+        };
+        if held.is_some() {
+            return;
+        }
+        let mut slot = self.warm.lock().await;
+        if slot.is_some() {
+            return;
+        }
+        let me = self.clone();
+        slot.replace(tokio::spawn(async move { me.connect().await }));
+    }
+
+    /// The connection a call runs on: the one the server began when its session opened while the daemon behind it is
+    /// still there, else its own. That one is checked for a closed socket exactly as a held connection is, and only
+    /// before anything is sent on it, so a daemon that went away while the caller was planning — with a replacement
+    /// listening by the first call — leaves the call on the daemon that is there now, and nothing is sent twice. A
+    /// greeting that failed leaves the call to open one, so a call that arrives before a socket listens reports what
+    /// the same call reports with no warmup.
+    async fn warmed(&self) -> Result<Client, Failure> {
+        let warm = match self.warm.lock().await.take() {
+            Some(task) => task.await.ok().and_then(Result::ok),
+            None => None,
+        };
+        let Some(mut client) = warm else {
+            return self.connect().await;
+        };
+        if client.closed().await {
+            return self.connect().await;
+        }
+        Ok(client)
+    }
+
     /// Runs `f` on the one connection this server keeps for its whole life, so the daemon sees the lease end when the
     /// connection closes, and one call at a time, because the phone is one shared screen.
     async fn with_client<T>(
@@ -1197,7 +1340,7 @@ impl Mcp {
         };
         let client = match held {
             Some(c) => slot.insert(c),
-            None => slot.insert(self.connect().await?),
+            None => slot.insert(self.warmed().await?),
         };
         let result = f(client).await;
         if matches!(&result, Err(Failure::Rpc(e)) if e.code == -32603) {
@@ -1207,8 +1350,14 @@ impl Mcp {
     }
 
     /// Ends this server's leases on its way out, over the connection it holds. With none there is nothing to release,
-    /// and connecting would start a daemon only to stop using it.
+    /// and connecting would start a daemon only to stop using it; a connection still being made is dropped with it.
+    /// The two slots are taken one after the other, never one under the other, so the only lock order this server has
+    /// is the connection's before the warm one.
     async fn leave(&self) {
+        let warm = self.warm.lock().await.take();
+        if let Some(task) = warm {
+            task.abort();
+        }
         let Some(mut client) = self.client.lock().await.take() else {
             return;
         };
@@ -1238,6 +1387,7 @@ impl Mcp {
             approved: None,
             files: self.files.clone().or_else(crate::commands::files_folder),
             ask: self.ask.clone(),
+            until_checked: None,
             folder: self.folder.clone(),
             mcp: true,
         }
@@ -1298,6 +1448,7 @@ impl Mcp {
         };
         let mut globals = self.globals(device);
         globals.expect = extras.expect;
+        globals.until_checked = extras.until_checked;
         if autonomous {
             globals.approval = Some(Approval::Autonomous);
         }
@@ -1318,6 +1469,9 @@ impl Mcp {
         loop {
             let result = self
                 .with_client(async |client| {
+                    if globals.until_checked.is_some() && !client.keeps_until_checked() {
+                        return Err(Failure::Local(UNTIL_OLDER.to_string()));
+                    }
                     let verb = next(globals.approved.as_ref());
                     execute_with(client, verb, secret.clone(), &globals).await
                 })
@@ -1726,6 +1880,7 @@ impl Mcp {
             autonomous: autonomous.unwrap_or(false),
             expect: if keep { Vec::new() } else { expect.clone() },
             launches: false,
+            until_checked: None,
         };
         match tool {
             Touch::Launch(a) => {
@@ -1803,7 +1958,11 @@ impl Mcp {
                     .await
             }
             Touch::Tap(mut a) => {
-                let (device, extras) = (a.device.clone(), extras(a.autonomous));
+                let (device, mut extras) = (a.device.clone(), extras(a.autonomous));
+                if let Some(why) = a.until_conflict() {
+                    return Outcome::Done(bad(why));
+                }
+                extras.until_checked = a.until.as_ref().map(|u| u.checked);
                 match a.chain() {
                     Some(steps) => self.chain(channel, device, steps, None, extras).await,
                     None => {
@@ -1946,6 +2105,9 @@ impl Mcp {
     ) -> Result<ScreenshotResult, Failure> {
         self.with_client(async |client| {
             let mut params = json!({"inline": true, "marks": marks, "unlabeled": unlabeled});
+            if client.keeps_inline_shot() {
+                params["inline_only"] = json!(true);
+            }
             if unexplained {
                 params["unexplained"] = json!(true);
             }
@@ -2077,6 +2239,9 @@ fn set_wire(fields: &[SetField]) -> Result<serde_json::Value, String> {
 
 fn batch_steps(raw: Vec<serde_json::Value>) -> Result<Vec<serde_json::Value>, String> {
     let mut steps = Vec::new();
+    // Where each written step's wire steps begin and how many there are, with the number the caller wrote it: the
+    // batch's own grammar numbers wire steps, and a step that became several must not move the number a caller reads.
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
     for (i, step) in raw.into_iter().enumerate() {
         if matches!(&step["autonomous"], serde_json::Value::Bool(true))
             || step["autonomous"]
@@ -2089,14 +2254,44 @@ fn batch_steps(raw: Vec<serde_json::Value>) -> Result<Vec<serde_json::Value>, St
             ));
         }
         match step_wire(step) {
-            Ok(wire) => steps.extend(wire),
+            Ok(wire) => {
+                spans.push((steps.len(), wire.len(), i + 1));
+                steps.extend(wire);
+            }
             Err(why) => return Err(crate::wire::refused_step(i + 1, &why)),
         }
     }
     if steps.is_empty() {
         return Err("a batch needs at least one step".into());
     }
+    if let Err(why) = crate::wire::check_same_plan(&steps) {
+        return Err(relabel(&spans, why));
+    }
     Ok(steps)
+}
+
+/// The step a batch's own refusal names, `step N: …; no step ran`, as a 0-based step and what it says.
+fn refused_step_at(message: &str) -> Option<(usize, &str)> {
+    let (step, why) = message.strip_prefix("step ")?.split_once(": ")?;
+    Some((
+        step.parse::<usize>().ok()?.checked_sub(1)?,
+        why.strip_suffix("; no step ran")?,
+    ))
+}
+
+/// A refusal the batch's grammar numbered among its wire steps, said with the step the caller wrote: a `tap` with
+/// `then` is several wire steps, and the caller wrote one.
+fn relabel(spans: &[(usize, usize, usize)], message: String) -> String {
+    let Some((at, why)) = refused_step_at(&message) else {
+        return message;
+    };
+    match spans
+        .iter()
+        .find(|(first, count, _)| at >= *first && at < first + count)
+    {
+        Some((_, _, step)) => crate::wire::refused_step(*step, why),
+        None => message,
+    }
 }
 
 pub(crate) const NEEDS_APPROVAL: i32 = -32019;
@@ -2249,6 +2444,11 @@ const APPROVAL_KEY: &str = "approve";
 /// The reply when the guard held a step of an exposed run and did not say which: nothing is asked and nothing more
 /// runs, since the run could not go on from the right step.
 const UNNUMBERED: &str = "The approval guard held a step of this run without naming it, so nothing more ran and the human was not asked. Look at the screen, then go on by hand or call the tool again with `from` at the step to run.";
+
+/// The refusal for a tap that asked to see one control's state on a daemon older than the field. The tap is not sent
+/// at all: that daemon would read it as its ordinary tap and answer the whole screen, and nothing would say the state
+/// the caller asked for went unwatched.
+const UNTIL_OLDER: &str = "the daemon on this connection is older than this client, and reads no `until`, so the tap was not sent: it would have tapped without watching for the state. Ask the user to run `phonedriver daemon stop`, then tap again: the next call starts the daemon of this build";
 const ALLOW: &str = "allow";
 const ALLOW_SESSION: &str = "session";
 
@@ -2705,6 +2905,16 @@ fn bad(message: &str) -> CallToolResult {
         CallToolResult::error(vec![ContentBlock::text(message)]),
         json!({"code": -32602, "name": "invalid_params", "data": {}}),
     )
+}
+
+/// The tool routes of this binary, built once: a route holds the tool's own name, description and argument schema,
+/// which no setting changes, while every list a call is given keeps that call's profile, pinned device, files folder
+/// and exposed runs (decisions D1324 and D305). Building them per call runs schemars over every tool's arguments on
+/// every call for the same answer.
+fn router() -> &'static ToolRouter<Mcp> {
+    static ROUTES: std::sync::LazyLock<ToolRouter<Mcp>> =
+        std::sync::LazyLock::new(Mcp::tool_router);
+    &ROUTES
 }
 
 #[tool_router]
@@ -3206,20 +3416,20 @@ impl Mcp {
             return bad("the daemon sent no image data");
         };
         if !marks && shot.origin.is_none() {
-            let Ok(now) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &data)
-            else {
-                return bad("the daemon sent bad image data");
-            };
             let last = self.last_shot.lock().await.replace(Shot {
                 device: globals.device.clone(),
-                png: now.clone(),
+                png: data.clone(),
             });
             if compare {
-                let Some(before) = last.filter(|s| s.device == globals.device).map(|s| s.png)
-                else {
+                let Some(before) = last.filter(|s| s.device == globals.device) else {
                     return bad(
                         "`compare` needs an earlier screenshot of this device: take one, act, then compare",
                     );
+                };
+                let engine = base64::engine::general_purpose::STANDARD;
+                let (Ok(before), Ok(now)) = (engine.decode(&before.png), engine.decode(&data))
+                else {
+                    return bad("the daemon sent bad image data");
                 };
                 let report = tokio::task::spawn_blocking(move || {
                     crate::commands::compared(&before, &now, None)
@@ -3257,7 +3467,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Tap @ref, #id, text (scrolls if off screen) or screenshot x,y. `long` sets hold time in ms. Returns what changed. Tools go one at a time.",
+        description = "Tap @ref, #id, text (scrolls if off screen) or screenshot x,y. `long` sets hold time in ms. Returns what changed, or with `until` only that control's state, as the screen may still change. Tools go one at a time.",
         annotations(title = "Tap")
     )]
     async fn tap(
@@ -3447,18 +3657,27 @@ impl Waits {
 }
 
 /// The pinned device and the saved paths go after this, the first sentence: with the paths last, after "System
-/// settings: `setting` first", a small model went to `setting` for a Settings page a path ended on.
+/// settings: `setting` first", a small model went to `setting` for a Settings page a path ended on. Each profile's
+/// body follows them, so no profile can leave them out (decision D1324).
 const LEAD: &str = "Operate an Android or iOS device.";
 /// `devices`' description on a server whose calls already go to one device: it no longer offers `use`, `boot` or
 /// `release`, which the server still takes.
 const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
-const INSTRUCTIONS: &str = "Operate an Android or iOS device. Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
+const INSTRUCTIONS: &str = " Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
 /// Sent only when `PHONEDRIVER_APP_SCOPE` is set: the refusal itself names the way out, and this says not to look for
 /// another (decision D1218).
 const SCOPED: &str = " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it.";
+/// What the compact profile's server says (decision D1324): only the six tools its list advertises, and the one
+/// sentence that saves a turn with them, a `batch` being the whole flow.
+const COMPACT_INSTRUCTIONS: &str = " `snapshot` reads the screen, and one `batch` with a step per action and a `check` or `assert` at the end does a whole workflow, its `launch` taking an app name rather than a listing first. A `check … as` before a change and `check_same` after it prove the change in one call. `wait` holds for one condition, `screenshot` shows what the lines cannot, `replay` runs saved steps, `devices` lists. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
 
-fn instructions(pinned: &str, paths: &str, scoped: bool) -> String {
-    let text = INSTRUCTIONS.replacen(LEAD, &format!("{LEAD}{pinned}{paths}"), 1);
+fn instructions(compact: bool, pinned: &str, paths: &str, scoped: bool) -> String {
+    let body = if compact {
+        COMPACT_INSTRUCTIONS
+    } else {
+        INSTRUCTIONS
+    };
+    let text = format!("{LEAD}{pinned}{paths}{body}");
     if scoped { text + SCOPED } else { text }
 }
 
@@ -3488,10 +3707,17 @@ impl ServerHandler for Mcp {
             env!("CARGO_PKG_VERSION"),
         ))
         .with_instructions(instructions(
+            self.compact,
             &pinned,
             &paths,
             crate::client::app_scope_is_set(),
         ))
+    }
+
+    /// The client has finished its handshake, so its first call is being planned now: a compact profile's server
+    /// opens the daemon connection against that turn rather than the call (decision D1329).
+    async fn on_initialized(&self, _context: rmcp::service::NotificationContext<RoleServer>) {
+        self.warm().await;
     }
 
     async fn call_tool(
@@ -3527,7 +3753,7 @@ impl ServerHandler for Mcp {
             let tool = request.name.clone();
             let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
             let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-            Ok(match Self::tool_router().call(call).await? {
+            Ok(match router().call(call).await? {
                 CallToolResponse::Complete(r) => {
                     CallToolResponse::Complete(without_values(r, &tool, &args))
                 }
@@ -3568,15 +3794,34 @@ impl ServerHandler for Mcp {
     ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
         let pinned = self.pinned_device().is_some();
         let files = self.files.is_some() || crate::commands::files_folder().is_some();
-        let mut tools = Self::tool_router().list_all();
+        let mut tools = router().list_all();
         tools.retain(|t| files || t.name != "files");
-        for t in &mut tools {
-            let mut schema = (*t.input_schema).clone();
-            slim_schema(&mut schema);
-            crate::lean::lean(&t.name, &mut schema, pinned);
-            t.input_schema = Arc::new(schema);
-            if pinned && t.name == "devices" {
-                t.description = Some(PINNED_DEVICES.into());
+        if self.compact {
+            tools.retain(|t| crate::lean::compact(&t.name).is_some());
+            for t in &mut tools {
+                let Some(entry) = crate::lean::compact(&t.name) else {
+                    continue;
+                };
+                let mut schema = entry.schema();
+                if pinned && t.name == "devices" {
+                    if let Some(serde_json::Value::Object(props)) = schema.get_mut("properties") {
+                        props.remove("use");
+                    }
+                    t.description = Some(PINNED_DEVICES.into());
+                } else {
+                    t.description = Some(entry.description.into());
+                }
+                t.input_schema = Arc::new(schema);
+            }
+        } else {
+            for t in &mut tools {
+                let mut schema = (*t.input_schema).clone();
+                slim_schema(&mut schema);
+                crate::lean::lean(&t.name, &mut schema, pinned);
+                t.input_schema = Arc::new(schema);
+                if pinned && t.name == "devices" {
+                    t.description = Some(PINNED_DEVICES.into());
+                }
             }
         }
         tools.extend(self.exposed.1.iter().map(crate::expose::Run::tool));
@@ -3638,6 +3883,12 @@ pub fn run(device: Option<String>) -> ExitCode {
     serve(device, None)
 }
 
+/// The list `PHONEDRIVER_MCP_PROFILE` asks for. Only `compact` narrows it, and every other value or none keeps the
+/// whole list, so a name that is not this one cannot cost an agent a tool it had (decision D1324).
+fn compact_env() -> bool {
+    std::env::var("PHONEDRIVER_MCP_PROFILE").is_ok_and(|v| v == "compact")
+}
+
 /// The names of the ordinary tools, which no exposed run may take.
 pub(crate) fn tool_names() -> Vec<String> {
     Mcp::tool_router()
@@ -3666,6 +3917,7 @@ pub(crate) fn serve(
         };
         let mut mcp = Mcp::new(None, format!("mcp-{}", std::process::id()))
             .asking(ask)
+            .compact(compact_env())
             .pinned(device);
         if let Some((folder, app, runs)) = exposed {
             mcp = mcp.in_folder(folder).exposing(&app, runs);
@@ -3829,6 +4081,33 @@ mod tests {
         assert_eq!(a.target, "@e27");
         let schema = serde_json::to_string(&schemars::schema_for!(TapArgs)).unwrap();
         assert!(!schema.contains("\"ref\""), "{schema}");
+    }
+
+    /// The one control state a tap can ask for is one object in the schema the model reads — a `checked` it cannot
+    /// leave out, and no `$ref` into `$defs` — and it is what a tap parses, true and false alike. A key the state does
+    /// not have is a type error rather than a silent drop (plan 2 of the 0.2.5 speed plan).
+    #[test]
+    fn until_is_one_object_in_the_schema_and_its_checked_is_what_a_tap_parses() {
+        let schema = serde_json::to_string(&schemars::schema_for!(TapArgs)).unwrap();
+        assert!(
+            !schema.contains("$ref") && !schema.contains("$defs"),
+            "the state is written out in the tap's own schema, not referenced: {schema}"
+        );
+        let until =
+            serde_json::to_value(schemars::schema_for!(TapArgs)).unwrap()["properties"]["until"]
+                .to_string();
+        assert!(until.contains("\"required\":[\"checked\"]"), "{until}");
+        assert!(until.contains("\"type\":\"boolean\""), "{until}");
+        let tap = |v: serde_json::Value| serde_json::from_value::<TapArgs>(v);
+        let on = tap(json!({"target": "@e7", "until": {"checked": true}})).unwrap();
+        assert_eq!(on.until.map(|u| u.checked), Some(true));
+        let off = tap(json!({"target": "@e7", "until": {"checked": false}})).unwrap();
+        assert_eq!(off.until.map(|u| u.checked), Some(false));
+        assert!(tap(json!({"target": "@e7", "until": {"selected": true}})).is_err());
+        assert!(
+            tap(json!({"target": "@e7"})).unwrap().until.is_none(),
+            "a tap that asks for no state carries none"
+        );
     }
 
     #[test]
@@ -4017,5 +4296,694 @@ mod tests {
         assert_eq!(steps[1]["kind"], "set");
         let wrong = batch_steps(vec![json!({"tool": "drag"})]).unwrap_err();
         assert!(wrong.contains("type, set, swipe"), "{wrong}");
+    }
+
+    #[test]
+    fn a_check_same_step_reads_a_name_bound_before_it_in_the_same_batch_only() {
+        assert_eq!(
+            batch_steps(vec![
+                json!({"tool": "check", "target": "Total", "as": "before"}),
+                json!({"tool": "tap", "target": "+"}),
+                json!({"tool": "tap", "target": "Undo"}),
+                json!({"tool": "check_same", "target": "Total", "from": "before"}),
+            ])
+            .unwrap(),
+            vec![
+                json!({"kind": "check", "target": {"text": "Total"}, "as": "before"}),
+                json!({"kind": "tap", "target": {"text": "+"}}),
+                json!({"kind": "tap", "target": {"text": "Undo"}}),
+                json!({"kind": "check_same", "target": {"text": "Total"}, "from": "before"}),
+            ]
+        );
+        let alone = batch_steps(vec![
+            json!({"tool": "check_same", "target": "Total", "from": "before"}),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            alone,
+            "step 1: `from` \"before\" names no earlier `check` of this batch with `as`; no step ran"
+        );
+        let forward = batch_steps(vec![
+            json!({"tool": "check_same", "target": "Total", "from": "before"}),
+            json!({"tool": "check", "target": "Total", "as": "before"}),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            forward,
+            "step 1: `from` \"before\" names step 2, which comes after this one, and a `check_same` reads a step before it; no step ran"
+        );
+        let twice = batch_steps(vec![
+            json!({"tool": "check", "target": "Total", "as": "before"}),
+            json!({"tool": "check", "target": "Tax", "as": "before"}),
+            json!({"tool": "check_same", "target": "Total", "from": "before"}),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            twice,
+            "step 2: `as` \"before\" names step 1 of this batch too, and a `check_same` reads one reading; no step ran"
+        );
+    }
+
+    /// A step that becomes several wire steps moves the numbers a refusal reports: the caller is told the step it
+    /// wrote, not where that step's wire steps landed.
+    #[test]
+    fn a_refusal_names_the_step_the_caller_wrote_even_after_a_step_that_became_several() {
+        let wrong = batch_steps(vec![
+            json!({"tool": "tap", "target": "Open", "then": ["One", "Two"]}),
+            json!({"tool": "check", "target": "Total", "as": "before"}),
+            json!({"tool": "check_same", "target": "Total", "from": "before"}),
+        ])
+        .unwrap();
+        assert_eq!(wrong.len(), 5);
+        let refused = batch_steps(vec![
+            json!({"tool": "tap", "target": "Open", "then": ["One", "Two"]}),
+            json!({"tool": "check_same", "target": "Total", "from": "before"}),
+        ])
+        .unwrap_err();
+        assert!(refused.starts_with("step 2: "), "{refused}");
+    }
+
+    /// `until` is a standalone tap's answer, and a step of a batch answers nothing of its own: a step carrying it is
+    /// refused, not sent with the field dropped, so a caller is never told a state went unwatched.
+    #[test]
+    fn an_until_on_a_step_of_a_batch_is_refused_rather_than_dropped() {
+        let refused = batch_steps(vec![
+            json!({"tool": "press", "key": "back"}),
+            json!({"tool": "tap", "target": "@e3", "until": {"checked": true}}),
+        ])
+        .unwrap_err();
+        assert!(
+            refused.starts_with("step 2: `until` is the one fact a standalone `tap` answers with"),
+            "{refused}"
+        );
+        assert!(refused.ends_with("; no step ran"), "{refused}");
+    }
+
+    #[test]
+    fn a_check_same_step_takes_its_two_arguments_and_reads_an_element() {
+        let named = batch_steps(vec![json!({
+            "tool": "check_same", "target": "Total", "from": "before", "equals": "1"
+        })])
+        .unwrap_err();
+        assert!(named.contains("unknown field `equals`"), "{named}");
+        let point = batch_steps(vec![
+            json!({"tool": "check", "target": "Total", "as": "before"}),
+            json!({"tool": "check_same", "target": "10,20", "from": "before"}),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            point,
+            "step 2: a check_same reads an element, so its target is a text, an id or a ref, not a point; no step ran"
+        );
+        let refs = batch_steps(vec![
+            json!({"tool": "check", "target": "Total", "as": "before"}),
+            json!({"tool": "check_same", "target": "@e4", "from": "before"}),
+        ])
+        .unwrap();
+        assert_eq!(refs[1]["target"], json!({"ref": "e4"}));
+    }
+
+    /// A daemon that takes a greeting only after `slow` and answers nothing else, so a test can tell when the server
+    /// under test greeted it from when a call arrived: `hello`, then `greeted` once the reply is written.
+    struct Slow {
+        _home: tempfile::TempDir,
+        socket: PathBuf,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn test_socket(home: &std::path::Path, name: &str) -> PathBuf {
+        if cfg!(windows) {
+            let scope = home.file_name().unwrap().to_string_lossy();
+            PathBuf::from(format!(
+                r"\\.\pipe\phonedriver-mcp-test-{}-{scope}-{name}",
+                std::process::id()
+            ))
+        } else {
+            home.join("run").join(name)
+        }
+    }
+
+    async fn slow(slow: std::time::Duration) -> Slow {
+        let home = tempfile::tempdir().unwrap();
+        let socket = test_socket(home.path(), "slow.sock");
+        slow_from(socket, home, slow).await
+    }
+
+    async fn slow_from(
+        socket: PathBuf,
+        home: tempfile::TempDir,
+        slow: std::time::Duration,
+    ) -> Slow {
+        slow_answering(socket, home, slow, true).await
+    }
+
+    /// The same daemon, with `refuse` saying what a method other than `hello` is told: `-32603`, which empties a
+    /// server's connection slot, or an empty result after the same delay, which leaves the connection in place.
+    async fn slow_answering(
+        socket: PathBuf,
+        home: tempfile::TempDir,
+        slow: std::time::Duration,
+        refuse: bool,
+    ) -> Slow {
+        use interprocess::local_socket::traits::tokio::Listener as _;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let listener = crate::daemon::socket::listen(&socket).await.unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok(stream) = listener.accept().await {
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let (read, mut write) = tokio::io::split(stream);
+                    let mut lines = tokio::io::BufReader::new(read).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else {
+                            continue;
+                        };
+                        let method = request["method"].as_str().unwrap_or_default().to_string();
+                        log.lock().await.push(method.clone());
+                        let reply = if method == "hello" {
+                            tokio::time::sleep(slow).await;
+                            json!({"jsonrpc": "2.0", "id": request["id"],
+                                   "result": {"version": crate::wire::VERSION, "pid": 1,
+                                              "check_same": true}})
+                        } else if refuse {
+                            json!({"jsonrpc": "2.0", "id": request["id"],
+                                   "error": {"code": -32603,
+                                             "message": format!("the slow daemon got `{method}`")}})
+                        } else {
+                            tokio::time::sleep(slow).await;
+                            json!({"jsonrpc": "2.0", "id": request["id"], "result": {}})
+                        };
+                        if write
+                            .write_all(format!("{reply}\n").as_bytes())
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        if method == "hello" {
+                            log.lock().await.push("greeted".into());
+                        }
+                    }
+                });
+            }
+        });
+        Slow {
+            _home: home,
+            socket,
+            seen,
+        }
+    }
+
+    impl Slow {
+        /// Every method this daemon was sent, in the order it heard them, `greeted` after a greeting's reply went out.
+        async fn methods(&self) -> Vec<String> {
+            self.seen.lock().await.clone()
+        }
+
+        async fn count(&self, method: &str) -> usize {
+            self.methods().await.iter().filter(|m| *m == method).count()
+        }
+
+        /// Waits for `method` to reach this daemon, or says what it heard instead.
+        async fn heard(&self, method: &str) {
+            for _ in 0..1000 {
+                if self.methods().await.iter().any(|m| m == method) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("`{method}` never arrived: {:?}", self.methods().await);
+        }
+    }
+
+    /// The caller side of a session: it takes the handshake and sends the `initialized` notification a server waits
+    /// for before it warms.
+    #[derive(Clone, Default)]
+    struct Ear;
+
+    impl rmcp::ClientHandler for Ear {}
+
+    /// The compact profile's server greets the daemon on its own when the handshake ends, so the greeting runs in the
+    /// turn the caller plans its first call in, and that call runs on the greeting's connection (task 9, D1329).
+    #[tokio::test]
+    async fn a_compact_server_greets_the_daemon_before_the_call_and_the_call_reuses_it() {
+        let greeting = std::time::Duration::from_millis(500);
+        let fake = slow(greeting).await;
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let running = Mcp::new(Some(fake.socket.clone()), "mcp-warm".into()).compact(true);
+        let serving = running.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let caller = Ear::default().serve(client_io).await.unwrap();
+        let listed = std::time::Instant::now();
+        let _ = caller.list_tools(None).await.unwrap();
+        let list_ms = listed.elapsed().as_millis();
+        assert!(
+            list_ms < greeting.as_millis(),
+            "the tool list waited {list_ms} ms on a greeting still in flight"
+        );
+        let planned = std::time::Instant::now();
+        fake.heard("greeted").await;
+        assert_eq!(
+            fake.methods().await,
+            ["hello".to_string(), "greeted".to_string()],
+            "no call had been sent when the greeting went out"
+        );
+        let greeting_ms = planned.elapsed().as_millis();
+        let first = std::time::Instant::now();
+        let _ = caller
+            .call_tool(CallToolRequestParams::new("snapshot"))
+            .await
+            .unwrap();
+        let first_ms = first.elapsed().as_millis();
+        let methods = fake.methods().await;
+        assert_eq!(
+            fake.count("hello").await,
+            1,
+            "the first call opened a second connection: {methods:?}"
+        );
+        assert!(
+            methods.iter().any(|m| m != "hello" && m != "greeted"),
+            "the call never reached the daemon: {methods:?}"
+        );
+        assert!(
+            first_ms < greeting.as_millis(),
+            "the first call took {first_ms} ms, the greeting it was meant to reuse took {greeting_ms} ms"
+        );
+        eprintln!(
+            "compact: tool list {list_ms} ms while a {greeting_ms} ms greeting was in flight; first call {first_ms} ms on the same connection"
+        );
+    }
+
+    /// The whole list keeps the lazy path: nothing is opened until a call asks for it, so an editor's server costs no
+    /// connection for a session that only reads the list (decision D1329).
+    #[tokio::test]
+    async fn a_default_server_opens_its_connection_on_the_first_call() {
+        let fake = slow(std::time::Duration::from_millis(50)).await;
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let running = Mcp::new(Some(fake.socket.clone()), "mcp-lazy".into());
+        let serving = running.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let caller = Ear::default().serve(client_io).await.unwrap();
+        let _ = caller.list_tools(None).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            fake.methods().await,
+            Vec::<String>::new(),
+            "the whole list opened a connection before a call asked for one"
+        );
+        let _ = caller
+            .call_tool(CallToolRequestParams::new("snapshot"))
+            .await
+            .unwrap();
+        assert_eq!(fake.count("hello").await, 1);
+    }
+
+    /// A greeting that failed is never the session's answer: a call made once a daemon is listening opens its own
+    /// connection and reaches it, as the same call did before the compact profile greeted anything (decision D1329).
+    #[tokio::test]
+    async fn a_greeting_that_failed_leaves_the_first_call_to_open_its_own_connection() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = test_socket(home.path(), "late.sock");
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let running = Mcp::new(Some(socket.clone()), "mcp-late".into()).compact(true);
+        let serving = running.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let caller = Ear::default().serve(client_io).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let fake = slow_from(socket, home, std::time::Duration::from_millis(50)).await;
+        let _ = caller
+            .call_tool(CallToolRequestParams::new("snapshot"))
+            .await
+            .unwrap();
+        fake.heard("greeted").await;
+        let methods = fake.methods().await;
+        assert_eq!(fake.count("hello").await, 1, "{methods:?}");
+        assert!(
+            methods.iter().any(|m| m != "hello" && m != "greeted"),
+            "the call never reached the daemon a warm greeting had failed to find: {methods:?}"
+        );
+    }
+
+    /// A daemon at `socket` that answers one greeting and then closes the connection with the listener: a daemon that
+    /// went away while the caller was planning.
+    async fn gone_after_greeting(socket: PathBuf, home: tempfile::TempDir) -> Slow {
+        use interprocess::local_socket::traits::tokio::Listener as _;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let listener = crate::daemon::socket::listen(&socket).await.unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let Ok(stream) = listener.accept().await else {
+                return;
+            };
+            let (read, mut write) = tokio::io::split(stream);
+            let mut lines = tokio::io::BufReader::new(read).lines();
+            if let Ok(Some(line)) = lines.next_line().await
+                && let Ok(request) = serde_json::from_str::<serde_json::Value>(&line)
+            {
+                log.lock().await.push("hello".into());
+                let reply = json!({"jsonrpc": "2.0", "id": request["id"],
+                                   "result": {"version": crate::wire::VERSION, "pid": 1,
+                                              "check_same": true}});
+                let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
+            }
+            drop((lines, write));
+            drop(listener);
+            log.lock().await.push("gone".into());
+        });
+        Slow {
+            _home: home,
+            socket,
+            seen,
+        }
+    }
+
+    /// A greeting from a daemon that went away while the caller was planning is not the connection the first call
+    /// runs on: the call goes to the daemon listening now, and nothing is sent on the dead one (decision D1329).
+    #[tokio::test]
+    async fn a_greeting_from_a_daemon_that_went_away_is_replaced_before_the_first_call() {
+        let first = tempfile::tempdir().unwrap();
+        let socket = test_socket(first.path(), "handover.sock");
+        let gone = gone_after_greeting(socket.clone(), first).await;
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let server = Mcp::new(Some(socket.clone()), "mcp-handover".into()).compact(true);
+        let serving = server.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let caller = Ear::default().serve(client_io).await.unwrap();
+        gone.heard("gone").await;
+        let second = tempfile::tempdir().unwrap();
+        let now = slow_from(socket, second, std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let _ = caller
+            .call_tool(CallToolRequestParams::new("snapshot"))
+            .await
+            .unwrap();
+        now.heard("greeted").await;
+        let methods = now.methods().await;
+        assert_eq!(
+            methods.iter().filter(|m| *m == "hello").count(),
+            1,
+            "{methods:?}"
+        );
+        assert!(
+            methods.iter().any(|m| m != "hello" && m != "greeted"),
+            "the first call never reached the daemon that replaced the one that went away: {methods:?}"
+        );
+        assert_eq!(gone.count("hello").await, 1);
+    }
+
+    /// A second `initialized` that arrives while a call has the connection opens no second connection: the call's
+    /// connection is the session's one, whichever of the two came first (decision D1329).
+    #[tokio::test]
+    async fn a_late_initialized_notification_opens_no_second_connection() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = test_socket(home.path(), "late-init.sock");
+        let fake = slow_answering(
+            socket.clone(),
+            home,
+            std::time::Duration::from_millis(300),
+            false,
+        )
+        .await;
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let server = Mcp::new(Some(socket), "mcp-late-init".into()).compact(true);
+        let serving = server.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let caller = Ear::default().serve(client_io).await.unwrap();
+        let (reply, ()) = tokio::join!(
+            caller.call_tool(CallToolRequestParams::new("snapshot")),
+            async {
+                fake.heard("snapshot").await;
+                server.warm().await;
+            }
+        );
+        let _ = reply.unwrap();
+        fake.heard("greeted").await;
+        assert_eq!(fake.count("hello").await, 1, "{:?}", fake.methods().await);
+    }
+
+    /// The look at the connection slot and the warm slot it fills are one step under the connection's lock, so a warm
+    /// start still waiting for its slot holds that lock and a first call cannot take it in between and open a second
+    /// connection (decision D1329).
+    #[tokio::test]
+    async fn a_warm_start_waiting_for_its_slot_still_holds_the_connection_slot() {
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let server = Mcp::new(
+            Some(PathBuf::from("/nonexistent/mcp-atomic.sock")),
+            "mcp-atomic".into(),
+        )
+        .compact(true);
+        let serving = server.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let reserved = server.warm.lock().await;
+        let _caller = Ear::default().serve(client_io).await.unwrap();
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            server.client.try_lock().is_err(),
+            "the connection slot was free while a warm start waited for its own: a first call could take it and open a second connection"
+        );
+        drop(reserved);
+    }
+
+    /// A daemon that answers a greeting, screenshots and masking, gives the pictures it was made with in order, and
+    /// keeps every request it was sent.
+    struct Shots {
+        _home: tempfile::TempDir,
+        seen: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    }
+
+    impl Shots {
+        async fn asked(&self, method: &str) -> Vec<serde_json::Value> {
+            self.seen
+                .lock()
+                .await
+                .iter()
+                .filter(|(m, _)| m.as_str() == method)
+                .map(|(_, p)| p.clone())
+                .collect()
+        }
+    }
+
+    /// A screen's picture at one pixel per point the way the daemon sends it: its bytes, and the base64 a reply holds.
+    fn screen_png(y: u8) -> (Vec<u8>, String) {
+        let (w, h) = (360usize, 800usize);
+        let frame = phonedriver_video::frame_store::Frame::from_i420(
+            w as u32,
+            h as u32,
+            vec![y; w * h],
+            vec![128; w * h / 4],
+            vec![128; w * h / 4],
+        );
+        let png = phonedriver_video::image::encode_png(&frame, 1.0).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        (png, b64)
+    }
+
+    /// A daemon on `socket` whose greeting says `keeps` about the picture-only screenshot, answering each screenshot
+    /// with the next picture and a mask with the text it was given.
+    async fn shot_daemon(
+        socket: PathBuf,
+        home: tempfile::TempDir,
+        keeps: bool,
+        pictures: Vec<String>,
+    ) -> Shots {
+        use interprocess::local_socket::traits::tokio::Listener as _;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let listener = crate::daemon::socket::listen(&socket).await.unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let pictures = Arc::new(Mutex::new(std::collections::VecDeque::from(pictures)));
+            while let Ok(stream) = listener.accept().await {
+                let log = log.clone();
+                let pictures = pictures.clone();
+                tokio::spawn(async move {
+                    let (read, mut write) = tokio::io::split(stream);
+                    let mut lines = tokio::io::BufReader::new(read).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else {
+                            continue;
+                        };
+                        let method = request["method"].as_str().unwrap_or_default().to_string();
+                        log.lock()
+                            .await
+                            .push((method.clone(), request["params"].clone()));
+                        let result = match method.as_str() {
+                            "hello" => json!({"version": crate::wire::VERSION, "pid": 1,
+                                              "check_same": true, "inline_shot": keeps}),
+                            "screenshot" => {
+                                let data = pictures.lock().await.pop_front().unwrap_or_default();
+                                json!({"path": "", "width": 360, "height": 800, "scale": 1.0,
+                                       "data_b64": data})
+                            }
+                            "mask" => json!({"text": request["params"]["text"]}),
+                            _ => json!({}),
+                        };
+                        let reply =
+                            json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                        if write
+                            .write_all(format!("{reply}\n").as_bytes())
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Shots { _home: home, seen }
+    }
+
+    /// A server on `socket` and a caller to it.
+    async fn mcp_against(
+        socket: PathBuf,
+        session: &str,
+    ) -> (rmcp::service::RunningService<rmcp::RoleClient, Ear>, Mcp) {
+        let (server_io, client_io) = tokio::io::duplex(1 << 16);
+        let server = Mcp::new(Some(socket), session.into());
+        let serving = server.clone();
+        tokio::spawn(async move {
+            let _ = serving.serve(server_io).await.unwrap().waiting().await;
+        });
+        let caller = Ear::default().serve(client_io).await.unwrap();
+        (caller, server)
+    }
+
+    fn said(r: &CallToolResult) -> Vec<String> {
+        r.content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect()
+    }
+
+    /// The picture goes into the reply only, and only a daemon whose greeting said it keeps one is asked for it: a
+    /// daemon that does not know the parameter refuses any request that carries it.
+    #[tokio::test]
+    async fn a_screenshot_asks_for_the_picture_only_of_a_daemon_that_says_it_keeps_it() {
+        for keeps in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let socket = test_socket(home.path(), &format!("shot-{keeps}.sock"));
+            let (png, b64) = screen_png(200);
+            let fake = shot_daemon(socket.clone(), home, keeps, vec![b64.clone()]).await;
+            let (caller, _server) = mcp_against(socket, &format!("mcp-shot-{keeps}")).await;
+            let r = caller
+                .call_tool(CallToolRequestParams::new("screenshot"))
+                .await
+                .unwrap();
+            assert_ne!(r.is_error, Some(true), "{r:?}");
+            let image = r
+                .content
+                .iter()
+                .find_map(|c| c.as_image())
+                .expect("an image block");
+            assert_eq!(
+                base64::engine::general_purpose::STANDARD
+                    .decode(&image.data)
+                    .unwrap(),
+                png,
+                "the reply is not the daemon's own picture"
+            );
+            let asked = fake.asked("screenshot").await;
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            assert_eq!(asked[0]["inline"], json!(true));
+            assert_eq!(
+                asked[0].get("inline_only").is_some(),
+                keeps,
+                "a daemon that keeps {} was asked {}: {}",
+                keeps,
+                asked[0].get("inline_only").is_some(),
+                asked[0]
+            );
+        }
+    }
+
+    /// A `compare` is of the picture the reply before it gave: it decodes that one and this one, and says what the
+    /// command line says of the same two.
+    #[tokio::test]
+    async fn a_compare_reads_the_picture_before_it_and_says_what_the_command_line_says() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = test_socket(home.path(), "compare.sock");
+        let (before, before_b64) = screen_png(200);
+        let (after, after_b64) = screen_png(30);
+        let fake = shot_daemon(socket.clone(), home, true, vec![before_b64, after_b64]).await;
+        let (caller, _server) = mcp_against(socket, "mcp-compare").await;
+        let first = caller
+            .call_tool(CallToolRequestParams::new("screenshot"))
+            .await
+            .unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let r = caller
+            .call_tool(
+                CallToolRequestParams::new("screenshot")
+                    .with_arguments(json!({"compare": true}).as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap();
+        assert_ne!(r.is_error, Some(true), "{r:?}");
+        assert_eq!(
+            said(&r),
+            [crate::commands::compared(&before, &after, None).unwrap()],
+            "the comparison is not of the two pictures it was given"
+        );
+        assert_ne!(
+            said(&r),
+            [crate::commands::compared(&after, &after, None).unwrap()],
+            "the picture before this one was compared with itself"
+        );
+        assert_eq!(fake.asked("screenshot").await.len(), 2);
+        assert_eq!(
+            fake.asked("mask").await.len(),
+            1,
+            "the report was not masked"
+        );
+    }
+
+    /// A picture of another device is not the one before this call's, so `compare` refuses rather than reporting the
+    /// difference between two screens.
+    #[tokio::test]
+    async fn a_compare_of_a_picture_taken_on_another_device_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = test_socket(home.path(), "compare-two.sock");
+        let (_, one) = screen_png(200);
+        let (_, two) = screen_png(30);
+        let fake = shot_daemon(socket.clone(), home, true, vec![one, two]).await;
+        let (caller, _server) = mcp_against(socket, "mcp-two-devices").await;
+        let args = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let first = caller
+            .call_tool(
+                CallToolRequestParams::new("screenshot")
+                    .with_arguments(args(json!({"device": "fake:a"}))),
+            )
+            .await
+            .unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let r = caller
+            .call_tool(
+                CallToolRequestParams::new("screenshot")
+                    .with_arguments(args(json!({"device": "fake:b", "compare": true}))),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.is_error, Some(true), "{r:?}");
+        let text = said(&r).join("\n");
+        assert!(text.contains("earlier screenshot of this device"), "{text}");
+        assert_eq!(fake.asked("mask").await.len(), 0, "{text}");
     }
 }

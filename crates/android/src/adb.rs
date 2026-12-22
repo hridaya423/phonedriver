@@ -165,12 +165,15 @@ impl Adb {
     ) -> Result<T> {
         tokio::time::timeout(self.quiet, exchange)
             .await
-            .unwrap_or_else(|_| {
-                Err(transport(format!(
-                    "{serial} gave {what} no answer in {} s, so phonedriver gave up on it: the device may be stalled",
-                    self.quiet.as_secs_f64()
-                )))
-            })
+            .unwrap_or_else(|_| Err(self.quiet_spent(serial, what)))
+    }
+
+    /// What an exchange that outlasted the limit says, whether it was the whole of one or the rest of a stream's.
+    fn quiet_spent(&self, serial: &str, what: &str) -> Error {
+        transport(format!(
+            "{serial} gave {what} no answer in {} s, so phonedriver gave up on it: the device may be stalled",
+            self.quiet.as_secs_f64()
+        ))
     }
 
     async fn server_answer<T>(
@@ -410,6 +413,14 @@ impl Adb {
     }
 
     async fn opened(&self, serial: &str, service: &str, what: &str) -> Result<TcpStream> {
+        let attached = self.attached(serial, what).await?;
+        self.served(serial, attached, service, what).await
+    }
+
+    /// The connection to `serial` attached, before the service it is for is asked for. It is the first of the two
+    /// requests `opened` makes, and its time can be spent while the device answers something else; nothing reaches the
+    /// device until `served`, which keeps the one limit the two requests share.
+    pub(crate) async fn attached(&self, serial: &str, what: &str) -> Result<Attached> {
         if self
             .tethered
             .as_ref()
@@ -419,14 +430,34 @@ impl Adb {
                 id: format!("android:{serial}"),
             });
         }
-        self.device_answer(serial, what, async {
+        let until = tokio::time::Instant::now() + self.quiet;
+        let exchange = async {
             let mut s = self.connect().await?;
             self.request(&mut s, &format!("host:transport:{serial}"))
                 .await?;
-            self.request(&mut s, service).await?;
             Ok(s)
-        })
-        .await
+        };
+        match tokio::time::timeout_at(until, exchange).await {
+            Ok(Ok(s)) => Ok(Attached { s, until }),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(self.quiet_spent(serial, what)),
+        }
+    }
+
+    /// The service asked for on a connection `attached` made, and the stream it becomes.
+    async fn served(
+        &self,
+        serial: &str,
+        attached: Attached,
+        service: &str,
+        what: &str,
+    ) -> Result<TcpStream> {
+        let Attached { mut s, until } = attached;
+        match tokio::time::timeout_at(until, self.request(&mut s, service)).await {
+            Ok(Ok(())) => Ok(s),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(self.quiet_spent(serial, what)),
+        }
     }
 
     /// Runs a command to completion with shell v2 framing. It fails once the command stays quiet past the limit.
@@ -631,6 +662,31 @@ impl Adb {
         self.transport_stream(serial, &format!("localabstract:{name}"))
             .await
     }
+
+    /// `open_abstract`'s first request: the device's connection attached, with the socket not asked for yet, so the
+    /// agent is told nothing. The device costs nothing to hold, and `open_abstract_on` finishes the stream.
+    pub(crate) async fn attach_abstract(&self, serial: &str, name: &str) -> Result<Attached> {
+        let service = format!("localabstract:{name}");
+        self.attached(serial, &quoted(&service)).await
+    }
+
+    /// `open_abstract` on a connection `attach_abstract` made, which shares `open_abstract`'s one limit.
+    pub(crate) async fn open_abstract_on(
+        &self,
+        serial: &str,
+        attached: Attached,
+        name: &str,
+    ) -> Result<TcpStream> {
+        let service = format!("localabstract:{name}");
+        self.served(serial, attached, &service, &quoted(&service))
+            .await
+    }
+}
+
+/// The connection to a device attached, waiting for the service it is for: `Adb::attached`, finished by `served`.
+pub(crate) struct Attached {
+    s: TcpStream,
+    until: tokio::time::Instant,
 }
 
 /// A command as an error names it: quoted, and cut where a long one would bury the rest.
@@ -797,6 +853,53 @@ impl ShellStream {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn a_streams_two_requests_share_one_limit_rather_than_one_each() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).await.unwrap();
+            let mut body =
+                vec![0u8; usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap()];
+            s.read_exact(&mut body).await.unwrap();
+            assert_eq!(
+                String::from_utf8(body).unwrap(),
+                "host:transport:emulator-5554"
+            );
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            s.write_all(b"OKAY").await.unwrap();
+            let mut asked = [0u8; 64];
+            while let Ok(n) = s.read(&mut asked).await {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+        let adb = super::Adb::with_addr(&addr).answering_within(Duration::from_millis(200));
+        let began = Instant::now();
+        let e = adb
+            .open_abstract("emulator-5554", "lane")
+            .await
+            .unwrap_err();
+        let took = began.elapsed();
+        assert!(
+            took < Duration::from_millis(300),
+            "the attach spent 150 ms of the 200 ms limit, so the socket's own request has the 50 ms that is left and not a limit of its own: {took:?}"
+        );
+        assert!(
+            e.to_string()
+                .contains("gave `localabstract:lane` no answer in 0.2 s"),
+            "{e}"
+        );
+    }
+
     #[tokio::test]
     async fn a_shell_packet_that_claims_gigabytes_is_an_error_not_an_allocation() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

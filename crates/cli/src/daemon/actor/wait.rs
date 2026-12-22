@@ -3,7 +3,9 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
-use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, READ, Until};
+use crate::wire::{
+    HANDOFF_TIMEOUT_MS, HumanCondition, LONG_PRESS_OBSERVED, READ, TAP_OBSERVED, Until,
+};
 use phonedriver_core::error::STOPPED_ANSWERING;
 use phonedriver_core::taken::{self, Took};
 
@@ -40,6 +42,25 @@ pub(crate) fn waited_before(earlier: Duration, e: Error) -> Error {
             condition,
         },
         e => e,
+    }
+}
+
+/// A `check`'s reply, what the screen showed for its target, and the reading itself — kept only for a `check_same`
+/// later in the same batch, which is held to it (decision D1325).
+struct Checked {
+    done: ActionResult,
+    read: Value,
+    reading: crate::daemon::check::Reading,
+}
+
+/// A `check_same` whose batch does not hold the reading it names. [`crate::wire::check_same_plan`] refuses that before
+/// any step runs, so this is a bug; it says so and touches nothing.
+fn no_reading(step: usize) -> Error {
+    Error::Refused {
+        detail: format!(
+            "step {} is held to a reading this batch does not hold; nothing was read",
+            step + 1
+        ),
     }
 }
 
@@ -137,6 +158,14 @@ impl Actor {
     }
 
     async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
+        // The grammar of every `check_same` in the batch, before its first step runs (decision D1325): a name that is
+        // not an earlier `check`'s `as`, a forward reference, a name two checks took, a point or a ninth reading is a
+        // refusal of the whole batch, so nothing is touched on the strength of a plan this daemon cannot keep.
+        let plan =
+            crate::wire::check_same_plan(&p.steps).map_err(|detail| Error::Refused { detail })?;
+        let asked_for: Vec<usize> = plan.iter().flatten().copied().collect();
+        let mut held: Vec<Option<crate::daemon::check::Reading>> =
+            (0..p.steps.len()).map(|_| None).collect();
         let baseline = s.last.clone();
         let mut done = Vec::new();
         let mut failed = None;
@@ -151,12 +180,47 @@ impl Actor {
         let sent = self.inputs.load(Ordering::SeqCst);
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
+            let (step, bound, semantic) = match step {
+                Step::Observed(t) => (
+                    Step::Act(Action::Tap {
+                        target: Target::Ref { r#ref: t.row },
+                        count: None,
+                        long: None,
+                        select: None,
+                    }),
+                    Some(t.row),
+                    false,
+                ),
+                Step::LongPress(t) => (
+                    Step::Act(Action::Tap {
+                        target: Target::Ref { r#ref: t.row },
+                        count: None,
+                        long: None,
+                        select: None,
+                    }),
+                    None,
+                    true,
+                ),
+                other => (other, None, false),
+            };
             let reads = matches!(step, Step::Look { .. });
             let said = self.settles.len();
             let step_began = Instant::now();
             self.asked.clear();
             self.owed = None;
-            let result = match (self.may_go_on(), step) {
+            let anchored = bound
+                .map(|_| TAP_OBSERVED)
+                .or(semantic.then_some(LONG_PRESS_OBSERVED))
+                .filter(|_| i > 0);
+            let ready = self.may_go_on().and_then(|()| match anchored {
+                Some(kind) => Err(Error::Refused {
+                    detail: format!(
+                        "a {kind} step is the first step of its batch: the row it names is bound to the screen this session was shown before the batch began, and step {i} ran before it; this step touched nothing"
+                    ),
+                }),
+                None => Ok(()),
+            });
+            let result = match (ready, step) {
                 (Err(stopped), _) => Err(stopped),
                 (Ok(()), Step::Act(action)) => {
                     let next = p
@@ -189,7 +253,10 @@ impl Actor {
                         on: None,
                         next,
                         expect: p.expect.clone(),
+                        until_checked: None,
                     };
+                    s.bound = bound;
+                    s.semantic = semantic;
                     let mut acted = self.act(s, params.clone()).await;
                     if let (
                         true,
@@ -203,6 +270,8 @@ impl Actor {
                             Err(e) => acted = Err(e),
                         }
                     }
+                    s.bound = None;
+                    s.semantic = false;
                     if leaves || matches!(&params.action, Action::Press { .. }) {
                         self.aimed = None;
                         self.aimed_panels = None;
@@ -214,7 +283,22 @@ impl Actor {
                     }
                     acted
                 }
-                (Ok(()), Step::Check(check)) => self.check(s, check).await.map(|(done, _)| done),
+                (Ok(()), Step::Check(check)) => {
+                    let keep = asked_for.contains(&i);
+                    self.check_reading(s, check).await.map(|checked| {
+                        if keep {
+                            held[i] = Some(checked.reading);
+                        }
+                        checked.done
+                    })
+                }
+                (Ok(()), Step::CheckSame(held_to)) => match plan[i] {
+                    Some(at) => match &held[at] {
+                        Some(reading) => self.check_same(s, held_to, reading, at + 1).await,
+                        None => Err(no_reading(i)),
+                    },
+                    None => Err(no_reading(i)),
+                },
                 (Ok(()), Step::Look { find }) => self.look(s, find.as_deref()).await,
                 (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (
@@ -234,6 +318,8 @@ impl Actor {
                     )
                     .await
                 }
+                (Ok(()), Step::Observed(_)) => Err(unreachable_state()),
+                (Ok(()), Step::LongPress(_)) => Err(unreachable_state()),
             };
             asked.push((std::mem::take(&mut self.asked), step_began));
             match result {
@@ -495,6 +581,13 @@ impl Actor {
         s: &mut Session,
         p: CheckParams,
     ) -> Result<(ActionResult, Value), Error> {
+        let checked = self.check_reading(s, p).await?;
+        Ok((checked.done, checked.read))
+    }
+
+    /// [`Actor::check`] with the reading itself, which a `check_same` later in the same batch is held to
+    /// (decision D1325).
+    async fn check_reading(&mut self, s: &mut Session, p: CheckParams) -> Result<Checked, Error> {
         if matches!(p.target, Target::Point { .. }) {
             return Err(Error::Refused {
                 detail: "a check reads an element, so its target is a text or a ref, not a point; nothing was read".into(),
@@ -528,6 +621,69 @@ impl Actor {
             Some(name) => format!("{} · {name}", reading.line()),
             None => reading.line(),
         };
+        let read = json!({"label": label, "value": reading.value});
+        let mut step = step;
+        step["summary"] = json!(summary);
+        s.journal.push(step);
+        let done = self.read_only(s, now, summary);
+        Ok(Checked {
+            done,
+            read,
+            reading,
+        })
+    }
+
+    /// Reads a target on a fresh read of the screen the step before left settled and fails unless it is exactly the
+    /// value step `earlier` of this batch read (decision D1325): the reading that proves an edit left the screen as
+    /// it was. The value is the screen's on both sides, compared as text and never typed, tapped or joined into
+    /// anything.
+    pub(super) async fn check_same(
+        &mut self,
+        s: &mut Session,
+        p: CheckSameParams,
+        held: &crate::daemon::check::Reading,
+        earlier: usize,
+    ) -> Result<ActionResult, Error> {
+        let value = crate::daemon::check::hold(held).map_err(|why| Error::Refused {
+            detail: format!(
+                "step {earlier} read {why}, and a check_same holds a target to a whole value it read; nothing was read"
+            ),
+        })?;
+        let now = self.fresh(s).await?;
+        let found = s.resolve_read(&p.target, &now)?;
+        let i = found
+            .element
+            .as_ref()
+            .and_then(|e| now.index_of(e.r#ref))
+            .ok_or_else(unreachable_state)?;
+        let asked = match &p.target {
+            Target::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        };
+        let reading = crate::daemon::check::read(&now, i, asked).map_err(|why| Error::Refused {
+            detail: format!("{why}; nothing was read"),
+        })?;
+        let same =
+            crate::daemon::check::same_value(value, &reading).map_err(|why| Error::Refused {
+                detail: format!(
+                    "{why}, so it cannot be held to what step {earlier} read; nothing was read"
+                ),
+            })?;
+        if !same {
+            return Err(Error::NotAsExpected {
+                what: reading.name,
+                shows: reading.value,
+                expected: value.to_string(),
+            });
+        }
+        let summary = format!("{} · the same as step {earlier} read", reading.line());
+        s.journal.push(journal::manual(&summary));
+        Ok(self.read_only(s, now, summary))
+    }
+
+    /// The result of a step that only read the screen (`check`, `check_same`, decisions D1043 and D1325): no rows, no
+    /// fields, nothing touched, and the screen this step read is the session's last.
+    fn read_only(&self, s: &mut Session, now: Rendered, summary: String) -> ActionResult {
         let (kind, text) = answer(s, &now);
         let changed = kind == Kind::Full || !text.is_empty();
         let observation = Observation {
@@ -545,11 +701,7 @@ impl Actor {
             layout: None,
         };
         s.set_last(Some(now));
-        let mut step = step;
-        step["summary"] = json!(summary);
-        s.journal.push(step);
-        let read = json!({"label": label, "value": reading.value});
-        let done = ActionResult {
+        ActionResult {
             rows: Vec::new(),
             fields: Vec::new(),
             stopped: None,
@@ -575,8 +727,7 @@ impl Actor {
             unlocked: false,
             dismissed: Vec::new(),
             observation,
-        };
-        Ok((done, read))
+        }
     }
 
     /// A `snapshot` step of a batch: the screen as `snapshot` shows it, or with `find` the lines that match, as the
@@ -1105,7 +1256,10 @@ impl Actor {
 
     /// Waits until the target is on screen (or gone). The tree is read once at the start and then once after each
     /// window change or frame that moved enough pixels, never on a timer: apps' own content-change events are not
-    /// subscribed (architecture 4.6), pixels are the signal.
+    /// subscribed (architecture 4.6), pixels are the signal. A target that appears is read at the change itself, and
+    /// the changes behind it at the end of one pause, so that a burst is read once and its last change is still read.
+    /// The one read that is not a signal's is owed to a read at a change's leading edge that found nothing: the tree
+    /// can land after the frame that announced it, and that read is at the pause the change would have been given.
     pub(super) async fn wait_for(
         &mut self,
         s: &mut Session,
@@ -1121,6 +1275,9 @@ impl Actor {
         let mut reads = 0u32;
         let mut last_read = false;
         let mut began = None;
+        // The instant a further read is owed even with no change: set when the read just made was at a change's
+        // leading edge, cleared by the read it pays for. Nothing else in this loop reads on a timer.
+        let mut owed = None;
         loop {
             let tree = device.tree().await?;
             reads += 1;
@@ -1212,13 +1369,37 @@ impl Actor {
                     ),
                 });
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if tokio::time::timeout(left, self.next_change())
-                .await
-                .is_err()
-            {
-                last_read = true;
+            let now = Instant::now();
+            let left = deadline.saturating_duration_since(now);
+            let next = match present {
+                true => {
+                    tokio::time::timeout(left, self.next_change_leading(now + WAIT_DEBOUNCE, owed))
+                        .await
+                        .ok()
+                }
+                false => tokio::time::timeout(left, self.next_change())
+                    .await
+                    .ok()
+                    .map(|()| None),
+            };
+            match next {
+                Some(at) => owed = at,
+                None => last_read = true,
             }
+        }
+    }
+
+    /// Whether a wait for a target reads on this signal: a window change, a frame that moved more than
+    /// `first_change_area`, or a change the event channel dropped, which `absorb` takes as a window change since it
+    /// cannot say when the burst it dropped began. A frame the actor turns down (one shown before the action began) is
+    /// not one. Every signal a wait takes goes through `absorb`, so the actor sees what it sees when it is idle.
+    fn reads_on(&mut self, sig: Signal, at: Duration) -> bool {
+        match self.absorb(sig, at) {
+            Some(Input::WindowChanged) => true,
+            Some(Input::Frame {
+                changed_area_pt2, ..
+            }) => changed_area_pt2 > Config::action().first_change_area,
+            None => false,
         }
     }
 
@@ -1231,18 +1412,57 @@ impl Actor {
                 self.absorb(sig, self.now());
                 return;
             }
-            let at = self.now();
-            let significant = match self.absorb(sig, at) {
-                Some(Input::WindowChanged) => true,
-                Some(Input::Frame {
-                    changed_area_pt2, ..
-                }) => changed_area_pt2 > Config::action().first_change_area,
-                None => false,
-            };
-            if significant {
+            if self.reads_on(sig, self.now()) {
                 tokio::time::sleep(WAIT_DEBOUNCE).await;
                 return;
             }
+        }
+    }
+
+    /// Returns once a further read of a wait that looks for a target is due: at once on the leading edge of a window
+    /// change or a frame with a real change, and, when the wait before began under `WAIT_DEBOUNCE` ago, at the end of
+    /// that pause — it sleeps out the rest of it rather than taking the changes in it, so that the read finds the
+    /// screen the burst left. A change the event channel dropped keeps the whole pause, and a connection that goes is
+    /// read at once (decision D821).
+    ///
+    /// A read at the leading edge is given one more at `WAIT_DEBOUNCE` after its change, which this returns: the tree
+    /// can land after the frame that announced it, and a lone frame whose tree comes 40 ms later would otherwise be
+    /// waited for to the deadline, where the read at the end of that pause used to find it. `owed` is the instant of
+    /// that read, which is returned at even when nothing else changes; the read it pays for owes nothing, so the wait
+    /// reads once for it and never once a pause (the caller's deadline still bounds the whole wait).
+    async fn next_change_leading(
+        &mut self,
+        due: Instant,
+        owed: Option<Instant>,
+    ) -> Option<Instant> {
+        loop {
+            let owed_at = owed.unwrap_or(due);
+            let heard: Option<Signal> = tokio::select! {
+                biased;
+                sig = next_signal(&mut self.live) => Some(sig),
+                () = tokio::time::sleep_until(owed_at), if owed.is_some() => None,
+            };
+            let Some(sig) = heard else {
+                return None;
+            };
+            if matches!(sig, Signal::Gone) {
+                self.absorb(sig, self.now());
+                return None;
+            }
+            let dropped = matches!(sig, Signal::Lost);
+            let at = Instant::now();
+            if !self.reads_on(sig, self.now()) {
+                continue;
+            }
+            let pause = match dropped {
+                true => WAIT_DEBOUNCE,
+                false => due.saturating_duration_since(at),
+            };
+            if pause.is_zero() {
+                return Some(at + WAIT_DEBOUNCE);
+            }
+            tokio::time::sleep(pause).await;
+            return None;
         }
     }
 

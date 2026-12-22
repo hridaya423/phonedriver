@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use self::checked::Checked;
 use self::orders::Standing;
 use self::press::Press;
 use super::DeviceSource;
@@ -48,15 +49,16 @@ use super::scope::ScopedDevice;
 use super::secrets::Secrets;
 use super::session::{Resolved, Session};
 use super::shell;
+use super::trace::TraceOptions;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
 use crate::wire::{
     ActParams, Action, ActionResult, Animating, AppParams, Approval, Approved, BatchParams,
-    BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
-    Kind, LogsParams, NotificationsParams, Observation, OnScreen, PageParams, PinchDirection,
-    RecordAction, RecordParams, ScreenshotParams, ScreenshotResult, SettingParams, ShellParams,
-    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, Transient, TypeMode,
-    VpnState, WaitCondition, WaitParams,
+    BatchResult, BuildParams, CheckParams, CheckSameParams, ClipboardParams, Crashed, FindParams,
+    JournalParams, Kind, LogsParams, NotificationsParams, Observation, OnScreen, PageParams,
+    PinchDirection, RecordAction, RecordParams, ScreenshotParams, ScreenshotResult, SettingParams,
+    ShellParams, ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, Transient,
+    TypeMode, VpnState, WaitCondition, WaitParams,
 };
 use crate::wire::{HIDDEN, PATH_LEFT_OUT, PATHS_NOTE};
 
@@ -326,6 +328,7 @@ pub fn spawn(
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
     stops: Arc<super::stop::Stops>,
+    trace: TraceOptions,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(32);
     let (held, seen) = watch::channel(Held::default());
@@ -382,6 +385,7 @@ pub fn spawn(
         zones: None,
         phases: Vec::new(),
         settles: Vec::new(),
+        shadow: shadow::Shadow::new(trace.full),
         shown: Mutex::new(None),
         secret_seen: Mutex::new(None),
         claims: Mutex::new(Vec::new()),
@@ -572,6 +576,8 @@ struct Actor {
     leaving: Option<(String, Duration)>,
     phases: Phases,
     settles: Settles,
+    /// The parallel decision of a reply's settle, for the trace (0.2.5 task 5, experiment A).
+    shadow: shadow::Shadow,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.
     shown: Mutex<Option<RawTree>>,
     /// When a password, code or card-code field was last on a screen that was read.
@@ -616,6 +622,7 @@ mod appsight;
 mod assert;
 pub(crate) use assert::WAIT as ASSERT_WAIT;
 mod calls;
+mod checked;
 mod checkpoint;
 pub mod demo;
 pub mod env;
@@ -625,6 +632,8 @@ mod jumps;
 mod layout;
 mod linked;
 mod live;
+#[cfg(test)]
+mod long_press;
 mod look;
 mod observe;
 mod ops;
@@ -638,6 +647,7 @@ mod reads;
 mod report;
 mod sensor;
 pub mod set;
+mod shadow;
 mod sight;
 mod teach;
 #[cfg(test)]
@@ -668,7 +678,8 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
             None => pending().await,
         },
         e = l.events.recv() => match e {
-            Ok(DeviceEvent::WindowChanged { .. }) | Err(broadcast::error::RecvError::Lagged(_)) => Signal::Window,
+            Ok(DeviceEvent::WindowChanged { .. }) => Signal::Window,
+            Err(broadcast::error::RecvError::Lagged(_)) => Signal::Lost,
             Ok(DeviceEvent::DisplayChanged { screen, .. }) => Signal::Display(screen),
             Ok(DeviceEvent::Gone | DeviceEvent::DensityChanged) => Signal::Gone,
             Ok(DeviceEvent::Locked(_)) => Signal::Power,

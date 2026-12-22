@@ -1,6 +1,8 @@
 //! `assert`: a condition the screen must meet, read fresh, touching nothing (decision D380). A condition that can
 //! come true by itself (a text, a value, a landmark, a request) is waited for; one that says nothing is there or
-//! nothing went wrong is read once, after the screen settled (decision D381).
+//! nothing went wrong is read once, after the screen settled (decision D381). A wait for the screen is answered by
+//! the screen's own change, a frame or a window event, as soon as it arrives (decision D1326), and falls back on its
+//! timer where the device pushes nothing.
 
 use super::*;
 use crate::compare::{self, Picture};
@@ -18,6 +20,10 @@ const LOOK_AGAIN: Duration = Duration::from_millis(250);
 const LOOK_FOR: Duration = Duration::from_secs(5);
 const BAR_LEARNED: Duration = Duration::from_millis(600);
 const POLL: Duration = Duration::from_millis(200);
+/// What one read of the tree costs the wait that follows it. A stream that draws every 16 ms would otherwise have the
+/// next read start the moment the last one returned, and a read is a round trip the device cannot overlap; a read
+/// slower than this one answers the next change at once.
+const READ_COST: Duration = Duration::from_millis(50);
 /// How long an assert waits for its answer when the step gives no `timeout_ms`.
 pub(crate) const WAIT: Duration = Duration::from_secs(5);
 const DARK_BELOW: f32 = 110.0;
@@ -68,6 +74,15 @@ pub(super) fn waits(that: &Assertion) -> bool {
             | Assertion::Screen { .. }
             | Assertion::Value { .. }
             | Assertion::NetSeen { .. }
+    )
+}
+
+/// Whether a wait for this assertion is answered by reading the screen, so that the screen changing may answer it
+/// before the wait's own timer does. A request arrives with no frame and no window event.
+fn reads_the_screen(that: &Assertion) -> bool {
+    matches!(
+        that,
+        Assertion::Text { .. } | Assertion::Screen { .. } | Assertion::Value { .. }
     )
 }
 
@@ -220,11 +235,13 @@ impl Actor {
             Duration::ZERO
         };
         let began = Instant::now();
+        let deadline = began + timeout;
         let held = loop {
+            let read_at = Instant::now();
             match self.holds(s, &p).await? {
                 Held::Yes(summary) => break Held::Yes(summary),
                 no @ Held::No { .. } => {
-                    if began.elapsed() >= timeout {
+                    if Instant::now() >= deadline {
                         break no;
                     }
                     if crate::daemon::progress::client_gone() {
@@ -232,7 +249,11 @@ impl Actor {
                             detail: "the client went away, so the assert ended".into(),
                         });
                     }
-                    tokio::time::sleep(POLL).await;
+                    let poll = (Instant::now() + POLL).min(deadline);
+                    match reads_the_screen(&p.that) {
+                        true => self.until_changed(read_at + READ_COST, poll).await,
+                        false => tokio::time::sleep_until(poll).await,
+                    }
                 }
             }
         };
@@ -265,6 +286,43 @@ impl Actor {
                     waited_ms,
                 })
             }
+        }
+    }
+
+    /// Waits out the poll interval, or less when the screen's own change answers first, and never past `wake_by`.
+    /// The next read starts no sooner than `not_before`: a change that woke the wait while the read before it was in
+    /// flight is kept, and the wait sleeps out the rest of that instead of asking for another.
+    async fn until_changed(&mut self, not_before: Instant, wake_by: Instant) {
+        let mut changed = false;
+        loop {
+            let until = if changed {
+                not_before.min(wake_by)
+            } else {
+                wake_by
+            };
+            if Instant::now() >= until {
+                return;
+            }
+            let heard = tokio::select! {
+                _ = tokio::time::sleep_until(until) => None,
+                sig = next_signal(&mut self.live) => Some(sig),
+            };
+            let Some(sig) = heard else { return };
+            changed |= self.changed(sig);
+        }
+    }
+
+    /// Takes what the device pushed into what the actor knows of it, and says whether the screen may have changed: a
+    /// window, a display, an event the channel dropped, a frame that moved more than a caret, or the connection going,
+    /// whose read then finds it gone (decision D821).
+    fn changed(&mut self, sig: Signal) -> bool {
+        let gone = matches!(sig, Signal::Gone);
+        match self.absorb(sig, self.now()) {
+            Some(Input::WindowChanged) => true,
+            Some(Input::Frame {
+                changed_area_pt2, ..
+            }) => changed_area_pt2 > Config::action().first_change_area,
+            None => gone,
         }
     }
 

@@ -52,7 +52,7 @@ A daemon of another version is shut down and replaced only when it reports no ot
 | `dev(artifact, path, {vars, hotReload, vmService, metroPort, build})` | one round of `phonedriver dev --once`: `.arrived`, `.changes[]`; a path that does not arrive throws |
 | `devices({boot})`, `apps({action, app})`, `logs(...)` | `.devices[]`, `.apps[]`, and `.app`, `.output`, `.omitted`, `.crash` |
 | `shell(command, {grep, head, settle, secret})` | `.exit`, `.stdout`, `.stderr`, `.timedOut`, `.ms`; a nonzero exit is not an error. The two streams are tidied, see below |
-| `batch(steps, {autonomous, expect, timeoutMs})` | steps such as `{tool: "tap", target: "Save"}`; the step that fails throws its own error with `data.step` |
+| `batch(steps, {autonomous, expect, timeoutMs})` | steps such as `{tool: "tap", target: "Save"}`; a `{tool: "check", target: "Total", as: "before"}` before a change and a `{tool: "check_same", target: "Total", from: "before"}` after it hold the value to that reading in the one call, and an older daemon says so before anything is sent; the step that fails throws its own error with `data.step` |
 | `record(action, {path, fps, ripples})` | `"start"` or `"stop"`; a `Recording` with `.path` and, once stopped, `.ms`, `.bytes`, `.frames`, `.width`, `.height`, `.steps`, `.stepsPath` |
 | `fork({n, stop})`, `forkList()`, `forkRm(...)` | copies of an emulator or Simulator: `.of`, `.forks[]` |
 | `clear`, `checkpoint`, `rewind`, `release` | a field emptied, saved app states, the device let go |

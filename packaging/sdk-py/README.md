@@ -67,7 +67,7 @@ The same names and arguments as the TypeScript SDK, in snake_case; an argument t
 | `dev(artifact, path, vars=, hot_reload=, vm_service=, metro_port=, build=)` | one round of `phonedriver dev --once`: `.arrived`, `.changes`; a path that does not arrive raises |
 | `devices(boot=)`, `apps(action=, app=)`, `logs(...)` | `.devices[]`, `.apps[]`, and `.app`, `.output`, `.omitted`, `.crash` |
 | `shell(command, grep=, head=, settle=, secret=)` | `.exit`, `.stdout`, `.stderr`, `.timed_out`, `.ms`; a nonzero exit is not an error. The two streams are tidied, see below |
-| `batch(steps, autonomous=, expect=, timeout_ms=)` | steps such as `{"tool": "tap", "target": "Save"}`; the step that fails raises its own error with `data["step"]` |
+| `batch(steps, autonomous=, expect=, timeout_ms=)` | steps such as `{"tool": "tap", "target": "Save"}`; a `{"tool": "check", "target": "Total", "as": "before"}` before a change and a `{"tool": "check_same", "target": "Total", "from": "before"}` after it hold the value to that reading in the one call, and an older daemon says so before anything is sent; the step that fails raises its own error with `data["step"]` |
 | `record(action, path=, fps=, ripples=)` | `"start"` or `"stop"`; a `Recording` with `.path` and, once stopped, `.ms`, `.bytes`, `.frames`, `.width`, `.height`, `.steps`, `.steps_path` |
 | `fork(n=, stop=)`, `fork_list()`, `fork_rm(...)` | copies of an emulator or Simulator: `.of`, `.forks` |
 | `clear`, `checkpoint`, `rewind`, `release` | a field emptied, saved app states, the device let go |

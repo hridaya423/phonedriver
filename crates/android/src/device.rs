@@ -9,12 +9,13 @@ use phonedriver_core::device::{
     LogReply, LogRequest, Profile, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
+use phonedriver_core::element::Actions;
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
 use phonedriver_core::geometry::{Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
-use phonedriver_core::raw::{NodeFlags, RawTree};
+use phonedriver_core::raw::{NodeFlags, RawNode, RawTree};
 use phonedriver_core::settings::{SettingOp, SettingReply, SettingsIndex};
 use phonedriver_video::frame_store::FrameStore;
 use phonedriver_video::image::{encode_png, scaled_size};
@@ -157,6 +158,194 @@ fn console_failed(detail: String) -> Error {
     }
 }
 
+/// Why a semantic long press was not performed: a node the caller resolved, refused before the platform was asked, or
+/// declined by it once asked (decision D1328). Each is a reply with the node named, never a fallback to a held finger
+/// at the same place, whose cost is the wait the action exists to remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// The agent cannot read a node's identity, so no node can be named at all.
+    Identity,
+    /// No node of the fresh read carries the identity the caller resolved.
+    Gone,
+    /// More than one does.
+    Ambiguous,
+    /// The node is not in the window the call was aimed at.
+    Window,
+    /// Its window is not of the app the call was aimed at.
+    App,
+    /// It has moved, changed size or changed kind since it was read.
+    Moved,
+    /// It is not visible to the user now.
+    Hidden,
+    /// It is disabled now.
+    Disabled,
+    /// It has no area on the screen now.
+    Area,
+    /// Another window is drawn over it now.
+    Covered,
+    /// It does not offer a long click now.
+    Unsupported,
+    /// The agent's walk stopped before it reached the node.
+    Unwalked,
+    /// The app answered the action with `false`: it was asked once and not again.
+    Declined,
+}
+
+impl Refusal {
+    fn say(self, app: &AppId, target: &RawNode) -> String {
+        let named = name(target);
+        match self {
+            Refusal::Identity => "this agent cannot read a node's identity (getSourceNodeId), so no node can be asked for a long click, and nothing was sent".into(),
+            Refusal::Gone => format!("{named} is not on the screen any more, so nothing was sent"),
+            Refusal::Ambiguous => format!("{named} names more than one node on the screen, so which one to press cannot be told, and nothing was sent"),
+            Refusal::Window => format!("{named} is no longer in the window it was read in, so nothing was sent"),
+            Refusal::App => format!("{named} is not in {} now, so nothing was sent", app.0),
+            Refusal::Moved => format!("{named} has moved or changed since it was read, so nothing was sent"),
+            Refusal::Hidden => format!("{named} is not visible to the user now, so nothing was sent"),
+            Refusal::Disabled => format!("{named} is disabled"),
+            Refusal::Area => format!("{named} has no area on the screen now, so nothing was sent"),
+            Refusal::Covered => format!("a window is drawn over {named} now, so nothing was sent"),
+            Refusal::Unsupported => format!("{named} does not offer a long click, so nothing was sent"),
+            Refusal::Unwalked => format!("the screen is too large to walk to {named}, so nothing was sent"),
+            Refusal::Declined => format!("{named} did not take the long click: the app answered the action with false, so it was asked once and not again, and no finger was sent"),
+        }
+    }
+}
+
+/// How a refusal names the node it was about: its label, else its id, else what it is.
+fn name(n: &RawNode) -> String {
+    match (&n.label, &n.resource_id) {
+        (Some(label), _) => format!("{label:?}"),
+        (None, Some(id)) => format!("#{id}"),
+        (None, None) => format!("the {} node", n.role.name()),
+    }
+}
+
+/// The request that asks `ACTION_LONG_CLICK` of `asked`, checked against `fresh`: the read of the screen taken for
+/// this call, on which one node carries the identity the caller resolved, in that node's own window, of `app`, with the
+/// bounds it was read at, visible to the user, enabled, with an area, offering a long click and clear of any window
+/// drawn over it (decision D1328). The request names that node, never a point on the glass.
+fn long_click_request(
+    fresh: &RawTree,
+    app: &AppId,
+    asked: &RawNode,
+) -> std::result::Result<Value, Refusal> {
+    let id = asked.source_id.as_deref().ok_or(Refusal::Identity)?;
+    let mut found = None;
+    let mut count = 0;
+    for (i, n) in fresh.nodes.iter().enumerate() {
+        if n.source_id.as_deref() == Some(id) {
+            count += 1;
+            found = Some(i);
+        }
+    }
+    let Some(at) = found else {
+        return Err(Refusal::Gone);
+    };
+    if count > 1 {
+        return Err(Refusal::Ambiguous);
+    }
+    let node = &fresh.nodes[at];
+    let Some(window) = fresh.windows.iter().find(|w| w.id == node.window) else {
+        return Err(Refusal::Window);
+    };
+    if window.id != asked.window {
+        return Err(Refusal::Window);
+    }
+    if window.package.as_deref() != Some(app.0.as_str()) {
+        return Err(Refusal::App);
+    }
+    if node.bounds != asked.bounds {
+        return Err(Refusal::Moved);
+    }
+    if !node
+        .flags
+        .contains(NodeFlags::VISIBLE | NodeFlags::VISIBLE_TO_USER)
+    {
+        return Err(Refusal::Hidden);
+    }
+    if !node.flags.contains(NodeFlags::ENABLED) {
+        return Err(Refusal::Disabled);
+    }
+    if node.bounds.area() <= 0.0 {
+        return Err(Refusal::Area);
+    }
+    if !node.actions.contains(Actions::LONG_PRESS) {
+        return Err(Refusal::Unsupported);
+    }
+    if covered(fresh, window.id, node.bounds) {
+        return Err(Refusal::Covered);
+    }
+    let b = node.bounds;
+    let package = app.0.as_str();
+    Ok(json!({
+        "op": "long_click",
+        "node": id,
+        "window": window.id,
+        "package": package,
+        "class": &node.class,
+        "area": [b.x, b.y, b.x + b.w, b.y + b.h],
+    }))
+}
+
+/// Whether a window of the read is drawn over `bounds` of window `id`: one with a higher layer that meets it. The
+/// system's edge bars are not in a read, so what this catches is a dialog, the shade, an overlay or the keyboard.
+fn covered(tree: &RawTree, id: i32, bounds: Rect) -> bool {
+    let Some(own) = tree.windows.iter().find(|w| w.id == id) else {
+        return true;
+    };
+    tree.windows
+        .iter()
+        .any(|w| w.id != id && w.layer > own.layer && w.bounds.clip(bounds).is_some())
+}
+
+/// What the agent answered to `ACTION_LONG_CLICK`: the one dispatch, or why nothing was. Nothing here asks again and
+/// nothing falls back to a touch, whether or not the platform was reached (decision D1328).
+fn long_click_reply(app: &AppId, target: &RawNode, reply: &Value) -> Result<()> {
+    if reply["aim_changed"].as_bool() == Some(true) {
+        return Err(Error::Refused {
+            detail: phonedriver_core::device::AIM_CHANGED.into(),
+        });
+    }
+    let refused = |why: Refusal| {
+        Err(Error::Refused {
+            detail: why.say(app, target),
+        })
+    };
+    if let Some(key) = reply["refused"].as_str() {
+        return refused(match key {
+            "identity" => Refusal::Identity,
+            "none" => Refusal::Gone,
+            "ambiguous" => Refusal::Ambiguous,
+            "window" => Refusal::Window,
+            "package" => Refusal::App,
+            "class" | "moved" => Refusal::Moved,
+            "hidden" => Refusal::Hidden,
+            "disabled" => Refusal::Disabled,
+            "area" => Refusal::Area,
+            "covered" => Refusal::Covered,
+            "unsupported" => Refusal::Unsupported,
+            "limit" => Refusal::Unwalked,
+            other => {
+                return Err(Error::Transport {
+                    detail: format!(
+                        "the agent refused a long click for a reason this daemon does not know ({other})"
+                    ),
+                });
+            }
+        });
+    }
+    match reply["dispatched"].as_bool() {
+        Some(true) => Ok(()),
+        Some(false) => refused(Refusal::Declined),
+        None => Err(Error::Transport {
+            detail:
+                "the agent's long click reply says neither that it dispatched nor why it did not"
+                    .into(),
+        }),
+    }
+}
+
 impl AndroidDevice {
     /// Deploys and starts the agent on `serial`, connects both streams, and starts decoding video. It returns
     /// once the first frame has been decoded, so settle and screenshots have a picture from the start. A screen
@@ -185,6 +374,11 @@ impl AndroidDevice {
         lane: Option<&str>,
         boot: Option<&str>,
     ) -> Result<AndroidDevice> {
+        let id = match lane {
+            Some(lane) => format!("android:{named}+{lane}"),
+            None => format!("android:{named}"),
+        };
+        let mut timing = crate::launch_timing::Connect::asked(id.clone());
         let Agent {
             farewell,
             control,
@@ -192,12 +386,8 @@ impl AndroidDevice {
             hello,
             log,
             launched,
-        } = Agent::start_as(adb, serial, named, display, lane, boot).await?;
+        } = Agent::start_timed(adb, serial, named, display, lane, boot, timing.as_mut()).await?;
         let density = hello.density;
-        let id = match lane {
-            Some(lane) => format!("android:{named}+{lane}"),
-            None => format!("android:{named}"),
-        };
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let screen_long_pt = hello.display.w.max(hello.display.h) as f32 / density;
         let video = VideoStream::spawn(video, FrameStore::fitted(screen_long_pt));
@@ -243,6 +433,7 @@ impl AndroidDevice {
             trees: Default::default(),
         };
         let hidden = device.hidden_display.is_some();
+        let waiting = timing.as_ref().map(|_| std::time::Instant::now());
         first_picture(
             &device.video,
             &device.info.id,
@@ -258,6 +449,9 @@ impl AndroidDevice {
                 video_lines(&device.log.recent()).join(" | ")
             )
         })?;
+        if let (Some(timing), Some(waiting)) = (timing.as_mut(), waiting) {
+            timing.took("first_frame", "connect", waiting);
+        }
         Ok(device)
     }
 
@@ -448,6 +642,30 @@ impl AndroidDevice {
 
     async fn simple(&self, op: Op, req: Value) -> Result<Value> {
         self.timed(op, req, std::time::Duration::ZERO).await
+    }
+
+    /// The tree a `tree` reply stands for, with what every read of the agent's screen asks of a reply: the navigation
+    /// zones it carries kept, the memo kept as the tree the next reply may be told in terms of, the phone's own screen
+    /// off taken from it, the bar of a hidden display left out, and a web view's page followed.
+    fn tree_of(
+        &self,
+        held: Option<std::sync::Arc<crate::treecache::Held>>,
+        reply: &Value,
+    ) -> Result<RawTree> {
+        self.zones.hear(reply);
+        let mut tree = self.trees.accept(held, reply, self.density)?;
+        tree.screen_off = reply["off"].as_bool().unwrap_or(false);
+        if self.hidden_display.is_some() {
+            *self.hidden_bar.lock().unwrap_or_else(|e| e.into_inner()) = tree.status_bar;
+            phonedriver_core::taken::leave_out_taskbar(&mut tree);
+        } else {
+            phonedriver_core::taken::leave_out_navigation_bar(&mut tree);
+        }
+        crate::treecache::report(&self.trees, &self.info.id, reply, &tree, self.density);
+        if let Some(app) = web_view_app(&tree) {
+            self.net.saw(&self.adb, &self.serial, &app);
+        }
+        Ok(tree)
     }
 
     async fn full_size_recording(&self, path: &std::path::Path, fps: Option<u32>) -> Result<()> {
@@ -714,20 +932,7 @@ impl DeviceScreen for AndroidDevice {
         let held = self.trees.held();
         let request = self.trees.request(held.as_deref());
         let reply = self.simple(Op::Tree, request).await?;
-        self.zones.hear(&reply);
-        let mut tree = self.trees.accept(held, &reply, self.density)?;
-        tree.screen_off = reply["off"].as_bool().unwrap_or(false);
-        if self.hidden_display.is_some() {
-            *self.hidden_bar.lock().unwrap_or_else(|e| e.into_inner()) = tree.status_bar;
-            phonedriver_core::taken::leave_out_taskbar(&mut tree);
-        } else {
-            phonedriver_core::taken::leave_out_navigation_bar(&mut tree);
-        }
-        crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
-        if let Some(app) = web_view_app(&tree) {
-            self.net.saw(&self.adb, &self.serial, &app);
-        }
-        Ok(tree)
+        self.tree_of(held, &reply)
     }
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.video.store.subscribe())
@@ -903,6 +1108,38 @@ impl DeviceInput for AndroidDevice {
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.play(g, false).await
+    }
+    /// Long-presses `target`, the node of `app`'s screen a caller resolved, with the platform's own long click
+    /// (`performAction(ACTION_LONG_CLICK)`) instead of a finger held for `tap`'s `long` milliseconds (decision D1328).
+    ///
+    /// It resolves again on a read taken for this call (`tree` with no `have`, so the agent walks the screen and its
+    /// cache answers nothing), refuses with the reason rather than sending anything when the node is gone, ambiguous,
+    /// elsewhere, moved, hidden, disabled, covered or without the action, and asks the platform once: nothing is
+    /// retried and nothing falls back to a touch, whether or not the action was dispatched. The caller keeps the guards
+    /// above this — the approval guard, the aim, the settle whose diff reads the effect — and nothing an agent can send
+    /// reaches it: the only step that asks for it is a `long_press_observed` one, which no verb, tool or SDK names.
+    async fn long_click(&self, app: &AppId, target: &RawNode) -> Result<()> {
+        let fresh = map::raw_tree(
+            &self.simple(Op::Tree, json!({"op": "tree"})).await?,
+            self.density,
+        )?;
+        let mut request =
+            long_click_request(&fresh, app, target).map_err(|why| Error::Refused {
+                detail: why.say(app, target),
+            })?;
+        let aimed = self
+            .aim
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| at.elapsed() < AIM_LIFE);
+        if let Some((windows, _)) = aimed {
+            request["aim"] = windows.into();
+        }
+        let reply = self
+            .timed(Op::Gesture, request, std::time::Duration::ZERO)
+            .await?;
+        long_click_reply(app, target, &reply)
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.play(g, true).await
@@ -2456,6 +2693,11 @@ mod stream_size_tests {
 
 #[cfg(test)]
 mod tests {
+    use phonedriver_core::element::Ref;
+    use phonedriver_core::prune::prune;
+    use phonedriver_core::refs::{RefTable, Unmapped};
+    use phonedriver_core::render::{Header, Rendered};
+
     use super::*;
 
     #[test]
@@ -2489,5 +2731,248 @@ mod tests {
         };
         assert_eq!(user_rotation(phone_on_its_side, false), 0);
         assert_eq!(user_rotation(phone_on_its_side, true), 1);
+    }
+
+    /// The testbed's `hold` tab as the agent reads it: one row that advertises a long click, one that does not.
+    fn hold_tab_over(over: Option<Value>) -> RawTree {
+        let mut windows = vec![
+            json!({"id": 1, "type": "application", "package": "dev.phonedriver.testbed", "layer": 1, "bounds": [0, 0, 1080, 2000]}),
+        ];
+        windows.extend(over);
+        let wire = json!({
+            "windows": windows,
+            "nodes": [
+                {"p": -1, "w": 1, "cls": "android.widget.FrameLayout", "b": [0, 0, 1080, 2000], "f": "vV", "n": "1"},
+                {"p": 0, "w": 1, "cls": "android.widget.Button", "text": "Hold row", "b": [0, 268, 1080, 386], "f": "vVe", "a": ["tap", "long_tap"], "n": "2"},
+                {"p": 0, "w": 1, "cls": "android.widget.Button", "text": "Quiet row", "b": [0, 386, 1080, 504], "f": "vVe", "a": ["tap"], "n": "3"},
+            ],
+        });
+        map::raw_tree(&wire, 2.0).unwrap()
+    }
+
+    fn testbed() -> AppId {
+        AppId("dev.phonedriver.testbed".into())
+    }
+
+    /// The screen the daemon draws for a read, with the table its refs were assigned on: the pair
+    /// `actor::ops::rendered` writes on one read, which is what a ref is resolved against (decision D1328).
+    fn drawn(tree: &RawTree) -> (RefTable, Rendered) {
+        let nodes = prune(tree);
+        let mut table = RefTable::default();
+        let refs = table.assign(tree, &nodes);
+        (table, Rendered::build(nodes, &refs, Header::default()))
+    }
+
+    fn at(screen: &Rendered, label: &str) -> Ref {
+        screen
+            .elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("no {label:?} on {screen:?}"))
+            .r#ref
+    }
+
+    /// D1328's integration: the ref an agent was shown is named back to the node of the read it was drawn from, by
+    /// that read's own identity, and the request asks the platform for that node. One node, one request, no finger.
+    #[test]
+    fn a_ref_names_the_node_of_its_own_read_and_the_request_asks_for_that_node() {
+        let tree = hold_tab_over(None);
+        let (table, screen) = drawn(&tree);
+        let row = at(&screen, "Hold row");
+        let named = table.raw_node(&screen, &tree, row).unwrap();
+        assert!(
+            std::ptr::eq(named, &tree.nodes[1]),
+            "the node of the read, not one that looks like it"
+        );
+        assert_eq!(named.source_id.as_deref(), Some("2"));
+        let request = long_click_request(&tree, &testbed(), named).unwrap();
+        assert_eq!(request["op"], "long_click");
+        assert_eq!(request["node"], "2");
+        assert_eq!(request["window"], named.window);
+        assert!(
+            request.get("pointers").is_none(),
+            "a node action sends no finger: {request}"
+        );
+    }
+
+    /// A read that moved on after the ref was drawn names nothing: another control at that place, or the row in
+    /// another window. Nothing is asked for, and a caller that kept the old node cannot ask for it either.
+    #[test]
+    fn a_read_that_moved_on_names_nothing_and_asks_the_platform_for_nothing() {
+        let tree = hold_tab_over(None);
+        let (table, screen) = drawn(&tree);
+        let row = at(&screen, "Hold row");
+        let named = table.raw_node(&screen, &tree, row).unwrap();
+
+        let mut renamed = tree.clone();
+        renamed.nodes[1].source_id = Some("-4294967200".into());
+        assert_eq!(
+            table.raw_node(&screen, &renamed, row),
+            Err(Unmapped::Changed)
+        );
+        assert_eq!(
+            long_click_request(&renamed, &testbed(), named),
+            Err(Refusal::Gone)
+        );
+
+        let mut another_window = tree.clone();
+        another_window.nodes[1].window = 42;
+        assert_eq!(
+            table.raw_node(&screen, &another_window, row),
+            Err(Unmapped::Changed)
+        );
+        assert_eq!(
+            long_click_request(&another_window, &testbed(), named),
+            Err(Refusal::Window)
+        );
+    }
+
+    /// One identity on one read is one node to press. A second control that took the row's identity names itself,
+    /// the row's ref names nothing, and the platform is refused rather than asked which of the two to press.
+    #[test]
+    fn a_second_control_that_took_the_rows_identity_is_not_pressed_by_the_rows_ref() {
+        let tree = hold_tab_over(None);
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .filter(|n| n.source_id.as_deref() == Some("2"))
+                .count(),
+            1,
+            "one node carries the row's identity"
+        );
+        let (table, screen) = drawn(&tree);
+        let row = at(&screen, "Hold row");
+
+        let mut aliased = tree.clone();
+        let mut twin = tree.nodes[1].clone();
+        twin.bounds.y = 600.0;
+        aliased.nodes.push(twin);
+        let (twins, aliased_screen) = drawn(&aliased);
+        assert_eq!(
+            twins.raw_node(&aliased_screen, &aliased, row),
+            Err(Unmapped::Changed),
+            "the ref the row had before the second control is not pressed"
+        );
+        let second = aliased_screen
+            .elements
+            .iter()
+            .filter(|e| e.label.as_deref() == Some("Hold row"))
+            .nth(1)
+            .expect("the second control")
+            .r#ref;
+        let named = twins.raw_node(&aliased_screen, &aliased, second).unwrap();
+        assert!(std::ptr::eq(named, &aliased.nodes[3]));
+        assert_eq!(
+            long_click_request(&aliased, &testbed(), named),
+            Err(Refusal::Ambiguous)
+        );
+    }
+
+    #[test]
+    fn a_long_click_names_the_node_it_asks_the_platform_and_no_point_on_the_glass() {
+        let tree = hold_tab_over(None);
+        let request = long_click_request(&tree, &testbed(), &tree.nodes[1]).unwrap();
+        assert_eq!(request["op"], "long_click");
+        assert_eq!(request["node"], "2");
+        assert_eq!(request["window"], 1);
+        assert_eq!(request["package"], "dev.phonedriver.testbed");
+        assert_eq!(request["class"], "android.widget.Button");
+        assert_eq!(request["area"], json!([0.0, 134.0, 540.0, 193.0]));
+        assert!(request.get("pointers").is_none());
+    }
+
+    #[test]
+    fn a_node_that_left_the_screen_or_moved_is_refused_rather_than_sent() {
+        let tree = hold_tab_over(None);
+        let mut gone = tree.nodes[1].clone();
+        gone.source_id = Some("99".into());
+        assert_eq!(
+            long_click_request(&tree, &testbed(), &gone),
+            Err(Refusal::Gone)
+        );
+        let mut moved = tree.nodes[1].clone();
+        moved.bounds.y += 4.0;
+        assert_eq!(
+            long_click_request(&tree, &testbed(), &moved),
+            Err(Refusal::Moved)
+        );
+        let other_app = AppId("com.google.android.apps.messaging".into());
+        assert_eq!(
+            long_click_request(&tree, &other_app, &tree.nodes[1]),
+            Err(Refusal::App)
+        );
+    }
+
+    #[test]
+    fn a_node_without_the_action_or_with_a_twin_is_refused_rather_than_guessed() {
+        let tree = hold_tab_over(None);
+        assert_eq!(
+            long_click_request(&tree, &testbed(), &tree.nodes[2]),
+            Err(Refusal::Unsupported)
+        );
+        let mut twins = tree.clone();
+        let mut twin = tree.nodes[1].clone();
+        twin.bounds.y = 600.0;
+        twins.nodes.push(twin);
+        assert_eq!(
+            long_click_request(&twins, &testbed(), &tree.nodes[1]),
+            Err(Refusal::Ambiguous)
+        );
+    }
+
+    #[test]
+    fn a_node_behind_another_window_is_refused_rather_than_sent() {
+        let over = json!({"id": 2, "type": "system", "package": "com.android.systemui", "layer": 2, "bounds": [0, 0, 1080, 1200]});
+        let tree = hold_tab_over(Some(over));
+        assert_eq!(
+            long_click_request(&tree, &testbed(), &tree.nodes[1]),
+            Err(Refusal::Covered)
+        );
+    }
+
+    #[test]
+    fn every_answer_the_agent_gives_to_a_long_click_is_read_and_none_is_asked_again() {
+        let tree = hold_tab_over(None);
+        let asked = &tree.nodes[1];
+        assert!(long_click_reply(&testbed(), asked, &json!({"dispatched": true})).is_ok());
+        assert!(matches!(
+            long_click_reply(&testbed(), asked, &json!({"dispatched": false})),
+            Err(Error::Refused { .. })
+        ));
+        for key in [
+            "identity",
+            "none",
+            "ambiguous",
+            "window",
+            "package",
+            "class",
+            "moved",
+            "hidden",
+            "disabled",
+            "area",
+            "covered",
+            "unsupported",
+            "limit",
+        ] {
+            assert!(
+                matches!(
+                    long_click_reply(&testbed(), asked, &json!({ "refused": key })),
+                    Err(Error::Refused { .. })
+                ),
+                "{key}"
+            );
+        }
+        assert!(matches!(
+            long_click_reply(&testbed(), asked, &json!({"aim_changed": true})),
+            Err(Error::Refused { detail }) if detail == phonedriver_core::device::AIM_CHANGED
+        ));
+        assert!(matches!(
+            long_click_reply(&testbed(), asked, &json!({"refused": "elsewhere"})),
+            Err(Error::Transport { .. })
+        ));
+        assert!(matches!(
+            long_click_reply(&testbed(), asked, &json!({})),
+            Err(Error::Transport { .. })
+        ));
     }
 }

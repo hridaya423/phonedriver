@@ -15,9 +15,27 @@ impl Actor {
         via: Option<&'static str>,
         verify: Option<Verify>,
     ) -> Result<ActionResult, Error> {
+        let (r, _) = self
+            .finish_early(s, settle, cfg, started, summary, via, verify, None)
+            .await?;
+        Ok(r)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn finish_early(
+        &mut self,
+        s: &mut Session,
+        settle: bool,
+        cfg: Config,
+        started: Duration,
+        summary: String,
+        via: Option<&'static str>,
+        verify: Option<Verify>,
+        early: Option<&super::checked::Native>,
+    ) -> Result<(ActionResult, bool), Error> {
         if !settle {
             self.unobserved = Some(started);
-            return Ok(delivered(s, summary, via));
+            return Ok((delivered(s, summary, via), false));
         }
         self.unobserved = None;
         let device = self.device()?;
@@ -33,22 +51,54 @@ impl Actor {
         // device that sends no frames cannot say when the screen last drew.
         let frames = frames_flow(&*self.device()?);
         let hung = self.until_unanswering(self.working_on.as_deref());
+        let why_not = match (verify.is_some(), frames) {
+            (true, _) => "verify",
+            (false, false) => "no_frames",
+            _ => "no_next",
+        };
         let next = self.ready.take().filter(|_| verify.is_none() && frames);
+        self.shadow.offered(next.is_some(), why_not);
         let said = summary.clone();
         let observed = {
             let observe = Box::pin(async {
                 let ready = next
                     .as_ref()
                     .map(|(next, arrives)| (&mut *s, next, *arrives));
-                let (st, probe) = self.settle_probing(cfg, started, true, ready).await;
+                let (st, probe, stalled) =
+                    self.settle_probing(cfg, started, true, ready, early).await;
                 self.lap("settle", t);
-                // Frames that follow the screen were heard from the input on, so only the input's own failure is left to
-                // ask.
                 if follows {
                     device.landed().await?;
                 }
+                if stalled {
+                    return Err(self.read_interrupted(s, started));
+                }
+                let early = early.is_some()
+                    && matches!(
+                        st,
+                        State::Done {
+                            settled: false,
+                            changed: true,
+                            ..
+                        }
+                    )
+                    && probe.as_ref().is_some_and(|p| p.stable);
+                if early {
+                    self.lap("early_reply", Instant::now());
+                }
                 let next = next.as_ref().map(|(next, _)| next);
-                self.report(s, st, probe, summary, via, verify, next).await
+                self.report(
+                    s,
+                    st,
+                    probe,
+                    summary,
+                    via,
+                    verify,
+                    next,
+                    Some((started, cfg.timeout)),
+                )
+                .await
+                .map(|r| (r, early))
             });
             tokio::select! {
                 biased;
@@ -69,7 +119,7 @@ impl Actor {
             };
             self.stuck = Some(heard.clone());
             result.crashed = Some(heard);
-            Ok(result)
+            Ok((result, false))
         })
     }
 
@@ -78,6 +128,10 @@ impl Actor {
     ///
     /// With `on`, two reads in a row that agree on the next step's target (`Actor::place`) end it too, and the answer
     /// says so (decision D127).
+    ///
+    /// `read_at` is when the read whose tree is in hand *began*, so the first read made here begins `TREE_STEP` after
+    /// that one did and not after it returned: a read's own duration is not waited for twice. Reads made here after
+    /// that are `TREE_STEP` apart from each other's return.
     pub(super) async fn stabilize(
         &self,
         mut tree: RawTree,
@@ -187,15 +241,40 @@ impl Actor {
         via: Option<&'static str>,
         verify: Option<Verify>,
         next: Option<&crate::wire::Next>,
+        action: Option<(Duration, Duration)>,
     ) -> Result<ActionResult, Error> {
         let t = Instant::now();
         let until = t + REPORT_WAIT;
         let open = || Instant::now() < until;
         let mut ready = probe.as_ref().is_some_and(|p| p.ready);
         let mut tree_heard = probe.as_ref().map(|p| p.heard);
+        let mut last_read_at = probe.as_ref().map(|p| p.at);
         let (mut tree, mut agreed, mut read_at) = match probe {
             Some(p) => (p.tree, p.stable, Some(p.at)),
-            None => (self.device()?.tree().await?, false, None),
+            None => {
+                last_read_at = Some(self.now());
+                let device = self.device()?;
+                let tree = if let Some((started, timeout)) =
+                    action.filter(|_| self.id.starts_with("android:"))
+                {
+                    let left = (started + timeout).saturating_sub(self.now());
+                    let limit = if left.is_zero() {
+                        Config::snapshot().timeout
+                    } else {
+                        left
+                    };
+                    match tokio::time::timeout(limit, device.tree()).await {
+                        Ok(tree) => tree?,
+                        Err(_) => {
+                            self.lap("tree", t);
+                            return Err(self.read_interrupted(s, started));
+                        }
+                    }
+                } else {
+                    device.tree().await?
+                };
+                (tree, false, None)
+            }
         };
         if let Some((app, pressed)) = self.leaving.take() {
             while front_app(&tree) == Some(app.as_str())
@@ -203,6 +282,7 @@ impl Actor {
                 && open()
             {
                 tokio::time::sleep(TREE_STEP).await;
+                last_read_at = Some(self.now());
                 tree = self.device()?.tree().await?;
                 (agreed, read_at, ready, tree_heard) = (false, None, false, None);
             }
@@ -224,6 +304,7 @@ impl Actor {
             let spent = *elapsed + t.elapsed();
             if spent < SHEET_AWAY {
                 tokio::time::sleep(SHEET_AWAY - spent).await;
+                last_read_at = Some(self.now());
                 tree = self.device()?.tree().await?;
                 (agreed, read_at, ready, tree_heard) = (false, None, false, None);
             }
@@ -249,7 +330,7 @@ impl Actor {
         {
             let t = Instant::now();
             let on = next.map(|next| (&mut *s, next));
-            (tree, ready) = self.stabilize(tree, read_at, until, on).await?;
+            (tree, ready) = self.stabilize(tree, last_read_at, until, on).await?;
             tree_heard = None;
             built = None;
             self.lap("stabilize", t);
@@ -293,12 +374,13 @@ impl Actor {
                 break;
             }
             tokio::time::sleep(TREE_STEP).await;
+            let at = self.now();
             let tree = self.device()?.tree().await?;
             rendered = self.build(s, &tree, None);
-            filled = Some(tree);
+            filled = Some((tree, at));
         }
-        if let Some(tree) = filled.filter(|_| !bare(&rendered)) {
-            let tree = self.stabilize(tree, None, until, None).await?.0;
+        if let Some((tree, at)) = filled.filter(|_| !bare(&rendered)) {
+            let tree = self.stabilize(tree, Some(at), until, None).await?.0;
             rendered = self.build(s, &tree, None);
         }
         if std::mem::take(&mut self.late_content)
@@ -351,14 +433,15 @@ impl Actor {
                 && open()
             {
                 tokio::time::sleep(TREE_STEP).await;
+                let at = self.now();
                 let tree = self.device()?.tree().await?;
                 rendered = self.build(s, &tree, None);
-                late = Some(tree);
+                late = Some((tree, at));
             }
-            if let Some(tree) =
+            if let Some((tree, at)) =
                 late.filter(|_| !search_unanswered(s.last.as_ref(), &rendered, field))
             {
-                let tree = self.stabilize(tree, None, until, None).await?.0;
+                let tree = self.stabilize(tree, Some(at), until, None).await?.0;
                 rendered = self.build(s, &tree, None);
             }
         }
@@ -465,6 +548,14 @@ impl Actor {
             dismissed: Vec::new(),
             observation,
         })
+    }
+
+    pub(super) fn read_interrupted(&mut self, s: &mut Session, started: Duration) -> Error {
+        s.unsure = true;
+        self.unobserved = Some(started);
+        Error::Interrupted {
+            detail: "Input sent. The screen read timed out before the result could be confirmed. Check the screen before repeating the action.".into(),
+        }
     }
 }
 

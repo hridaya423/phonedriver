@@ -23,7 +23,7 @@ use phonedriver_core::files::{Listing, Shelf};
 use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
-use phonedriver_core::raw::RawTree;
+use phonedriver_core::raw::{RawNode, RawTree};
 use phonedriver_core::render::app_label;
 use phonedriver_core::settings::{SettingOp, SettingReply};
 use serde::{Deserialize, Serialize};
@@ -473,6 +473,10 @@ impl DeviceInput for Stoppable {
             tape.push(taped);
         }
         Ok(())
+    }
+    async fn long_click(&self, app: &AppId, target: &RawNode) -> Result<()> {
+        self.gate()?;
+        self.inner.long_click(app, target).await
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.gate()?;

@@ -1174,3 +1174,201 @@ async fn the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back() 
         "{said}\n{summary}"
     );
 }
+
+/// A column of buttons, each with the app's own name for it (`com.example:id/<id>`): `(id, label)`.
+fn named(package: &str, cells: &[(&str, &str)]) -> RawTree {
+    let buttons: Vec<String> = cells
+        .iter()
+        .enumerate()
+        .map(|(i, (id, text))| {
+            let top = 100 + 32 * i as i32;
+            format!(
+                r#"{{"p":1,"w":1,"cls":"android.widget.Button","id":"com.example:id/{id}","text":"{text}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+                top + 30
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,100,360,160],"f":"vV"}},{}]}}"#,
+        buttons.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The place `b7` sat in, with the name the app gave it and the labels of its row (D1330).
+fn saved_b7() -> Value {
+    json!({"role": "button", "i": 3, "before": "b6", "after": null,
+           "siblings": ["b4", "b5", "b6", "b7"],
+           "id": "com.example:id/b7", "app": "com.example", "own": "b7"})
+}
+
+/// What a save keeps of a control is what a later heal reads: the app's name for it, the app, and the row. A release
+/// renames `b7` and moves it up its row, and heal finds it by the name the app gave it rather than by its place.
+#[tokio::test(start_paused = true)]
+async fn a_control_renamed_and_moved_within_its_row_is_found_by_the_id_the_app_gave_it() {
+    let (d, fake, _home) = setup(vec![named(
+        "com.example",
+        &[("b4", "b4"), ("b5", "b5"), ("b6", "b6"), ("b7", "b7")],
+    )]);
+    ok(&d, "snapshot", json!({})).await;
+    ok(
+        &d,
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "b7", "role": "button"}}}),
+    )
+    .await;
+    let saved = ok(&d, "journal", json!({})).await;
+    assert_eq!(saved["steps"][0]["near"], saved_b7(), "{saved}");
+
+    fake.set_tree(named(
+        "com.example",
+        &[("b4", "b4"), ("b7", "Seven"), ("b5", "b5"), ("b6", "b6")],
+    ));
+    let got = ok(
+        &d,
+        "heal",
+        json!({"target": {"text": "b7", "role": "button"}, "near": saved["steps"][0]["near"]}),
+    )
+    .await;
+    assert_eq!(got["status"], "healed", "{got}");
+    assert_eq!(got["target"]["id"], "com.example:id/b7", "{got}");
+    assert_eq!(got["target"]["text"], "Seven", "{got}");
+    let why = got["why"].as_str().unwrap();
+    assert!(
+        why.contains("\"b7\" is gone")
+            && why.contains("\"Seven\"")
+            && why.contains("(id b7)")
+            && why.contains("carries the id the step saved"),
+        "{why}"
+    );
+    assert_eq!(got["near"]["i"], 1, "{got}");
+    assert_eq!(got["near"]["own"], "Seven", "{got}");
+    assert_eq!(got["near"]["siblings"], json!(["b4", "Seven", "b5", "b6"]));
+}
+
+/// The count behind D388: a release renames `b7` and moves it to the end of its row while `b20` takes the place it
+/// had. The place rule refuses `b20` as a control that was elsewhere on the saved screen, and the name the app gave
+/// `b7` then tells the two apart.
+#[tokio::test(start_paused = true)]
+async fn a_control_that_moved_to_the_end_of_its_row_is_not_the_one_that_took_its_place() {
+    let names: Vec<String> = (0..21).map(|i| format!("b{i}")).collect();
+    let saved: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    let (d, fake, _home) = setup(vec![named("com.example", &saved)]);
+    let near = json!({"role": "button", "i": 7, "before": "b6", "after": "b8",
+        "siblings": names.clone(), "id": "com.example:id/b7", "app": "com.example", "own": "b7"});
+    let moved: Vec<(String, String)> = names[..7]
+        .iter()
+        .map(|n| (n.clone(), n.clone()))
+        .chain([("b20".to_string(), "b20".to_string())])
+        .chain(names[8..20].iter().map(|n| (n.clone(), n.clone())))
+        .chain([("b7".to_string(), "Seven".to_string())])
+        .collect();
+    let cells: Vec<(&str, &str)> = moved
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    fake.set_tree(named("com.example", &cells));
+
+    let got = ok(
+        &d,
+        "heal",
+        json!({"target": {"text": "b7", "role": "button"}, "near": near}),
+    )
+    .await;
+    assert_eq!(got["status"], "healed", "{got}");
+    assert_eq!(got["target"]["text"], "Seven", "{got}");
+    assert_eq!(
+        got["near"]["i"], 20,
+        "the control at the end of the row: {got}"
+    );
+    assert_eq!(got["near"]["before"], "b19", "{got}");
+}
+
+/// The name the app gave a control is never enough by itself: another app, another kind of control, two controls that
+/// carry it, a row that reads differently, a label the saved screen had elsewhere or a control that spends each end in
+/// the id rule's own refusal; a file saved before any of this was kept, and one with no app beside the id, end in the
+/// place rule's.
+#[tokio::test(start_paused = true)]
+async fn a_control_told_by_its_id_is_refused_where_the_app_the_kind_or_the_row_disagrees() {
+    let moved = [("b4", "b4"), ("b7", "Seven"), ("b5", "b5"), ("b6", "b6")];
+    let without_id = json!({"role": "button", "i": 3, "before": "b6", "after": null,
+        "siblings": ["b4", "b5", "b6", "b7"]});
+    let mut no_app = saved_b7();
+    no_app.as_object_mut().unwrap().remove("app");
+    let cases = [
+        (
+            "another app",
+            named("com.other", &moved),
+            saved_b7(),
+            "does not look for a control in another app",
+        ),
+        (
+            "another kind",
+            named("com.example", &moved),
+            json!({"role": "switch", "i": 3, "before": "b6", "after": null,
+                "siblings": ["b4", "b5", "b6", "b7"],
+                "id": "com.example:id/b7", "app": "com.example", "own": "b7"}),
+            "is a button where it was a switch",
+        ),
+        (
+            "two controls carry it",
+            named(
+                "com.example",
+                &[("b4", "b4"), ("b7", "Seven"), ("b5", "b5"), ("b7", "Six")],
+            ),
+            saved_b7(),
+            "2 controls carry the id the step saved",
+        ),
+        (
+            "a row that reads differently",
+            named(
+                "com.example",
+                &[("b4", "b4"), ("b7", "Seven"), ("b5", "b5"), ("b8", "b8")],
+            ),
+            saved_b7(),
+            "moved into a row that no longer reads as it read",
+        ),
+        (
+            "a label the saved screen had elsewhere",
+            named("com.example", &[("b4", "b4"), ("b7", "b5"), ("b6", "b6")]),
+            saved_b7(),
+            "the control carrying the id the step saved (id b7) is now \"b5\", which was on the screen",
+        ),
+        (
+            "a control that spends",
+            named(
+                "com.example",
+                &[("b4", "b4"), ("b7", "Pay now"), ("b5", "b5")],
+            ),
+            saved_b7(),
+            "the control carrying the id the step saved (id b7) is now \"Pay now\", which spends or deletes",
+        ),
+        (
+            "a file saved before this was kept",
+            named("com.example", &moved),
+            without_id,
+            "no button sits between",
+        ),
+        (
+            "a file with no app beside the id",
+            named("com.example", &moved),
+            no_app,
+            "no button sits between",
+        ),
+    ];
+    for (what, tree, near, said) in cases {
+        let (d, _fake, _home) = setup(vec![tree]);
+        let e = d
+            .call(
+                "default",
+                "heal",
+                json!({"target": {"text": "b7", "role": "button"}, "near": near}),
+            )
+            .await
+            .map(|got| panic!("{what}: healed to {got}"))
+            .unwrap_err();
+        assert!(e.message.contains(said), "{what}: {}", e.message);
+    }
+}

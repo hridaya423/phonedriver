@@ -1,5 +1,32 @@
 use super::*;
 
+/// Why a batch cannot be sent, when the daemon on this connection is older than its `check_same` step, or when the
+/// step reads a reading this call does not hold. Both are refused here, before the call goes out: a batch that has
+/// run has tapped and typed. The daemon reads the same grammar before its first step (decision D1325); this is what
+/// keeps a daemon older than the step from hearing it at all, and what tells a call that went on after an approval
+/// why the reading its suffix names is not in it.
+fn check_same_refusal(client: &Client, steps: &[Value], earlier: &Earlier) -> Option<Failure> {
+    let first = steps
+        .iter()
+        .position(|step| step["kind"] == crate::wire::CHECK_SAME)?;
+    if !client.keeps_check_same() {
+        return Some(Failure::Local(crate::wire::refused_step(
+            first + 1,
+            "the daemon on this connection is older than this client, and keeps no `check_same` step, so the value it reads could not be held to. Ask the user to run `phonedriver daemon stop`, then send this batch again: the next call starts the daemon of this build",
+        )));
+    }
+    let Err(why) = crate::wire::check_same_plan(steps) else {
+        return None;
+    };
+    let why = match earlier.steps {
+        0 => why,
+        ran => format!(
+            "{why}. This call runs the steps after step {ran}, which already ran, so a reading bound before them is not here: the reply that ran it holds the value, and `equals` compares against that text"
+        ),
+    };
+    Some(Failure::Local(why))
+}
+
 /// The wire form of a verb that acts on the screen: an `act` action, or `{"kind": "wait", ...}` for `wait`, which a
 /// batch carries as a step. `secret` is the text of a `type --secret`.
 pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Failure> {
@@ -305,6 +332,9 @@ pub(crate) async fn run_batch(
     earlier: &Earlier,
 ) -> Result<String, Failure> {
     let sent = steps.len();
+    if let Some(why) = check_same_refusal(client, &steps, earlier) {
+        return Err(why);
+    }
     let mut p = json!({"steps": steps});
     if guard_off(guard_env().as_deref()) {
         p["approval"] = json!(Approval::Autonomous);

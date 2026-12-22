@@ -122,6 +122,29 @@ async fn tap_gesture_lands_within_one_pixel_and_two_pointers_both_log() {
     let density = c.hello["density"].as_f64().unwrap();
     testbed::open_tab(&raw.adb, &raw.serial, "taps").await;
     let b17 = find_node(&mut c, ":id/b17").await;
+    let tree = c.ok(json!({"op":"tree","fresh":true})).await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    let mut rows = Vec::new();
+    for (at, node) in nodes.iter().enumerate() {
+        let Some(button) = node["id"]
+            .as_str()
+            .and_then(|id| id.split_once(":id/b"))
+            .and_then(|(_, suffix)| suffix.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        assert_eq!(button, rows.len());
+        let parent = node["p"].as_u64().unwrap() as usize;
+        assert!(parent < at);
+        assert_eq!(nodes[parent]["w"], node["w"]);
+        assert_eq!(nodes[parent]["cls"], "android.widget.LinearLayout");
+        rows.push(parent);
+    }
+    assert_eq!(rows.len(), 24);
+    assert!(rows.chunks(4).all(|row| row.iter().all(|p| *p == row[0])));
+    rows.dedup();
+    assert_eq!(rows.len(), 6);
+    assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
     let (x, y) = center(&b17);
     testbed::clear_log(&raw.adb, &raw.serial).await;
     tap(&mut c, x, y).await;

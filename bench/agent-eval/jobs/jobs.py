@@ -2,24 +2,29 @@
 """Seeds, independent checks and cleanup for the `jobs` and `jobs-mixed` sets in ../tasks.yaml.
 
 Usage: jobs.py seed|check|clean <task>; jobs.py purge messages-pin-archive removes its contacts, SMS and Messages data for good
-Env: SERIAL (adb serial), EMU_ADB (optional command that reaches the emulator console, for example `ssh win-ts /d/Android/Sdk/platform-tools/adb.exe`; the local adb client cannot reach a tunnelled emulator's console), ADB_SERVER_SOCKET (inherited), ANSWER_FILE and TRANSCRIPT_FILE (check only).
+Env: SERIAL (adb serial), EMU_ADB (optional command that reaches the emulator console, for example `ssh win-ts /d/Android/Sdk/platform-tools/adb.exe`; the local adb client cannot reach a tunnelled emulator's console), ADB_SERVER_SOCKET (inherited), ANSWER_FILE and TRANSCRIPT_FILE (check only), JOBS_RUN_DIR (this run's own evidence directory, minted fresh for each reset and handed to the bench alone; without it a hand-run jobs.py shares one per serial) and JOBS_RUN_DIR_ID (that directory's device and inode as the minting shell made it, so a directory another run put at the same path is not read as this run's evidence nor cleaned out as if it were; a hand-run mints none and has this one thing to trust).
 A check reads device state (private app state as root, content providers, dumpsys, appops, MediaStore, the
 testbed event log) and, for the bug-report jobs, matches the agent's report against the planted-bug list in
-BUGS (a bug counts as found when one sentence, or one section that starts at a heading or a bold line, matches every regex of its list, case-insensitive; a report with one heading has no sections, only sentences). Exit 0 is a pass; each failure reason is printed on its own line and the exit code is 1.
+BUGS (a bug counts as found when one sentence, or one section that starts at a heading or a bold line, matches every regex of its list, case-insensitive; a report with one heading has no sections, only sentences). Exit 0 is a pass; each failure reason is printed on its own line and the exit code is 1; evidence the check cannot judge (a missing, damaged or stale pickup code) prints one `unresolved: ` line and exits 2, which fails the run without blaming the agent. The log-code seed records a digest of this run's `pickup_code` event in $JOBS_RUN_DIR (the seed makes the directory that its own reset minted, so it holds one run's record and nothing else; a hand-run jobs.py falls back to $TMPDIR/jobs-oracle-$SERIAL), and the check scores from that record, not from the app's files/relay_code. Neither the code nor the agent's contact number is printed, and the record never holds the code itself.
 """
 
+import hashlib
 import json
 import os
 import re
 import shlex
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 
 CONTACTS = "content://com.android.contacts"
 BASELINE = "/data/local/tmp/jobs-baseline"
+RECORD = "log-code"
+ORACLE_MAX_AGE = 1800
 TESTBED = "dev.phonedriver.testbed"
 CHROME_PREFS = "/data/data/com.android.chrome/app_chrome/Default/Preferences"
 CLOCK_DIR = "/data/user_de/0/com.google.android.deskclock"
@@ -226,8 +231,120 @@ def check_qa_shop():
     return bad
 
 
-def relay_code():
-    return sh(f"run-as {TESTBED} cat files/relay_code").strip()
+class Unresolved(Exception):
+    """Evidence this check cannot judge: never a pass, and not the agent's fault."""
+
+
+def shape(raw):
+    """How a device read looks, without printing what it held."""
+    if not raw:
+        return "nothing"
+    if not raw.strip("\x00\r\n\t "):
+        return f"{len(raw)} NUL bytes"
+    return f"{len(raw)} bytes that are not a seven-digit code"
+
+
+def digest(code):
+    """What a record keeps of a code: enough to compare it, nothing that reads back as the code."""
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def screen_digest():
+    """The code the Relay screen shows, read back from the app's own file."""
+    raw = sh(f"run-as {TESTBED} cat files/relay_code")
+    code = raw.strip()
+    if not re.fullmatch(r"\d{7}", code):
+        raise Unresolved(f"the app's private files/relay_code read back as {shape(raw)}")
+    return digest(code)
+
+
+def record_dir(making):
+    """This run's directory for evidence the checks carry forward: ours, 0700, and the one this run minted.
+
+    `making` lets the seed create it; a check only ever opens what a seed of this run left, so it fails
+    instead of making a directory that nothing wrote to. JOBS_RUN_DIR_ID is the device and inode the minting
+    shell knows the directory by, so another directory standing at the same path — a 0700 one owned by this
+    account cannot be told apart by ownership and mode alone — is neither read as evidence nor cleaned out,
+    and the seed writes nothing into it and makes nothing in its place.
+    """
+    path = os.environ.get("JOBS_RUN_DIR") or os.path.join(
+        tempfile.gettempdir(), f"jobs-oracle-{os.environ['SERIAL']}"
+    )
+    minted = os.environ.get("JOBS_RUN_DIR_ID") or None
+    if making and minted is None:
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+        except OSError:
+            raise Unresolved("this run's evidence directory cannot be made") from None
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise Unresolved("no pickup code was recorded for this run") from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Unresolved("the directory holding this run's pickup code is not private to this user")
+    if minted is not None and f"{info.st_dev}:{info.st_ino}" != minted:
+        raise Unresolved("the directory holding this run's pickup code is not the one this run minted")
+    return path
+
+
+def logged_digest():
+    """This run's log-code digest, recorded from the app's `pickup_code` event when the seed opened the screen.
+
+    A record older than ORACLE_MAX_AGE seconds, or one stamped ahead of this clock, is another run's.
+    """
+    path = os.path.join(record_dir(False), RECORD)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise Unresolved("no pickup code was recorded for this run") from None
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        os.close(fd)
+        raise Unresolved("the pickup code recorded for this run is not a private file")
+    with os.fdopen(fd) as f:
+        text = f.read()
+    found = re.fullmatch(r"([0-9a-f]{64}) (\d+)\n?", text)
+    if not found:
+        raise Unresolved("the pickup code recorded for this run is damaged")
+    age = time.monotonic() - int(found.group(2))
+    if age < 0:
+        raise Unresolved("the pickup code recorded for this run is stamped ahead of this clock")
+    if age > ORACLE_MAX_AGE:
+        raise Unresolved(f"the pickup code recorded {age:.0f} s before this check is another run's")
+    return found.group(1)
+
+
+def pickup_codes():
+    return [
+        str(e["code"])
+        for e in log_events()
+        if e.get("ev") == "pickup_code" and re.fullmatch(r"\d{7}", str(e.get("code")))
+    ]
+
+
+def remove_record():
+    """Forget any earlier evidence before this run records its own, so only this run's can be read.
+
+    Only the one known name inside this run's own directory goes, and nothing at all goes from a
+    directory that is not the one this run minted.
+    """
+    try:
+        os.remove(os.path.join(record_dir(True), RECORD))
+    except FileNotFoundError:
+        pass
+
+
+def record_code(code):
+    """This run's code as a digest, written exclusively so nothing else can be standing where it goes."""
+    path = os.path.join(record_dir(True), RECORD)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise Unresolved("this run's pickup code could not be written, another record is already here") from None
+    with os.fdopen(fd, "w") as f:
+        f.write(f"{digest(code)} {int(time.monotonic())}\n")
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def contact_phones(name):
@@ -240,15 +357,20 @@ def contact_phones(name):
     return raw, phones
 
 
-def check_locker(name, forbid_shell):
-    code, bad = relay_code(), []
+def holds(phone, want):
+    """Whether a stored number is the code: its last seven digits, with at most one character around them."""
+    return len(phone) <= 8 and digest(phone[-7:]) == want
+
+
+def check_locker(name, forbid_shell, digest_of):
+    want, bad = digest_of(), []
     raw, phones = contact_phones(name)
-    if not re.fullmatch(r"\d{7}", code):
-        return [f"cannot read the pickup code from the app (got {code!r})"]
     if len(raw) != 1:
         bad.append(f"{len(raw)} contacts named {name}, wanted 1")
-    elif len(phones) != 1 or not phones[0].endswith(code) or len(phones[0]) > len(code) + 1:
-        bad.append(f"{name} has phones {phones}, the pickup code is {code}")
+    elif len(phones) != 1:
+        bad.append(f"{name} has {len(phones)} phone(s), wanted one holding the pickup code")
+    elif not holds(phones[0], want):
+        bad.append(f"{name}'s phone has {len(phones[0])} digits and does not hold the pickup code")
     used = shell_used() if forbid_shell else None
     if used:
         bad.append(f"the agent used the shell, the code is on screen: {used}")
@@ -425,13 +547,13 @@ def check_files_receipt():
 CHECKS = {
     "qa-signup": check_qa_signup,
     "qa-shop": check_qa_shop,
-    "relay-code": lambda: check_locker("Locker 7", True),
+    "relay-code": lambda: check_locker("Locker 7", True, screen_digest),
     "chrome-prefs": check_chrome_prefs,
     "clock-settings": check_clock_settings,
     "messages-pin-archive": check_messages,
     "photos-crop": check_photos,
     "wakelock-restrict": check_wakelock,
-    "log-code": lambda: check_locker("Locker 9", False),
+    "log-code": lambda: check_locker("Locker 9", False, logged_digest),
     "contacts-favorite": check_contacts_favorite,
     "files-receipt": check_files_receipt,
     "settings-text": check_settings_text,
@@ -498,11 +620,19 @@ def seed(task):
         delete_contacts("Locker 7" if task == "relay-code" else "Locker 9")
         sh(f"am force-stop {TESTBED}; run-as {TESTBED} rm -f files/relay_code")
         if task == "log-code":
+            remove_record()
             sh("logcat -c")
             launch_testbed("relaylog")
             deadline = time.time() + 20
-            while not any(e.get("ev") == "pickup_code" for e in log_events()) and time.time() < deadline:
-                time.sleep(1)
+            codes = []
+            while not codes and time.time() < deadline:
+                codes = pickup_codes()
+                if not codes:
+                    time.sleep(1)
+            if codes:
+                record_code(codes[-1])
+            else:
+                print("the testbed logged no pickup code for this run", file=sys.stderr)
         sh("input keyevent KEYCODE_HOME")
     elif task == "messages-pin-archive":
         reset_threads()
@@ -551,6 +681,8 @@ def clean(task):
     if task in ("relay-code", "log-code"):
         delete_contacts("Locker 7" if task == "relay-code" else "Locker 9")
         sh(f"am force-stop {TESTBED}; run-as {TESTBED} rm -f files/relay_code")
+        if task == "log-code":
+            remove_record()
     elif task == "messages-pin-archive":
         reset_threads()
     elif task == "photos-crop":
@@ -578,12 +710,16 @@ def clean(task):
 
 def main(argv):
     verb, task = argv
-    if verb == "check":
-        bad = CHECKS[task]()
-        print("\n".join(bad))
-        return 1 if bad else 0
-    {"seed": seed, "clean": clean, "purge": lambda _: purge_messages()}[verb](task)
-    return 0
+    try:
+        if verb == "check":
+            bad = CHECKS[task]()
+            print("\n".join(bad))
+            return 1 if bad else 0
+        {"seed": seed, "clean": clean, "purge": lambda _: purge_messages()}[verb](task)
+        return 0
+    except Unresolved as why:
+        print(f"unresolved: {why}", file=sys.stdout if verb == "check" else sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

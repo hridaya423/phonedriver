@@ -42,13 +42,23 @@ async fn rig_with(device: Arc<dyn phonedriver_core::device::Device>) -> Rig {
 }
 
 async fn rig_on(source: Arc<dyn phonedriver::daemon::DeviceSource>) -> Rig {
-    rig_built(source, None, None).await
+    rig_built(source, None, None, false).await
+}
+
+/// A server advertising the compact profile's six operations (`PHONEDRIVER_MCP_PROFILE=compact`, decision D1324).
+async fn rig_compact(trees: Vec<RawTree>) -> Rig {
+    rig_built(Arc::new(OneDevice(pixel_device(trees))), None, None, true).await
+}
+
+async fn rig_compact_on(source: Arc<dyn phonedriver::daemon::DeviceSource>) -> Rig {
+    rig_built(source, None, None, true).await
 }
 
 async fn rig_built(
     source: Arc<dyn phonedriver::daemon::DeviceSource>,
     files: Option<&Path>,
     pinned: Option<&str>,
+    compact: bool,
 ) -> Rig {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
@@ -68,6 +78,7 @@ async fn rig_built(
     if let Some(device) = pinned {
         mcp = mcp.pinned(Some(device.into()));
     }
+    mcp = mcp.compact(compact);
     tokio::spawn(async move {
         let running = mcp.serve(server_io).await.unwrap();
         let _ = running.waiting().await;
@@ -391,6 +402,207 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         .call("snapshot", json!({"max_lines": 2, "interactive": true}))
         .await;
     assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+}
+
+/// What the list costs an agent on every turn: a tool's name, its description and its input schema (the budget
+/// test's count). The compact profile is opt-in and has to be a fraction of it (decision D1324).
+fn list_bytes(tools: &[rmcp::model::Tool]) -> usize {
+    tools
+        .iter()
+        .map(|t| {
+            t.name.len()
+                + t.description.as_deref().unwrap_or_default().len()
+                + serde_json::to_string(&*t.input_schema).unwrap().len()
+        })
+        .sum()
+}
+
+#[tokio::test]
+async fn the_compact_profile_lists_six_operations_for_less_than_half_the_default_list() {
+    let full = rig(vec![tree(&["One"])]).await;
+    let list = full.client.list_all_tools().await.unwrap();
+    let default = list_bytes(&list);
+    assert_eq!(list.len(), 20, "the default list stays what it was");
+    let compact = rig_compact(vec![tree(&["One"])]).await;
+    let six = compact.client.list_all_tools().await.unwrap();
+    let mut names: Vec<&str> = six.iter().map(|t| t.name.as_ref()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "batch",
+            "devices",
+            "replay",
+            "screenshot",
+            "snapshot",
+            "wait"
+        ]
+    );
+    let bytes = list_bytes(&six);
+    assert!(
+        bytes * 2 < default,
+        "the compact list is {bytes} bytes against the default's {default}: it has to cost less than half"
+    );
+    assert!(
+        bytes <= 3_120,
+        "the compact list is {bytes} bytes, about {} tokens at the 2.6 characters per token the audit measured (1,200 was the target)",
+        bytes * 10 / 26
+    );
+    let required: BTreeMap<&str, Vec<&str>> = six
+        .iter()
+        .map(|t| {
+            let r = t
+                .input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            (t.name.as_ref(), r)
+        })
+        .filter(|(_, r): &(&str, Vec<&str>)| !r.is_empty())
+        .collect();
+    assert_eq!(
+        required,
+        BTreeMap::from([("batch", vec!["steps"]), ("replay", vec!["file"])]),
+        "a call is told which of its arguments it has to give"
+    );
+    for t in &six {
+        let text = serde_json::to_string(&*t.input_schema).unwrap();
+        assert!(!text.contains("\"device\""), "{}: {text}", t.name);
+    }
+    let batch = six.iter().find(|t| t.name == "batch").unwrap();
+    let words = batch.description.as_deref().unwrap_or_default();
+    for step in [
+        "Tap: `target`",
+        "`long` ms",
+        "Swipe: `direction`, or `from` and `to`",
+        "after a list reorders",
+    ] {
+        assert!(words.contains(step), "{step}: {words}");
+    }
+}
+
+/// The compact profile's instructions carry the two sentences the default's carry: the device the calls already go
+/// to, and the saved paths, which go on the lead sentence of either profile (decision D1324).
+#[tokio::test]
+async fn the_compact_instructions_keep_the_pinned_device_and_the_lead_sentence() {
+    let trees = vec![tree(&["One"])];
+    let plain = rig_compact(trees.clone()).await;
+    let said = plain
+        .client
+        .peer_info()
+        .unwrap()
+        .instructions
+        .clone()
+        .unwrap();
+    assert!(
+        said.starts_with("Operate an Android or iOS device."),
+        "{said}"
+    );
+    assert!(!said.contains("The device is already set"), "{said}");
+    assert!(
+        said.chars().count() <= 600,
+        "{} characters: {said}",
+        said.chars().count()
+    );
+    let pinned = rig_built(
+        Arc::new(OneDevice(pixel_device(trees))),
+        None,
+        Some("fake:1"),
+        true,
+    )
+    .await;
+    let said = pinned
+        .client
+        .peer_info()
+        .unwrap()
+        .instructions
+        .clone()
+        .unwrap();
+    assert!(
+        said.contains("The device is already set to `fake:1`."),
+        "{said}"
+    );
+    let tools = pinned.client.list_all_tools().await.unwrap();
+    let devices = tools.iter().find(|t| t.name == "devices").unwrap();
+    assert_eq!(
+        devices.description.as_deref(),
+        Some("List devices. Calls already go to the set device."),
+        "{:?}",
+        devices.input_schema
+    );
+    assert!(
+        !serde_json::to_string(&*devices.input_schema)
+            .unwrap()
+            .contains("\"use\""),
+        "{:?}",
+        devices.input_schema
+    );
+}
+
+/// A compact server answers a whole flow in one request, and a tool the list leaves out is still taken: the profile
+/// changes what the list shows and nothing else (decision D1324).
+#[tokio::test]
+async fn a_compact_server_runs_a_flow_in_one_batch_and_still_takes_a_tool_it_does_not_list() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![
+        field_tree("hi", false),
+    ]));
+    let rig = rig_compact_on(Arc::new(OneDevice(fake.clone()))).await;
+    let r = rig.call("snapshot", json!({})).await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "tap", "target": "@e1"},
+                {"tool": "type", "text": "hi", "into": "@e1", "submit": true},
+                {"tool": "press", "key": "enter"},
+                {"tool": "wait", "condition": "settled"},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok 4 steps"), "{text}");
+    assert!(text.contains("\n1. tapped @e1"), "{text}");
+    assert!(text.contains("\n2. typed into @e1"), "{text}");
+    assert!(text.contains("\n4. screen settled"), "{text}");
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_))),
+        "{:?}",
+        fake.calls()
+    );
+    let r = rig.call("tap", json!({"target": "Field"})).await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+}
+
+/// The compact `batch` says a text target is found on the screen as its step runs. After a list reorders, the tap
+/// follows that element, where the ref the snapshot gave would name a place (decision D1324).
+#[tokio::test]
+async fn a_text_target_in_a_batch_follows_its_element_after_a_reorder() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "One", "Two",
+    ])]));
+    let rig = rig_compact_on(Arc::new(OneDevice(fake.clone()))).await;
+    rig.call("snapshot", json!({})).await;
+    fake.set_tree(tree(&["Two", "One"]));
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [{"tool": "tap", "target": "Two"}]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    let phonedriver_core::testing::Call::Gesture(gesture) = &fake.calls()[0] else {
+        panic!("{:?}", fake.calls())
+    };
+    let at = gesture.fingers[0][0].at;
+    assert!(
+        at.y < 200.0,
+        "Two is the first row now, and the tap stayed at {at:?}"
+    );
 }
 
 #[tokio::test]
@@ -1049,4 +1261,400 @@ async fn a_tool_call_cancelled_while_the_human_is_asked_taps_nothing_whatever_th
         others.is_empty(),
         "a cancelled call is not answered: {others:?}"
     );
+}
+
+/// A daemon that answers `hello` and nothing else, so a test can see exactly what its client sent: this build's
+/// daemon would run the steps, and what these tests are about is the request.
+struct Mouth {
+    home: tempfile::TempDir,
+    socket: PathBuf,
+    seen: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+}
+
+/// A daemon whose greeting says it keeps `check_same`, or one older than the step.
+async fn mouth(keeps_check_same: bool) -> Mouth {
+    let mut greeting = json!({"version": phonedriver::wire::VERSION, "pid": 1});
+    if keeps_check_same {
+        greeting["check_same"] = json!(true);
+    }
+    mouth_saying(greeting).await
+}
+
+/// A daemon whose greeting says an `act` takes `until_checked`, the state a tap asked to see, or one older than the
+/// field.
+async fn mouth_until(keeps_until_checked: bool) -> Mouth {
+    let mut greeting = json!({"version": phonedriver::wire::VERSION, "pid": 1});
+    if keeps_until_checked {
+        greeting["until_checked"] = json!(true);
+    }
+    mouth_saying(greeting).await
+}
+
+/// A daemon that answers `hello` with exactly `greeting`, so a test chooses the capabilities it announces, and
+/// answers every other method with an error that names it.
+async fn mouth_saying(greeting: Value) -> Mouth {
+    use interprocess::local_socket::traits::tokio::Listener as _;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let home = tempfile::tempdir().unwrap();
+    let socket = test_socket(home.path(), "mouth.sock");
+    let listener = socket::listen(&socket).await.unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok(stream) = listener.accept().await {
+            let log = log.clone();
+            let greeting = greeting.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(stream);
+                let mut lines = tokio::io::BufReader::new(read).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let Ok(request) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    let method = request["method"].as_str().unwrap_or_default().to_string();
+                    log.lock()
+                        .unwrap()
+                        .push((method.clone(), request["params"].clone()));
+                    let reply = if method == "hello" {
+                        json!({"jsonrpc": "2.0", "id": request["id"], "result": greeting.clone()})
+                    } else {
+                        json!({"jsonrpc": "2.0", "id": request["id"],
+                               "error": {"code": -32603, "message": format!("the spoken daemon got `{method}`")}})
+                    };
+                    if write
+                        .write_all(format!("{reply}\n").as_bytes())
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    Mouth { home, socket, seen }
+}
+
+impl Mouth {
+    /// The params of every request of `method` this daemon was sent.
+    fn got(&self, method: &str) -> Vec<Value> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == method)
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
+}
+
+/// One `batch` call on an MCP server that talks to `mouth`, and what the caller was told.
+async fn spoke_batch(mouth: &Mouth, steps: Value) -> CallToolResult {
+    let (client_io, server_io) = tokio::io::duplex(1 << 20);
+    let mcp = Mcp::new(Some(mouth.socket.clone()), "mcp-mouth".into())
+        .in_folder(mouth.home.path().into());
+    tokio::spawn(async move {
+        let running = mcp.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let heard = Heard::default();
+    let client = heard.serve(client_io).await.unwrap();
+    let r = client
+        .call_tool(
+            CallToolRequestParams::new("batch")
+                .with_arguments(json!({"steps": steps}).as_object().unwrap().clone()),
+        )
+        .await
+        .unwrap();
+    let _ = client.cancel().await;
+    r
+}
+
+/// One `tap` call on an MCP server that talks to `mouth`, and what the caller was told.
+async fn spoke_tap(mouth: &Mouth, args: Value) -> CallToolResult {
+    let (client_io, server_io) = tokio::io::duplex(1 << 20);
+    let mcp = Mcp::new(Some(mouth.socket.clone()), "mcp-mouth".into())
+        .in_folder(mouth.home.path().into());
+    tokio::spawn(async move {
+        let running = mcp.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let heard = Heard::default();
+    let client = heard.serve(client_io).await.unwrap();
+    let r = client
+        .call_tool(
+            CallToolRequestParams::new("tap").with_arguments(args.as_object().unwrap().clone()),
+        )
+        .await
+        .unwrap();
+    let _ = client.cancel().await;
+    r
+}
+
+/// `until` is one fact about one control, so the tap reaches the daemon as the same single `act` with `until_checked`
+/// beside the action, and a tap that asked for nothing sends no such field at all (plan 2 of the 0.2.5 speed plan).
+#[tokio::test]
+async fn a_tap_with_until_sends_one_act_asking_for_that_state_and_an_ordinary_tap_sends_none() {
+    let mouth = mouth_until(true).await;
+    let asked = spoke_tap(
+        &mouth,
+        json!({"target": "Wi-Fi", "until": {"checked": true}}),
+    )
+    .await;
+    assert_eq!(
+        texts(&asked),
+        vec!["the spoken daemon got `act`".to_string()]
+    );
+    let plain = spoke_tap(&mouth, json!({"target": "Bluetooth"})).await;
+    assert_eq!(
+        texts(&plain),
+        vec!["the spoken daemon got `act`".to_string()]
+    );
+    let sent = mouth.got("act");
+    assert_eq!(sent.len(), 2, "one act each, not one per fact: {sent:?}");
+    assert_eq!(
+        sent[0]["action"],
+        json!({"kind": "tap", "target": {"text": "Wi-Fi"}}),
+        "the tap is the tap it always was"
+    );
+    assert_eq!(sent[0]["settle"], json!(true));
+    assert_eq!(
+        sent[0]["until_checked"],
+        json!(true),
+        "the state asked for, beside the action"
+    );
+    assert_eq!(
+        sent[1]["action"],
+        json!({"kind": "tap", "target": {"text": "Bluetooth"}})
+    );
+    assert!(
+        sent[1].get("until_checked").is_none(),
+        "a tap that asked for no state sends no `until_checked`: {}",
+        sent[1]
+    );
+}
+
+/// A daemon older than the field hears no `act` at all: it would have tapped without watching for the state, so the
+/// call is refused here and the refusal says how to get the daemon of this build.
+#[tokio::test]
+async fn a_tap_with_until_taps_nothing_on_a_daemon_older_than_the_field() {
+    let mouth = mouth_until(false).await;
+    let r = spoke_tap(
+        &mouth,
+        json!({"target": "Wi-Fi", "until": {"checked": false}}),
+    )
+    .await;
+    let text = texts(&r).join("\n");
+    assert_eq!(r.is_error, Some(true), "{text}");
+    assert!(
+        text.starts_with("the daemon on this connection is older than this client, and reads no `until`, so the tap was not sent"),
+        "{text}"
+    );
+    assert!(text.contains("phonedriver daemon stop"), "{text}");
+    assert!(
+        mouth.got("act").is_empty(),
+        "nothing was tapped: {:?}",
+        mouth.seen.lock().unwrap()
+    );
+}
+
+/// `until` cannot be dropped quietly when the rest of the call asks for something else: a menu path, a second tap, a
+/// held finger and a picker are refused before the daemon is even greeted.
+#[tokio::test]
+async fn until_that_disagrees_with_the_tap_is_refused_before_the_daemon_hears_anything() {
+    let mouth = mouth_until(true).await;
+    for (args, why) in [
+        (
+            json!({"target": "Wi-Fi", "until": {"checked": true}, "then": ["More"]}),
+            "`then` taps more after it",
+        ),
+        (
+            json!({"target": "Wi-Fi", "until": {"checked": true}, "count": 2}),
+            "`count` taps it more than once",
+        ),
+        (
+            json!({"target": "Wi-Fi", "until": {"checked": true}, "long": 800}),
+            "`long` holds the finger down instead",
+        ),
+        (
+            json!({"target": "Wi-Fi", "until": {"checked": true}, "select": "19:45"}),
+            "`select` picks the row that shows a value",
+        ),
+    ] {
+        let r = spoke_tap(&mouth, args.clone()).await;
+        let text = texts(&r).join("\n");
+        assert_eq!(r.is_error, Some(true), "{args}: {text}");
+        assert!(text.contains(why), "{args}: {text}");
+    }
+    assert!(
+        mouth.seen.lock().unwrap().is_empty(),
+        "not even a greeting: {:?}",
+        mouth.seen.lock().unwrap()
+    );
+}
+
+/// A whole flow — read the total, change it, undo, read it again — is one request, and the steps reach the daemon as
+/// the wire steps of a batch: the `check` binds the name the `check_same` reads (0.2.5 task 3).
+#[tokio::test]
+async fn a_check_same_flow_reaches_a_daemon_that_keeps_it_as_one_call() {
+    let mouth = mouth(true).await;
+    let r = spoke_batch(
+        &mouth,
+        json!([
+            {"tool": "check", "target": "Total", "as": "before"},
+            {"tool": "tap", "target": "+"},
+            {"tool": "tap", "target": "Undo"},
+            {"tool": "check_same", "target": "Total", "from": "before"},
+        ]),
+    )
+    .await;
+    assert_eq!(
+        texts(&r),
+        vec!["the spoken daemon got `batch`".to_string()],
+        "the one reply that came back"
+    );
+    let sent = mouth.got("batch");
+    assert_eq!(sent.len(), 1, "one call, not one per step: {sent:?}");
+    assert_eq!(
+        sent[0]["steps"],
+        json!([
+            {"kind": "check", "target": {"text": "Total"}, "as": "before"},
+            {"kind": "tap", "target": {"text": "+"}},
+            {"kind": "tap", "target": {"text": "Undo"}},
+            {"kind": "check_same", "target": {"text": "Total"}, "from": "before"},
+        ])
+    );
+}
+
+/// A daemon older than the step hears nothing at all: the batch is refused on this side, and the refusal says why.
+#[tokio::test]
+async fn a_check_same_flow_goes_nowhere_on_a_daemon_older_than_the_step() {
+    let mouth = mouth(false).await;
+    let r = spoke_batch(
+        &mouth,
+        json!([
+            {"tool": "check", "target": "Total", "as": "before"},
+            {"tool": "tap", "target": "+"},
+            {"tool": "tap", "target": "Undo"},
+            {"tool": "check_same", "target": "Total", "from": "before"},
+        ]),
+    )
+    .await;
+    let text = texts(&r).join("\n");
+    assert_eq!(r.is_error, Some(true), "{text}");
+    assert!(
+        text.starts_with("step 4: the daemon on this connection is older than this client, and keeps no `check_same` step"),
+        "{text}"
+    );
+    assert!(text.contains("phonedriver daemon stop"), "{text}");
+    assert!(
+        mouth.got("batch").is_empty() && mouth.got("act").is_empty(),
+        "nothing was sent: {:?}",
+        mouth.seen.lock().unwrap()
+    );
+}
+
+/// A `check_same` that reads a name the call never binds is refused before the server even greets the daemon.
+#[tokio::test]
+async fn a_check_same_that_reads_no_bound_value_never_reaches_the_daemon() {
+    let mouth = mouth(true).await;
+    let r = spoke_batch(
+        &mouth,
+        json!([{"tool": "check_same", "target": "Total", "from": "before"}]),
+    )
+    .await;
+    let text = texts(&r).join("\n");
+    assert_eq!(r.is_error, Some(true), "{text}");
+    assert!(
+        text.starts_with(
+            "step 1: `from` \"before\" names no earlier `check` of this batch with `as`"
+        ),
+        "{text}"
+    );
+    assert!(
+        mouth.seen.lock().unwrap().is_empty(),
+        "not even a greeting: {:?}",
+        mouth.seen.lock().unwrap()
+    );
+}
+
+/// The call the step exists for, against this build's daemon: read the total, change it, undo the change, and hold
+/// the total to what it was, one request and one reply (0.2.5 task 3).
+#[tokio::test]
+async fn a_batch_captures_a_total_changes_it_undoes_it_and_holds_it_in_one_call() {
+    let trees = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+        tree(&["Total: 12", "Plus", "Undo"]),
+        tree(&["Total: 10", "Plus", "Undo"]),
+    ])));
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "Total: 10",
+        "Plus",
+        "Undo",
+    ])]));
+    let next = trees.clone();
+    fake.on_gesture(move |_| next.lock().unwrap().pop_front().map(|t| vec![t]));
+    let rig = rig_with(fake.clone()).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "check", "target": "Total", "as": "before"},
+                {"tool": "tap", "target": "Plus"},
+                {"tool": "tap", "target": "Undo"},
+                {"tool": "check_same", "target": "Total", "from": "before"},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok 4 steps"), "{text}");
+    assert!(text.contains("\n1. \"Total\" = \"10\" · before"), "{text}");
+    assert!(
+        text.contains("\n4. \"Total\" = \"10\" · the same as step 1 read"),
+        "{text}"
+    );
+    assert!(
+        fake.calls()
+            .iter()
+            .filter(|call| matches!(call, phonedriver_core::testing::Call::Gesture(_)))
+            .count()
+            == 2,
+        "{:?}",
+        fake.calls()
+    );
+}
+
+/// The other answer: the value is not the one the call read, and the batch stops there, saying what it shows.
+#[tokio::test]
+async fn a_batch_that_undoes_to_another_total_fails_at_the_check_same_step() {
+    let trees = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+        tree(&["Total: 12", "Plus", "Undo"]),
+        tree(&["Total: 11", "Plus", "Undo"]),
+    ])));
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "Total: 10",
+        "Plus",
+        "Undo",
+    ])]));
+    let next = trees.clone();
+    fake.on_gesture(move |_| next.lock().unwrap().pop_front().map(|t| vec![t]));
+    let rig = rig_with(fake.clone()).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "check", "target": "Total", "as": "before"},
+                {"tool": "tap", "target": "Plus"},
+                {"tool": "tap", "target": "Undo"},
+                {"tool": "check_same", "target": "Total", "from": "before"},
+            ]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{:?}", texts(&r));
+    let text = texts(&r).join("\n");
+    assert!(
+        text.starts_with("step 4 of 4 failed: \"Total\" shows \"11\", not \"10\""),
+        "{text}"
+    );
+    assert!(text.contains("\n3. tapped @e3 \"Undo\""), "{text}");
 }

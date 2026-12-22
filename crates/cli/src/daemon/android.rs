@@ -574,8 +574,15 @@ impl AdbSource {
         }
     }
 
-    /// The connections the device named `name` can be opened on now, the one to try first first.
+    /// The connections the device named `name` can be opened on now, the one to try first first. A device none of whose
+    /// connections has been proven is opened on its own name, whatever the server lists, so a phone the daemon has not
+    /// identified is not listed for: that was a whole `host:devices-l` round trip before every connect of one, the first
+    /// use of a device included. Only a proven phone has connections the listing can drop, and what is read after a
+    /// listing is a read after it.
     async fn ways_now(&self, name: &str) -> Vec<String> {
+        if self.phones.ways(name).is_empty() {
+            return vec![name.to_string()];
+        }
         let listed = self.devices().await.unwrap_or_default();
         self.sweep();
         let mut ways = self.phones.ways(name);

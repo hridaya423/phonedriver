@@ -5,7 +5,7 @@ use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Sourc
 use phonedriver_core::error::{Category, Direction, Error};
 use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
-use phonedriver_core::render::{Rendered, TextMatch, shown_value};
+use phonedriver_core::render::{Rendered, TextMatch, quote, shown_value};
 use phonedriver_core::similar::{SUGGEST_WITHIN, normalized_distance};
 
 use super::verify::same_phone_number;
@@ -60,6 +60,13 @@ pub struct Session {
     pub journal: super::journal::Journal,
     /// The last action failed, perhaps after its tap had moved the focus, so `last` may not be the device's screen.
     pub unsure: bool,
+    /// The row the tap of this call is bound to, from a `tap_observed` step (decision D1323): set for that one call
+    /// and cleared by it, and read from no request, so no client can be told a guard the daemon does not keep.
+    pub bound: Option<Ref>,
+    /// This call is the trial's semantic long press (decision D1328): set for the one call a `long_press_observed`
+    /// step makes and cleared by it, and read from no request, so an ordinary tap, an order's tap, a saved step and
+    /// every other action has none and no client can be told a press the daemon does not keep.
+    pub semantic: bool,
     /// When this session's last action began, on the actor's clock: a wait for a notification counts the ones
     /// posted since then.
     pub acted_at: Option<std::time::Duration>,
@@ -457,6 +464,101 @@ impl Session {
         now.index_of(r).map(|i| element_at(now, i))
     }
 
+    /// Whether `row` still stands where the screen this session was shown had it (decision D1323): the same app, no
+    /// dialog come or gone, the row in the same place of the same list, and every row of that list reading as it read
+    /// then. `now` is the read the touch is aimed at. A refusal is a touch not sent: a rival row that became cheaper,
+    /// a row that appeared or went, a row whose own text moved, or no whole screen in hand, all stop here.
+    ///
+    /// The list is the nearest thing above the row that scrolls, and a row is everything under one of its children:
+    /// what a person reads there. Nothing off the screen is claimed: a row scrolled out of view was never read.
+    pub fn stands_up(&self, row: Ref, now: &Rendered) -> Result<(), Error> {
+        let Some(was) = self.last.as_ref().filter(|_| !self.unsure) else {
+            return Err(no_screen(
+                "no screen of this session is in hand to compare the row with",
+            ));
+        };
+        if !self.whole {
+            return Err(no_screen(
+                "the screen in hand was read with lines left out, so its rows cannot be compared",
+            ));
+        }
+        let app = |r: &Rendered| r.header.app.as_ref().map(|a| a.id.clone());
+        if app(was) != app(now) {
+            return Err(no_screen(&match (&app(was), &app(now)) {
+                (_, Some(now)) => format!(
+                    "{now} is in front, and the row was read on {}",
+                    was_app(&app(was))
+                ),
+                (_, None) => format!(
+                    "no app is in front, and the row was read on {}",
+                    was_app(&app(was))
+                ),
+            }));
+        }
+        if was.dialog_in_front() != now.dialog_in_front() {
+            return Err(no_screen(match now.dialog_in_front() {
+                true => "a dialog is in front, which was not there when the row was read",
+                false => "the dialog the row was read in is not in front",
+            }));
+        }
+        let here = was.index_of(row).ok_or_else(|| {
+            no_screen(&format!(
+                "@{row} is not on the screen this session was shown"
+            ))
+        })?;
+        let Some(theirs) = list_above(was, here) else {
+            return Err(no_screen(
+                "the row is not in a list that scrolls, so nothing here can say another row did not become the answer",
+            ));
+        };
+        let list = was.elements[theirs].r#ref;
+        let their_rows = rows_of(was, theirs);
+        let Some(ours) = now
+            .index_of(list)
+            .filter(|&i| now.elements[i].actions.intersects(Actions::SCROLL))
+        else {
+            return Err(no_screen(
+                "the list the row was read in is not on the screen now",
+            ));
+        };
+        let our_rows = rows_of(now, ours);
+        if their_rows.len() != our_rows.len() {
+            return Err(no_screen(&format!(
+                "the list holds {} rows now and held {} when the row was read",
+                our_rows.len(),
+                their_rows.len()
+            )));
+        }
+        let Some(slot) = their_rows.iter().position(|&r| holds(was, here, r)) else {
+            return Err(no_screen("the row is not under the list it was read in"));
+        };
+        if !row_shows_text(was, their_rows[slot]) {
+            return Err(no_screen(
+                "the row shows no text to read, so there was nothing to choose it by",
+            ));
+        }
+        for (n, (&before, &after)) in their_rows.iter().zip(&our_rows).enumerate() {
+            let (read, reads) = (row_reads(was, before), row_reads(now, after));
+            if read != reads {
+                return Err(no_screen(&format!(
+                    "row {} of the list reads {} now and read {} when this session was shown the screen, so the row this step chose may no longer be the answer",
+                    n + 1,
+                    quote(&readable(&reads)),
+                    quote(&readable(&read))
+                )));
+            }
+        }
+        let moved = now
+            .index_of(row)
+            .and_then(|i| our_rows.iter().position(|&r| holds(now, i, r)));
+        if moved != Some(slot) {
+            return Err(no_screen(
+                "the row is no longer in the place the list had it, so this step cannot say it is the row that was read",
+            ));
+        }
+        Ok(())
+    }
+
     /// Finds where a target is on `now`. A ref the screen no longer has fails with the closest current element.
     pub fn resolve(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
         match target {
@@ -804,6 +906,86 @@ fn sheet_buttons(now: &Rendered) -> Option<Vec<String>> {
         .map(|e| now.line(e))
         .collect();
     (!buttons.is_empty()).then_some(buttons)
+}
+
+/// Why a guarded tap stopped before its touch (decision D1323): the reason, and that nothing was sent.
+fn no_screen(why: &str) -> Error {
+    Error::Refused {
+        detail: format!("{why}; nothing was touched"),
+    }
+}
+
+/// The app a screen was on, as a refusal names it.
+fn was_app(app: &Option<String>) -> String {
+    app.clone().unwrap_or_else(|| "its app".to_string())
+}
+
+/// Whether element `i` is `of` or sits under it.
+fn holds(r: &Rendered, i: usize, of: usize) -> bool {
+    std::iter::successors(Some(i), |&j| r.parents[j]).any(|j| j == of)
+}
+
+/// The nearest thing above element `i` that scrolls: the list a row is a row of.
+fn list_above(r: &Rendered, i: usize) -> Option<usize> {
+    std::iter::successors(r.parents[i], |&j| r.parents[j])
+        .find(|&j| r.elements[j].actions.intersects(Actions::SCROLL))
+}
+
+/// The rows of the list at `list`: its own children, in the order the screen shows them.
+fn rows_of(r: &Rendered, list: usize) -> Vec<usize> {
+    (0..r.elements.len())
+        .filter(|&i| r.parents[i] == Some(list))
+        .collect()
+}
+
+/// Element `i` as a person reads it: its role and the text it shows. A password field's text is left out, so a
+/// refusal cannot print one.
+fn reads_as(r: &Rendered, i: usize) -> String {
+    let e = &r.elements[i];
+    let secret = e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD);
+    let text: Vec<&str> = match secret {
+        true => Vec::new(),
+        false => [e.label.as_deref(), e.value.as_deref(), e.hint.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect(),
+    };
+    match text.is_empty() {
+        true => e.role.name().to_string(),
+        false => format!("{} {}", e.role.name(), text.join(" · ")),
+    }
+}
+
+/// Everything one row of a list reads as, its own element first.
+fn row_reads(r: &Rendered, slot: usize) -> Vec<String> {
+    (slot..r.elements.len())
+        .filter(|&i| i == slot || holds(r, i, slot))
+        .map(|i| reads_as(r, i))
+        .collect()
+}
+
+/// Whether the row at `slot` shows any text at all: a row with none is no evidence to have chosen it by.
+fn row_shows_text(r: &Rendered, slot: usize) -> bool {
+    (slot..r.elements.len())
+        .filter(|&i| i == slot || holds(r, i, slot))
+        .any(|i| {
+            let e = &r.elements[i];
+            let secret = e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD);
+            !secret
+                && [e.label.as_deref(), e.value.as_deref(), e.hint.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| !t.trim().is_empty())
+        })
+}
+
+/// A row's facts on one line of a refusal, capped so a long sentence cannot fill a reply.
+fn readable(facts: &[String]) -> String {
+    let all = facts.join(" · ");
+    match all.chars().count() > 140 {
+        true => format!("{}…", all.chars().take(140).collect::<String>()),
+        false => all,
+    }
 }
 
 fn not_found(now: &Rendered, text: &str) -> Error {

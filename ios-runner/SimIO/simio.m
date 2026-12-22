@@ -301,13 +301,17 @@ static NSDictionary *PUAXAttributesOf(id translation, NSString *token, NSArray *
     return [data isKindOfClass:NSDictionary.class] ? data : nil;
 }
 
-static NSDictionary *PUAXAttributes(id translation, NSString *token)
+// 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused, 42 placeholder,
+// 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number, 127 a scroll view's content size.
+// The bundle ID is kept from the application's own element alone, so every element under it is read without it.
+static NSDictionary *PUAXAttributes(id translation, NSString *token, BOOL application)
 {
-    // 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused,
-    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number, 127 a
-    // scroll view's content size.
+    if (application) {
+        return PUAXAttributesOf(translation, token,
+                                @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12, @127]);
+    }
     return PUAXAttributesOf(translation, token,
-                            @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12, @127]);
+                            @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @45, @1, @77, @12, @127]);
 }
 
 static NSString *PUText(id value)
@@ -324,7 +328,7 @@ static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInte
         *cut = YES;
         return;
     }
-    NSDictionary *a = PUAXAttributes(translation, token);
+    NSDictionary *a = PUAXAttributes(translation, token, parent < 0);
     if (!a) return;
     NSMutableDictionary *n = [NSMutableDictionary dictionaryWithCapacity:14];
     n[@"p"] = @(parent);
@@ -390,7 +394,9 @@ static void PUFillBar(NSUInteger bar, NSString *token, NSMutableArray *nodes, NS
     for (CGFloat x = CGRectGetMinX(in) + 10; x < CGRectGetMaxX(in); x += 20) {
         id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
             PUTranslator, hitTest, CGPointMake(x, CGRectGetMidY(in)), 0, token);
-        NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+        // The window and the frame say whether this is a control of the bar to add, and most hits are the bar itself
+        // or a control already added: the rest of the element's attributes are read once, by the walk that adds it.
+        NSDictionary *a = hit ? PUAXAttributesOf(hit, token, @[@12, @21]) : nil;
         if (!a || ![a[@21] respondsToSelector:@selector(rectValue)]) continue;
         CGRect f = [a[@21] rectValue];
         if (![window isEqual:a[@12]]) {
@@ -482,7 +488,7 @@ static NSDictionary *PUBanner(NSDictionary *request)
     if (!front) return @{@"ok": @NO, @"error": @"the Simulator reports no frontmost application"};
     id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
         PUTranslator, hitTest, CGPointMake(x.doubleValue, y.doubleValue), 0, token);
-    NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+    NSDictionary *a = hit ? PUAXAttributesOf(hit, token, @[@25, @21]) : nil;
     if (hit && !a) return @{@"ok": @NO, @"error": @"the element under the point answered no attributes"};
     if (![PUText(a[@25]) isEqual:@"NotificationShortLookView"]) return @{@"ok": @YES, @"covered": @NO};
     if (![a[@21] respondsToSelector:@selector(rectValue)]) {
@@ -510,7 +516,7 @@ static NSDictionary *PUHit(NSDictionary *request)
     if (!front) return @{@"ok": @YES};
     id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
         PUTranslator, hitTest, CGPointMake(x.doubleValue, y.doubleValue), 0, token);
-    NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+    NSDictionary *a = hit ? PUAXAttributesOf(hit, token, @[@21]) : nil;
     if (!a || ![a[@21] respondsToSelector:@selector(rectValue)]) return @{@"ok": @YES};
     CGRect f = [a[@21] rectValue];
     return @{@"ok": @YES, @"frame": @[@(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height)]};

@@ -10,6 +10,12 @@ B), the daemon stopped and started at each switch and the first sample of each b
 reaches both builds alike. DIR/calls.csv holds one row per sample: wall ms (CLI start to exit), the daemon's `ms`,
 `settle_ms`, every phase, and the guest's 1-minute load before the block. A block whose guest load is over 5 at its start or end is
 left out of the table.
+
+`--launch-timing` has each daemon started with `PHONEDRIVER_LAUNCH_TIMING=1`, so a call that had to connect to the device
+(the two "first call of a daemon" ops, and anything after `release`) leaves the parts of that connect in the daemon's log
+and the table gains them under the phases: the agent's start, its jar's push, hello, the video stream and the first
+picture, each in the time of the step that contains it, so no two rows of one connect are added together. A step that did
+not run says so instead of reading 0 ms. A call whose device was already connected has no such line and gets no rows.
 """
 import argparse
 import csv
@@ -26,6 +32,7 @@ from collections import defaultdict
 
 PACKAGE = "dev.phonedriver.testbed"
 BUSY_LOAD = 5.0
+CONNECT_MARK = ": launch timing "
 
 
 def ms_now():
@@ -60,9 +67,13 @@ class Build:
             self.env["PHONEDRIVER_SOCKET"] = rf"\\.\pipe\phonedriver-calls-{name}-{os.getpid()}"
         else:
             self.env["PHONEDRIVER_SOCKET"] = os.path.join(self.home, "s")
+        self.log = os.path.join(self.home, "daemon.log")
+        self.timing = False
 
     def run(self, args, session=None):
         env = dict(self.env, PHONEDRIVER_SESSION=session) if session else self.env
+        if self.timing:
+            env = dict(env, PHONEDRIVER_LAUNCH_TIMING="1")
         t = ms_now()
         r = subprocess.run([self.exe, "--device", f"android:{self.serial}", *args], env=env, capture_output=True, text=True, errors="replace")
         return ms_now() - t, r
@@ -70,6 +81,36 @@ class Build:
     def stop(self):
         subprocess.run([self.exe, "daemon", "stop"], env=self.env, capture_output=True)
         time.sleep(0.5)
+
+    def log_at(self):
+        """Where the daemon's log ends now, so that what this call adds to it can be read back."""
+        try:
+            return os.path.getsize(self.log)
+        except OSError:
+            return 0
+
+    def log_since(self, offset):
+        try:
+            if os.path.getsize(self.log) < offset:
+                offset = 0
+            with open(self.log, encoding="utf-8", errors="replace") as f:
+                f.seek(offset)
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def connect_since(self, offset):
+        """The last connect the daemon wrote about after `offset`, or nothing: `{connect_ms, spans, not_measured}`."""
+        found = {}
+        for line in self.log_since(offset):
+            at = line.find(CONNECT_MARK)
+            if at < 0:
+                continue
+            try:
+                found = json.loads(line[at + len(CONNECT_MARK):])
+            except ValueError:
+                continue
+        return found
 
     def last_trace(self):
         files = glob.glob(os.path.join(self.home, "traces", "*.jsonl"))
@@ -111,6 +152,11 @@ def ops(dev):
     def daemon_down(b, i):
         b.stop()
 
+    def daemon_down_and_cold(b, i):
+        b.stop()
+        dev.adb("shell", f"am force-stop {PACKAGE}")
+        time.sleep(0.5)
+
     launches = {}
     for app, pkg in (("testbed", PACKAGE), ("Settings", "com.android.settings"),
                      ("Contacts", "com.google.android.contacts"), ("Clock", "com.google.android.deskclock")):
@@ -134,6 +180,7 @@ def ops(dev):
         "first call of a session": ("taps", noop, lambda i: q("snapshot"), {"session": True}),
         "first call, daemon cold": ("taps", daemon_down, lambda i: q("snapshot"), {}),
         "launch, first call of a daemon": ("taps", daemon_down, lambda i: q("launch", PACKAGE), {}),
+        "launch, cold, first call of a daemon": (None, daemon_down_and_cold, lambda i: q("launch", PACKAGE), {}),
         "scroll until a text shows": ("list", fresh_list, lambda i: q("scroll", "down", "--until", "Row 40"), {}),
     }
 
@@ -157,8 +204,10 @@ def sample(dev, builds, name, op, runs, blocks, rows, pause):
             for i in range(per + 1):
                 between(b, i)
                 session = f"first-{b.name}-{blk}-{i}-{time.time_ns()}" if kw.get("session") else None
+                at = b.log_at() if b.timing else 0
                 wall, r = b.run(args(i), session)
                 tr = b.last_trace()
+                connect = b.connect_since(at) if b.timing else {}
                 if session:
                     b.run(q("release"), session)
                 if r.returncode != 0:
@@ -169,6 +218,8 @@ def sample(dev, builds, name, op, runs, blocks, rows, pause):
                         "wall_ms": round(wall, 1), "daemon_ms": tr.get("ms"), "settle_ms": tr.get("settle_ms"),
                         "phases": json.dumps(tr.get("phases", {})), "load1": load, "exit": r.returncode,
                         "reply": (r.stdout.splitlines() or [""])[0][:120],
+                        "connect_ms": connect.get("connect_ms"),
+                        "connect_spans": json.dumps(connect.get("spans", [])) if connect else "",
                     })
                 time.sleep(pause)
             end = dev.load()
@@ -181,6 +232,33 @@ def sample(dev, builds, name, op, runs, blocks, rows, pause):
 def pct(v, p):
     v = sorted(v)
     return v[max(0, min(len(v) - 1, math.ceil(p * len(v)) - 1))]
+
+
+def connect_table(rs):
+    """The parts of a connect, from the lines `--launch-timing` had the daemon write: only where a sample has one.
+
+    Each part is inside the part its `within` names, so these rows are a tree and are never added together. A step that
+    did not run is counted, never listed as 0 ms.
+    """
+    whole, took, skipped = [], defaultdict(list), defaultdict(int)
+    for r in rs:
+        if r.get("connect_ms") not in (None, ""):
+            whole.append(float(r["connect_ms"]))
+        for span in json.loads(r.get("connect_spans") or "[]"):
+            if isinstance(span.get("ms"), (int, float)):
+                took[(span.get("within"), span.get("name"))].append(float(span["ms"]))
+            elif span.get("skipped"):
+                skipped[(span.get("name"), span["skipped"])] += 1
+    if not whole:
+        return []
+    out = ["", "connect, from the daemon log (`--launch-timing`): each part sits inside the part it names as `within`", "",
+           "| part | median ms | p90 ms | samples |", "|---|---|---|---|",
+           f"| the whole connect | {statistics.median(whole):.0f} | {pct(whole, .9):.0f} | {len(whole)} |"]
+    for (within, name), v in took.items():
+        out.append(f"| {within} · {name} | {statistics.median(v):.0f} | {pct(v, .9):.0f} | {len(v)} |")
+    for (name, why), count in skipped.items():
+        out.append(f"| {name}, not run | — {why} | | {count} |")
+    return out
 
 
 def table(d):
@@ -212,6 +290,7 @@ def table(d):
             out.append(f"| {k} | {statistics.median(v):.0f} | {pct(v, .9):.0f} |")
         out.append(f"| daemon total | {statistics.median(dms):.0f} | {pct(dms, .9):.0f} |")
         out.append(f"| **whole call** | **{statistics.median(wall):.0f}** | **{pct(wall, .9):.0f}** |")
+        out.extend(connect_table(rs))
     text = "\n".join(out)
     print(text)
     return text
@@ -227,6 +306,7 @@ def main():
     ap.add_argument("--blocks", type=int, default=3)
     ap.add_argument("--pause", type=float, default=0.5)
     ap.add_argument("--only", default="")
+    ap.add_argument("--launch-timing", action="store_true", help="have each daemon write the parts of its connect to its log, and table them")
     ap.add_argument("--table")
     a = ap.parse_args()
     if a.table:
@@ -239,13 +319,16 @@ def main():
     root = tempfile.mkdtemp(prefix="calls-")
     names = a.name or [chr(ord("A") + k) for k in range(len(a.phonedriver))]
     builds = [Build(n, exe, a.serial, root) for n, exe in zip(names, a.phonedriver)]
+    for b in builds:
+        b.timing = a.launch_timing
     only = [s.strip() for s in a.only.split(",") if s.strip()]
     rows = []
     meta = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "serial": a.serial, "runs": a.runs, "blocks": a.blocks,
             "builds": {b.name: b.exe for b in builds},
             "versions": {b.name: subprocess.run([b.exe, "--version"], capture_output=True, text=True).stdout.strip() for b in builds},
             "model": dev.adb("shell", "getprop ro.product.model").strip(),
-            "api": dev.adb("shell", "getprop ro.build.version.sdk").strip()}
+            "api": dev.adb("shell", "getprop ro.build.version.sdk").strip(),
+            "launch_timing": a.launch_timing}
     try:
         for name, op in ops(dev).items():
             if only and not any(o == name or (o.endswith("*") and name.startswith(o[:-1])) for o in only):
@@ -256,7 +339,7 @@ def main():
             b.stop()
         dev.adb("shell", "input keyevent KEYCODE_HOME")
         with open(os.path.join(a.out, "calls.csv"), "w", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=["op", "build", "block", "i", "wall_ms", "daemon_ms", "settle_ms", "phases", "load1", "load_end", "exit", "reply"])
+            w = csv.DictWriter(f, fieldnames=["op", "build", "block", "i", "wall_ms", "daemon_ms", "settle_ms", "phases", "load1", "load_end", "exit", "reply", "connect_ms", "connect_spans"])
             w.writeheader()
             w.writerows(rows)
         json.dump(meta, open(os.path.join(a.out, "meta.json"), "w"), indent=1)

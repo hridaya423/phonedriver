@@ -35,6 +35,7 @@ impl Actor {
             self.live = None;
             self.awake = None;
         }
+        self.shadow.arm();
         self.now()
     }
 
@@ -85,7 +86,7 @@ impl Actor {
     }
 
     pub(super) async fn settle(&mut self, cfg: Config, started: Duration) -> State {
-        self.settle_probing(cfg, started, false, None).await.0
+        self.settle_probing(cfg, started, false, None, None).await.0
     }
 
     /// Where the next step's target is on `tree`, and whether that step could start from this read: the screen is
@@ -114,6 +115,10 @@ impl Actor {
     /// the tree after the settle finds it already read. Two equal reads that both started after the last significant
     /// frame are what `stabilize` would have gathered after the settle.
     ///
+    /// A settle that ends with nothing changed hands over the one read of that unchanged screen it already made, while
+    /// nothing has drawn, changed a window or gone missing since it began (`nothing_since`): a tap that drew nothing
+    /// answered `no change` is read once, before the reply, and not once more after it.
+    ///
     /// With `ready`, the next step's target is looked for in each read, and two reads in a row that find it at the
     /// same bounds, in a tree that did not grow between them, do for it what two equal trees do for a reply
     /// (decision D127):
@@ -127,40 +132,57 @@ impl Actor {
     ///   before it is on the glass. Only this case reads more often than a settle without `ready`: every
     ///   `TREE_STEP` until the target is in the tree, then only when no frame has drawn over it for `READ_LAG`,
     ///   so a page that is sliding in as a whole is not read at all (measured on Settings, API 37 emulator: a read
-    ///   every 100 ms through each transition took 9.6 to 14.0 s of a replay's reads against 2.3 to 5.2 s).
+    ///   every 100 ms through each transition took 9.6 to 14.0 s of a replay's reads against 2.3 to 5.2 s). Once two
+    ///   reads in a row agree on the target and nothing has drawn there since, they are not read again: the settle
+    ///   ends when the target's own quiet comes, whether or not the screen still moves somewhere else.
+    ///
+    /// An opt-in native toggle can answer before quiet when two reads after the first frame agree on
+    /// exactly one checked-state change. Its reply remains unsettled and the next action resolves afresh.
+    ///
     pub(super) async fn settle_probing(
         &mut self,
         cfg: Config,
         started: Duration,
         probe: bool,
         ready: Option<(&mut Session, &crate::wire::Next, bool)>,
-    ) -> (State, Option<Probe>) {
+        early: Option<&super::checked::Native>,
+    ) -> (State, Option<Probe>, bool) {
         let started = self.since_the_touch(started);
         let (mut fed, mut drawn) = (Vec::new(), Vec::new());
-        let out =
-            Box::pin(self.settle_reading(cfg, started, probe, ready, &mut fed, &mut drawn)).await;
+        let (st, seen, stalled) =
+            Box::pin(self.settle_reading(cfg, started, probe, ready, early, &mut fed, &mut drawn))
+                .await;
         if cfg.expect_change.is_some() && self.drawn_ms.is_none() {
             self.drawn_ms = drawn
                 .iter()
                 .map(|(at, _)| at.saturating_sub(started).as_millis() as u32)
                 .max();
         }
-        if let Some(record) = settle_record(&cfg, &out.0, self.now().saturating_sub(started), fed) {
+        let now = self.now();
+        let ended = now.saturating_sub(started);
+        let report = if probe {
+            self.shadow.end(started, now)
+        } else {
+            None
+        };
+        if let Some(record) = settle_record(&cfg, &st, ended, report, fed) {
             self.settles.push(record);
         }
         self.animating = self.motion().map(|m| m.animating()).unwrap_or_default();
-        out
+        (st, seen, stalled)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn settle_reading(
         &mut self,
         cfg: Config,
         started: Duration,
         probe: bool,
         mut ready: Option<(&mut Session, &crate::wire::Next, bool)>,
+        mut early: Option<&super::checked::Native>,
         fed: &mut Vec<Value>,
         drawn: &mut Vec<(Duration, Rect)>,
-    ) -> (State, Option<Probe>) {
+    ) -> (State, Option<Probe>, bool) {
         let mut det = Fed {
             det: Detector::new(cfg, started),
             started,
@@ -194,12 +216,31 @@ impl Actor {
         let mut reads: Vec<Read> = Vec::new();
         let mut inflight: Option<Inflight> = None;
         let mut probed_at = Duration::ZERO;
+        let mut early_from: Option<Duration> = None;
+        let mut early_first: Option<Duration> = None;
+        let mut early_took = 0u8;
+        // The newest read of a screen nothing has said has changed yet. A settle that ends with no change hands it to
+        // the reply while nothing has drawn since it began, in place of a read made after the quiet.
+        let mut kept: Option<(Duration, u64, RawTree)> = None;
         let stream = self.device().ok();
         let mut confirmed: Option<Option<Duration>> = None;
         let mut presented: Option<(u64, Duration)> = None;
         let mut done_at: Option<Duration> = None;
         let mut holding = false;
+        // Whether the next step's target was not on the screen before the action: the one case where the settle may
+        // end on the target's own quiet rather than the whole screen's (decision D127's second case).
+        let arrives = ready.as_ref().is_some_and(|(_, _, arrives)| *arrives);
         loop {
+            if early.is_some()
+                && let Some(last) = det.last_significant()
+            {
+                if unseen.is_empty() && drawn.first().is_some_and(|(t, _)| *t == last) {
+                    early_from = Some(last);
+                } else {
+                    // A window change or a frame that was never seen, or a later repaint: the pair cannot span it.
+                    early = None;
+                }
+            }
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
             // after the 500 ms a first change is waited for, and 3 taps of 10 replied `no change` with the content
@@ -301,6 +342,15 @@ impl Actor {
                         ..
                     }
                 );
+                // A settle that ended with nothing said to have changed: the screen it read is still the screen.
+                let quiet = matches!(
+                    st,
+                    State::Done {
+                        settled: true,
+                        changed: false,
+                        ..
+                    }
+                );
                 // The screen went quiet as a whole. When two reads made since then agree on the next step's target,
                 // that step can start from them, and the reads that wait for every line of the page to agree are
                 // not made: a stopwatch's digits or a ticker keep those from ever agreeing.
@@ -319,19 +369,84 @@ impl Actor {
                             stable: true,
                             ready: true,
                         }),
+                        false,
                     );
                 }
-                if let (Some((at, heard, read)), Some(last)) = (inflight.take(), last)
-                    && at >= last + READ_LAG
-                    && let Ok(tree) = read.await
+                if let Some((at, heard, read)) = inflight.take()
+                    && last.map_or(quiet, |last| at >= last + READ_LAG)
                 {
-                    reads.push(Read { at, heard, tree });
+                    let began = Instant::now();
+                    let left = (started + cfg.timeout).saturating_sub(self.now());
+                    let result = tokio::time::timeout(left, read).await;
+                    self.lap("tail_read", began);
+                    match result {
+                        Err(_) => return (st, None, true),
+                        Ok(Ok(tree)) if quiet => kept = Some((at, heard, tree)),
+                        Ok(Ok(tree)) => reads.push(Read { at, heard, tree }),
+                        Ok(Err(_)) => {}
+                    }
                 }
-                let probed = last.filter(|_| settled).and_then(|l| probe_of(reads, l));
-                return (st, probed);
+                let probed = if settled {
+                    last.and_then(|last| probe_of(reads, last))
+                } else if quiet {
+                    // The settle read this while the screen was quiet and nothing has drawn since it began: it is the
+                    // screen the reply would have read after the quiet, so the reply is not read again for it.
+                    match kept {
+                        Some((at, heard, tree)) if nothing_since(drawn, &unseen, at) => {
+                            Some(Probe {
+                                tree,
+                                at,
+                                heard,
+                                stable: false,
+                                ready: false,
+                            })
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                return (st, probed, false);
+            }
+            // What the screen says about the reads in hand, right now: `None` when a frame, a window change or a lost
+            // frame has drawn over the target since the older of the two reads began (decision D127's second case).
+            let fresh = agreed_over(pair, drawn, &unseen);
+            // The target's own quiet is the last thing D127's second case waits for, and this ends the settle on it: a
+            // screen still moving somewhere else used to have a read in flight at that moment, and the reply waited
+            // for that read. The pair is checked against the screen as it now stands (`fresh`) and not as it stood when
+            // the reads came back, so a draw over the target takes it away exactly as it does when one does; a read in
+            // flight is left to answer for itself, and takes the same check when it comes.
+            if !matches!(st, State::Done { .. })
+                && arrives
+                && inflight.is_none()
+                && let Some(over) = fresh
+                && self.now() >= over + cfg.quiet
+                && let Some(i) = pair.and_then(|(_, b)| reads.iter().rposition(|r| r.at == b.at))
+            {
+                let newest = reads.swap_remove(i);
+                return (
+                    State::Done {
+                        settled: true,
+                        changed: true,
+                        still_changing: None,
+                        elapsed: self.now().saturating_sub(started),
+                    },
+                    Some(Probe {
+                        tree: newest.tree,
+                        at: newest.at,
+                        heard: newest.heard,
+                        stable: true,
+                        ready: true,
+                    }),
+                    false,
+                );
             }
             if let (Some(device), None) = (&device, &inflight) {
                 let now = self.now();
+                // Reads in hand that agree on the target and are waiting only for its own quiet are not read again:
+                // the wake below ends the settle on them, and a read made now answers a question the reply is not
+                // waiting for.
+                let waiting = arrives && fresh.is_some_and(|over| now < over + cfg.quiet);
                 let wanted = match det.last_significant() {
                     Some(last) => {
                         let due = last + READ_LAG;
@@ -342,7 +457,7 @@ impl Actor {
                             _ => false,
                         };
                         (now >= due && reads.iter().filter(|r| r.at >= due).count() < 2)
-                            || (arriving && now >= looked_at + TREE_STEP)
+                            || (arriving && !waiting && now >= looked_at + TREE_STEP)
                     }
                     None => {
                         cfg.expect_change
@@ -351,10 +466,25 @@ impl Actor {
                             && now >= probed_at + FIRST_READ
                     }
                 };
-                let wanted = wanted || (holding && now >= looked_at + TREE_STEP);
+                // The tap's own frame is the cue the pair is read on, without waiting `READ_LAG` for the screen to
+                // stop: the first read begins here and the second as soon as it comes back. A read the ordinary path
+                // wanted at the same moment serves as both, and a settle that already has the pair is never here.
+                let early_due = early.is_some()
+                    && early_from.is_some()
+                    && early_took < 2
+                    && unseen.is_empty()
+                    && !holding
+                    && !self.power_heard;
+                let wanted = wanted || early_due || (holding && now >= looked_at + TREE_STEP);
                 if wanted {
                     let device = device.clone();
                     looked_at = now;
+                    if early_due {
+                        early_took += 1;
+                        if early_took == 1 {
+                            early_first = Some(now);
+                        }
+                    }
                     inflight = Some((
                         now,
                         self.windows_heard,
@@ -378,11 +508,14 @@ impl Actor {
                 holding.then_some(looked_at + TREE_STEP),
                 done_at.map(|at| at + super::pick::WHEEL_REST_WAIT),
             ];
+            // The moment the target's own quiet comes, when the reads in hand are what D127's second case ends on.
+            let quiet_due = fresh.filter(|_| arrives).map(|over| over + cfg.quiet);
             let wake = reads_due
                 .into_iter()
                 .chain(holding_due)
                 .flatten()
                 .filter(|t| *t > now)
+                .chain(quiet_due.filter(|t| *t > now))
                 .chain(det.det.next_deadline())
                 .min()
                 .map(|t| t.saturating_sub(now));
@@ -401,13 +534,15 @@ impl Actor {
                     if let Ok(tree) = read {
                         if det.last_significant().is_none() {
                             probed_at = self.now();
-                            // A first call (a launch right after connecting) has no screen to compare against, and
-                            // a polled device has no frames, so the read itself is the change.
+                            // A first call (a launch right after connecting) has no screen to compare against, and a
+                            // polled device has no frames, so the read itself is the change.
                             if self.shown().is_none_or(|shown| shown != tree) {
                                 det.feed(Input::WindowChanged, probed_at);
+                            } else {
+                                kept = Some((at, heard, tree));
                             }
                         } else {
-                            if let Some((s, next, arrives)) = &mut ready {
+                            if let Some((s, next, _)) = &mut ready {
                                 let before = found.take();
                                 let place = self.place(s, next, &tree);
                                 placed = place.map(|(bounds, _)| bounds);
@@ -419,10 +554,18 @@ impl Actor {
                                 pair = before
                                     .zip(found)
                                     .filter(|(a, b)| a.bounds == b.bounds && a.nodes == b.nodes);
-                                if *arrives
-                                    && let Some((a, b)) = pair
-                                    && let Some(over) = drawn_over(drawn, &unseen, b.bounds)
-                                    && a.at >= over + READ_LAG
+                                if self.shadow.full() {
+                                    let done = self.now();
+                                    self.shadow.read(
+                                        at,
+                                        done,
+                                        found.is_some(),
+                                        heard != self.windows_heard,
+                                        drawn.as_slice(),
+                                    );
+                                }
+                                if arrives
+                                    && let Some(over) = agreed_over(pair, drawn, &unseen)
                                     && self.now() >= over + cfg.quiet
                                 {
                                     let st = State::Done {
@@ -440,7 +583,51 @@ impl Actor {
                                             stable: true,
                                             ready: true,
                                         }),
+                                        false,
                                     );
+                                }
+                            }
+                            // The pair the early reply is read from: two reads after the first frame, in a row and of
+                            // one screen (D1342). The attempt is spent here whether or not the pair holds, so a
+                            // mismatch is never read again for and the anti-rollback check is never made on a pair
+                            // that disagrees.
+                            if early_took == 2 && let Some(control) = early.take() {
+                                let agrees = reads.last().is_some_and(|r| {
+                                    Some(r.at) == early_first
+                                        && r.heard == heard
+                                        && r.tree == tree
+                                });
+                                if agrees {
+                                    if let Some(sig) = self.signal_now() {
+                                        let t = self.now();
+                                        if let Some(input) = self.absorb(sig, t) {
+                                            det.feed(input, t);
+                                            note(drawn, &mut unseen, input, t, floor);
+                                        }
+                                        if std::mem::take(&mut self.frames_missed) {
+                                            unseen.push(t);
+                                        }
+                                    } else if unseen.is_empty()
+                                        && self.live.is_some()
+                                        && !self.power_heard
+                                        && heard == self.windows_heard
+                                        && self.now() < started + cfg.timeout
+                                        && early_from.is_some_and(|frame| self.now() < frame + cfg.quiet)
+                                        && self.front_seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+                                            .and_then(|seen| seen.held(heard))
+                                            .is_some_and(|prior| one_control_only(prior, &tree, control))
+                                    {
+                                        return (
+                                            State::Done {
+                                                settled: false,
+                                                changed: true,
+                                                still_changing: None,
+                                                elapsed: self.now().saturating_sub(started),
+                                            },
+                                            Some(Probe { tree, at, heard, stable: true, ready: false }),
+                                            false,
+                                        );
+                                    }
                                 }
                             }
                             reads.push(Read { at, heard, tree });
@@ -886,8 +1073,82 @@ fn drawn_over(drawn: &[(Duration, Rect)], unseen: &[Duration], place: Rect) -> O
     Some(unseen.iter().copied().fold(seen, Duration::max))
 }
 
-/// How a settle that ended was set and what it was fed, for the trace (`--trace-full`).
-fn settle_record(cfg: &Config, out: &State, ended: Duration, fed: Vec<Value>) -> Option<Value> {
+/// The last frame drawn over the target of two reads that agree on it, or one that may have, and only while both
+/// reads began `READ_LAG` after it: nothing has drawn there since, so the two still say where the target is. `None`
+/// when the pair no longer holds, which is what a draw over the target does to it (decision D127's second case).
+fn agreed_over(
+    pair: Option<(Found, Found)>,
+    drawn: &[(Duration, Rect)],
+    unseen: &[Duration],
+) -> Option<Duration> {
+    let (a, b) = pair?;
+    let over = drawn_over(drawn, unseen, b.bounds)?;
+    (a.at >= over + READ_LAG).then_some(over)
+}
+
+/// Whether nothing has drawn, no window changed and no frame went missing since the read at `at` began: the tree it
+/// brought is the screen as it is now, and answers for the reply the way a read made after the quiet would. A frame
+/// below `first_change_area` is not kept, as it is not for any other look at what drew (`note`).
+fn nothing_since(drawn: &[(Duration, Rect)], unseen: &[Duration], at: Duration) -> bool {
+    drawn.iter().all(|(t, _)| *t <= at) && unseen.iter().all(|t| *t <= at)
+}
+
+pub(super) fn early_asked() -> bool {
+    std::env::var("PHONEDRIVER_EARLY_SETTLE").is_ok_and(|asked| asked == "1")
+}
+
+fn one_control_only(a: &RawTree, b: &RawTree, control: &super::checked::Native) -> bool {
+    if a.windows.is_empty()
+        || a.windows != b.windows
+        || a.status_bar != b.status_bar
+        || a.outside != b.outside
+        || a.nodes.len() != b.nodes.len()
+        || a.cut
+        || a.unread.is_some()
+        || a.screen_off
+        || b.cut
+        || b.unread.is_some()
+        || b.screen_off
+        || a.loading()
+        || b.loading()
+        || a.web_view_pending()
+        || b.web_view_pending()
+    {
+        return false;
+    }
+    let mut changed = 0;
+    for (was, now) in a.nodes.iter().zip(&b.nodes) {
+        if was == now {
+            continue;
+        }
+        let mut same = now.clone();
+        same.flags = was.flags;
+        same.value.clone_from(&was.value);
+        if !matches!(was.role, Role::Switch | Role::Checkbox)
+            || was.source_id.as_deref() != Some(control.source())
+            || was.window != control.window()
+            || now.flags.contains(NodeFlags::CHECKED) != control.wanted()
+            || !was
+                .flags
+                .contains(NodeFlags::CHECKABLE | NodeFlags::ENABLED)
+            || (was.flags ^ now.flags) != NodeFlags::CHECKED
+            || same != *was
+        {
+            return false;
+        }
+        changed += 1;
+    }
+    changed == 1
+}
+
+/// How a settle that ended was set and what it was fed, plus what its shadow found, for the trace (`--trace-full`).
+fn settle_record(
+    cfg: &Config,
+    out: &State,
+    ended: Duration,
+    report: Option<shadow::Report>,
+    fed: Vec<Value>,
+) -> Option<Value> {
     let State::Done {
         settled,
         changed,
@@ -898,12 +1159,16 @@ fn settle_record(cfg: &Config, out: &State, ended: Duration, fed: Vec<Value>) ->
         return None;
     };
     let ms = |d: Duration| (d.as_micros() as f64 / 100.0).round() / 10.0;
-    Some(json!({
+    let mut record = json!({
         "expect_ms": cfg.expect_change.map(ms), "quiet_ms": ms(cfg.quiet), "timeout_ms": ms(cfg.timeout),
         "first_area": cfg.first_change_area, "significant_area": cfg.significant_area,
         "settled": settled, "changed": changed, "settle_ms": ms(elapsed),
         "ended_ms": ms(ended), "fed": fed,
-    }))
+    });
+    if let Some(report) = report {
+        report.write_into(&mut record, ms);
+    }
+    Some(record)
 }
 
 /// The settle's detector and what it was fed, as times since the action began and changed areas (`"window"` for a

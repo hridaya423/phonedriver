@@ -19,7 +19,7 @@ use crate::files::Shelf;
 use crate::geometry::{Point, Rect, Size};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
-use crate::raw::RawTree;
+use crate::raw::{RawNode, RawTree};
 use crate::settings::{SettingOp, SettingReply, SettingsIndex};
 
 /// One input the fake received, in order.
@@ -28,6 +28,8 @@ pub enum Call {
     ProfileNew(Vec<AppId>),
     ProfileRemove,
     Gesture(Gesture),
+    /// The platform's own long click on a node of this app, by the identity the node was read with (decision D1328).
+    LongClick(AppId, String),
     Key(Key),
     Button(Button),
     OpenUrl(Url, Option<AppId>),
@@ -1425,6 +1427,12 @@ impl DeviceInput for FakeDevice {
         self.scrolls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.gesture(g).await
+    }
+    async fn long_click(&self, app: &AppId, target: &RawNode) -> Result<()> {
+        self.record(Call::LongClick(
+            app.clone(),
+            target.source_id.clone().unwrap_or_default(),
+        ))
     }
     async fn key(&self, k: Key) -> Result<()> {
         if k == Key::Enter {

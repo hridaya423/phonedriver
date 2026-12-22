@@ -11,7 +11,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Random;
@@ -173,8 +172,15 @@ final class Buggy {
                 }
             } else {
                 code = String.valueOf(1000000 + new Random().nextInt(9000000));
-                try (FileWriter w = new FileWriter(f)) {
-                    w.write(code + "\n");
+                File tmp = new File(a.getFilesDir(), "relay_code.tmp");
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                    out.write((code + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.flush();
+                    out.getFD().sync();
+                }
+                if (!tmp.renameTo(f)) {
+                    tmp.delete();
+                    throw new IllegalStateException("cannot publish " + f);
                 }
             }
         } catch (IOException e) {

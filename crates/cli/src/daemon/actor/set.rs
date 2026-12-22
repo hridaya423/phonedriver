@@ -14,6 +14,13 @@ const SLIDE_MAX: f32 = 200.0;
 
 const LEFT_SHOWN: usize = 5;
 
+/// Whether a `set` of more than one field may prove each native control's new state from its own fresh reads, instead
+/// of settling after every tap and then reading the state back: an experiment, off unless the environment asks for it
+/// with `PHONEDRIVER_SET_EARLY_TOGGLES=1`. Off, every reply is the one `set` gave before it existed.
+fn proving_toggles() -> bool {
+    std::env::var("PHONEDRIVER_SET_EARLY_TOGGLES").is_ok_and(|asked| asked != "0")
+}
+
 pub fn refusal(fields: &[SetField], persona: Option<&str>) -> Option<String> {
     if let Some(name) = persona.filter(|name| personas::get(name).is_none()) {
         return Some(unknown_persona(name));
@@ -158,7 +165,12 @@ fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
-type Done = (FieldResult, Option<ActionResult>, Option<Ref>);
+type Done = (
+    FieldResult,
+    Option<ActionResult>,
+    Option<Ref>,
+    Option<Rendered>,
+);
 
 enum Way {
     Text(Element),
@@ -262,6 +274,36 @@ fn goal(text: &str) -> Option<Goal> {
     }
 }
 
+/// What a dropdown or picker shows on an observation already in hand. React Native's Picker is a new element with a
+/// new ref after an option is chosen, the same Spinner at the same place (0.88 on API 37), so an element that left the
+/// screen is looked for by that place, then by the field's own name.
+fn read_back_on(
+    s: &Session,
+    f: &SetField,
+    e: &Element,
+    now: &Rendered,
+) -> Result<Option<String>, Error> {
+    let same = |n: &Element| n.role == e.role && n.bounds == e.bounds;
+    let i = match now.index_of(e.r#ref).or_else(|| {
+        let mut alike = (0..now.elements.len()).filter(|&j| same(&now.elements[j]));
+        alike.next().filter(|_| alike.next().is_none())
+    }) {
+        Some(i) => i,
+        None => match s.resolve_read(&f.field, now).ok().and_then(|r| r.element) {
+            Some(found) => {
+                let found = field_of(now, found);
+                now.index_of(found.r#ref).ok_or_else(unreachable_state)?
+            }
+            None => return Ok(None),
+        },
+    };
+    let asked = match &f.field {
+        Target::Text { text, .. } => Some(text.as_str()),
+        _ => None,
+    };
+    Ok(check::read(now, i, asked).ok().and_then(|r| r.value))
+}
+
 impl Actor {
     pub(super) async fn set(
         &mut self,
@@ -271,6 +313,7 @@ impl Actor {
         persona: Option<String>,
     ) -> Result<ActionResult, Error> {
         let baseline = s.last.clone();
+        let mut seen: Option<Rendered> = None;
         let (fields, called, left) = match persona.as_deref() {
             Some(wanted) => {
                 let persona = personas::get(wanted).ok_or_else(|| Error::Refused {
@@ -279,6 +322,7 @@ impl Actor {
                 let now = self.set_read(s).await?;
                 let (plan, left) = persona_plan(s, &now, persona, fields)?;
                 let (fields, called): (Vec<SetField>, Vec<String>) = plan.into_iter().unzip();
+                seen = Some(now);
                 (fields, called, left)
             }
             None => {
@@ -291,13 +335,20 @@ impl Actor {
         let mut set_refs = Vec::new();
         let mut stopped = None;
         let mut orders = Standing::of(&p, false, None)?;
+        // A tap whose effect a field reads for itself is sent without a settle, and the screen and settle the reply
+        // is made from are read once at the end, where that tap began: a `set` of several fields pays for one settle
+        // and not one each.
+        let settled_before = self.unobserved;
+        let prove = fields.len() > 1 && proving_toggles();
         for (i, f) in fields.iter().enumerate() {
             let attempt = match self.may_go_on() {
-                Ok(()) => Box::pin(self.set_field(s, &p, f, called[i].clone())).await,
+                Ok(()) => {
+                    Box::pin(self.set_field(s, &p, f, called[i].clone(), seen.take(), prove)).await
+                }
                 Err(e) => Err(e),
             };
             match attempt {
-                Ok((mut field, acted, at)) => {
+                Ok((mut field, acted, at, ended)) => {
                     set_refs.extend(at);
                     let toggled = acted.is_some() && matches!(f.value.as_str(), "on" | "off");
                     if let Some(acted) = acted {
@@ -317,6 +368,7 @@ impl Actor {
                         break;
                     }
                     if !orders.orders.is_empty() && self.stuck.is_none() {
+                        seen = None;
                         orders.next = fields.get(i + 1).map(|f| f.field.clone());
                         match self.between_fields(s, &orders, toggled).await {
                             Ok((dismissed, acted)) => {
@@ -341,6 +393,8 @@ impl Actor {
                                 break;
                             }
                         }
+                    } else {
+                        seen = ended;
                     }
                     done.push(field);
                 }
@@ -367,6 +421,29 @@ impl Actor {
                     break;
                 }
             }
+        }
+        // The one settle of a `set` that proved its fields: it starts where the last tap sent without one did, so the
+        // reply's screen is read after that input as any tap's is, and the diff is the whole set's (D640, D127). An app
+        // that stopped answering is not read again (D682).
+        if self.stuck.is_none()
+            && let Some(started) = self
+                .unobserved
+                .filter(|started| Some(*started) != settled_before)
+        {
+            let mut cfg = Config::action();
+            if let Some(t) = p.timeout_ms {
+                cfg.timeout = Duration::from_millis(t);
+            }
+            if let Some(t) = p.expect_change_ms {
+                cfg.expect_change = Some(Duration::from_millis(t));
+            } else if self.cold_until.is_some_and(|t| self.now() < t) {
+                cfg.expect_change = Some(COLD_CHANGE_WAIT);
+            }
+            let t = Instant::now();
+            last = Some(
+                Box::pin(self.finish(s, true, cfg, started, String::new(), None, None)).await?,
+            );
+            self.lap("settle_once", t);
         }
         let touched = last.is_some();
         let mut result = self
@@ -417,11 +494,24 @@ impl Actor {
         p: &ActParams,
         f: &SetField,
         label: String,
+        seen: Option<Rendered>,
+        prove: bool,
     ) -> Result<Done, Error> {
         let mut cfg = Config::action();
         if let Some(t) = p.timeout_ms {
             cfg.timeout = Duration::from_millis(t);
         }
+        // How long a first change is waited for, as `act_once` sets it for this action: the caller's own window, a
+        // wider one right after an app started, or the settle's (D258, D319).
+        let first_change = p
+            .expect_change_ms
+            .map(Duration::from_millis)
+            .or_else(|| {
+                self.cold_until
+                    .filter(|t| self.now() < *t)
+                    .map(|_| COLD_CHANGE_WAIT)
+            })
+            .unwrap_or_else(|| Config::action().expect_change.unwrap_or_default());
         let sub = |action: Action| ActParams {
             drawn: false,
             action,
@@ -435,8 +525,12 @@ impl Actor {
             on: None,
             next: None,
             expect: Vec::new(),
+            until_checked: None,
         };
-        let now = self.set_read(s).await?;
+        let now = match seen.filter(|_| self.stuck.is_none()) {
+            Some(now) => now,
+            None => self.set_read(s).await?,
+        };
         let found = match s.resolve_read(&f.field, &now) {
             Err(Error::Ambiguous { .. }) => s.resolve_field(&f.field, &now),
             other => other,
@@ -472,17 +566,26 @@ impl Actor {
         } else {
             label
         };
-        match self.way(s, &now, element, &f.value, &label)? {
+        let (field, acted, at, ended) = match self.way(s, &now, element, &f.value, &label)? {
             Way::Text(field) => {
                 let target = Target::Ref { r#ref: field.r#ref };
                 Box::pin(self.set_text(s, f, &label, Some(field), &target, sub)).await
             }
-            Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
+            Way::Toggle(e) => {
+                Box::pin(self.set_toggle(s, &now, f, &label, e, sub, prove, first_change)).await
+            }
             Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, sub)).await,
             Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, sub)).await,
-            Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, sub)).await,
-            Way::Picker(e, want) => Box::pin(self.set_picker(s, f, &label, e, want, sub)).await,
-        }
+            Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, &now, sub)).await,
+            Way::Picker(e, want) => {
+                Box::pin(self.set_picker(s, f, &label, e, want, &now, sub)).await
+            }
+        }?;
+        let ended = match acted.is_none() {
+            true => Some(now),
+            false => ended,
+        };
+        Ok((field, acted, at, ended))
     }
 
     fn way(
@@ -558,7 +661,7 @@ impl Actor {
                 already: true,
                 dismissed: Vec::new(),
             };
-            return Ok((result, None, field.map(|e| e.r#ref)));
+            return Ok((result, None, field.map(|e| e.r#ref), None));
         }
         let typed = Box::pin(self.act_now(
             s,
@@ -602,16 +705,20 @@ impl Actor {
             dismissed: Vec::new(),
         };
         let at = field.map(|e| e.r#ref).or(typed.typed_into.map(|(r, _)| r));
-        Ok((result, Some(typed), at))
+        Ok((result, Some(typed), at, None))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn set_toggle(
         &mut self,
         s: &mut Session,
+        seen: &Rendered,
         f: &SetField,
         label: &str,
         e: Element,
         sub: impl Fn(Action) -> ActParams,
+        prove: bool,
+        first_change: Duration,
     ) -> Result<Done, Error> {
         let want = match f.value.as_str() {
             "on" => true,
@@ -633,7 +740,7 @@ impl Actor {
                 already: true,
                 dismissed: Vec::new(),
             };
-            return Ok((result, None, Some(e.r#ref)));
+            return Ok((result, None, Some(e.r#ref), None));
         }
         if e.role == Role::Radio && !want {
             return Err(Error::NotSet {
@@ -642,20 +749,39 @@ impl Actor {
                 ),
             });
         }
-        let tapped = Box::pin(self.act_now(
-            s,
-            sub(Action::Tap {
+        // The state this one tap should give the control, taken from the screen it is aimed on: a named switch, check
+        // box or unchecked radio in the app's own tree, which keeps its place (D379).
+        let press = Press::of(Some(seen), Some(&e), 1, false, true);
+        let proving = prove && press.is_some();
+        let tap = |settle: bool| {
+            let mut tapped = sub(Action::Tap {
                 target: Target::Ref { r#ref: e.r#ref },
                 count: None,
                 long: None,
                 select: None,
-            }),
-        ))
-        .await?;
-        let now = self.set_read(s).await?;
-        let on = now
-            .index_of(e.r#ref)
-            .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
+            });
+            tapped.settle = settle;
+            tapped
+        };
+        let tapped = Box::pin(self.act_now(s, tap(!proving))).await?;
+        // What the tap gave the control, read from the screen the tap left: two fresh reads that still hold the
+        // control in that state where `set` proves each field for itself. The read-back below says what the screen
+        // holds when those reads cannot, and is the read-back every `set` made before this path existed: a state that
+        // went back after it showed is still caught by it.
+        let proved = match &press {
+            Some(press) if proving => Box::pin(self.proven_toggle(s, press, first_change)).await?,
+            _ => None,
+        };
+        let (on, now) = match proved {
+            Some(now) => (Some(want), Some(now)),
+            None => {
+                let now = self.set_read(s).await?;
+                let on = now
+                    .index_of(e.r#ref)
+                    .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
+                (on, Some(now))
+            }
+        };
         if on != Some(want) {
             let detail = match on {
                 Some(on) => format!("{label} still shows {} after it was tapped", on_off(on)),
@@ -669,7 +795,71 @@ impl Actor {
             already: false,
             dismissed: Vec::new(),
         };
-        Ok((result, Some(tapped), Some(e.r#ref)))
+        // A screen read to prove a state is the screen the tap left, and may still be mid-change: the field after this
+        // one takes its own read, as it does when it cannot resolve the next target on the screen a write left.
+        let ended = match proving {
+            true => None,
+            false => now,
+        };
+        Ok((result, Some(tapped), Some(e.r#ref), ended))
+    }
+
+    /// The screen that proves a tap on a native control gave it the state it was for: two reads in a row, `TREE_STEP`
+    /// apart, that still hold the same control, in the same place, in that state.
+    ///
+    /// `None` when the screen cannot say — the control left the screen or moved, an element the app recycled took its
+    /// ref, a dialog that was not there before came up, the state went back, or it had not shown by `CONFIRM_WAIT` —
+    /// and the ordinary read-back then says what the screen holds. Nothing is read from here that is taken for a
+    /// confirmation, nothing is sent from here, and no input is ever sent twice: a tap that shows nothing is a tap
+    /// that changed nothing as far as this reply goes.
+    async fn proven_toggle(
+        &mut self,
+        s: &mut Session,
+        press: &Press,
+        first_change: Duration,
+    ) -> Result<Option<Rendered>, Error> {
+        let started = Instant::now();
+        let mut agreed = false;
+        let mut stopped_answering = None;
+        // An app that stops answering while its screen is read is not read: a read of it does not return (D682).
+        let mut hung = Box::pin(self.until_unanswering(self.working_on.as_deref()));
+        let proved = loop {
+            self.may_go_on()?;
+            let now = tokio::select! {
+                biased;
+                heard = &mut hung => {
+                    stopped_answering = Some(heard);
+                    break None;
+                }
+                read = self.set_read(s) => read?,
+            };
+            match press.witnessed(&now) {
+                Some(true) if agreed => break Some(now),
+                Some(true) => agreed = true,
+                // The state the tap was for has not shown yet: the tap is given the window a settle gives a first
+                // change, and the read after this one may hold it.
+                Some(false) if started.elapsed() < first_change => agreed = false,
+                _ => break None,
+            }
+            // The cap is the caller's own first-change window when it is wider than a tap's, so a `set` given more
+            // time for a slow screen is not refused where a settle would have waited (D319).
+            if started.elapsed() >= CONFIRM_WAIT.max(first_change) {
+                break None;
+            }
+            tokio::time::sleep(TREE_STEP).await;
+        };
+        let Some((app, what)) = stopped_answering else {
+            return Ok(proved);
+        };
+        s.unsure = true;
+        let heard = Crashed {
+            app,
+            what,
+            not_responding: true,
+            earlier: false,
+        };
+        self.stuck = Some(heard.clone());
+        Err(faults::left_unread(&heard))
     }
 
     async fn set_slider(
@@ -708,10 +898,11 @@ impl Actor {
                 already: true,
                 dismissed: Vec::new(),
             };
-            return Ok((result, None, Some(e.r#ref)));
+            return Ok((result, None, Some(e.r#ref), None));
         }
         let mut probed = None;
         let mut shown = shown;
+        let mut end: Option<Rendered> = None;
         // Flutter's slider is a node the size of its thumb, at the thumb (Flutter 3.50 on API 37), so its track is
         // measured by one drag of the thumb: how far the thumb went for how much its share changed.
         let track = if percent && e.bounds.w < 2.0 * e.bounds.h {
@@ -755,10 +946,11 @@ impl Actor {
                     already: false,
                     dismissed: Vec::new(),
                 };
-                return Ok((result, Some(moved), Some(e.r#ref)));
+                return Ok((result, Some(moved), Some(e.r#ref), Some(now)));
             }
             shown = after;
             probed = Some(moved);
+            end = Some(now);
             Rect {
                 x: thumb.center().x - after * per - e.bounds.w / 2.0,
                 y: e.bounds.y,
@@ -782,7 +974,11 @@ impl Actor {
             left + width / 2.0
         };
         let mut last: Option<ActionResult> = probed;
-        let slide = async |this: &mut Actor, s: &mut Session, to: f32, at: &mut f32| {
+        let slide = async |this: &mut Actor,
+                           s: &mut Session,
+                           to: f32,
+                           at: &mut f32,
+                           end: &mut Option<Rendered>| {
             let path = eased(Point { x: *at, y }, Point { x: to, y });
             let moved = Box::pin(this.act_now(
                 s,
@@ -801,6 +997,7 @@ impl Actor {
                     if read.1 {
                         *at = place(read.0);
                     }
+                    *end = Some(now);
                     Ok((moved, read))
                 }
                 None => Err(Error::NotSet {
@@ -812,8 +1009,9 @@ impl Actor {
             Goal::Share(p) => (place(p), None),
             Goal::Number(n) if percent => (place(n), None),
             Goal::Number(n) => {
-                let (_, (low, _)) = slide(self, s, left + 1.0, &mut at).await?;
-                let (moved, (high, _)) = slide(self, s, left + width - 1.0, &mut at).await?;
+                let (_, (low, _)) = slide(self, s, left + 1.0, &mut at, &mut end).await?;
+                let (moved, (high, _)) =
+                    slide(self, s, left + width - 1.0, &mut at, &mut end).await?;
                 last = Some(moved);
                 if high <= low || n < low - 0.5 || n > high + 0.5 {
                     return Err(Error::NotSet {
@@ -856,12 +1054,12 @@ impl Actor {
             if short != 0.0 && short.abs() < DEAD_ZONE {
                 let back =
                     (at - 2.0 * DEAD_ZONE * short.signum()).clamp(left + 1.0, left + width - 1.0);
-                let (_, read) = slide(self, s, back, &mut at).await?;
+                let (_, read) = slide(self, s, back, &mut at, &mut end).await?;
                 got = read;
                 to_now = toward(at, want - got.0, gain, zone).clamp(left + 1.0, left + width - 1.0);
             }
             let (from, before) = (at, got.0);
-            let (moved, read) = slide(self, s, to_now, &mut at).await?;
+            let (moved, read) = slide(self, s, to_now, &mut at, &mut end).await?;
             last = Some(moved);
             got = read;
             if matches!(goal, Goal::Share(_)) && !got.1 {
@@ -874,10 +1072,11 @@ impl Actor {
             if close(got) && (met(got.0, got.1) || tries >= 3) {
                 tokio::time::sleep(WHEEL_STOP_WAIT).await;
                 let now = self.set_read(s).await?;
-                match now
+                let again = now
                     .index_of(e.r#ref)
-                    .and_then(|i| reading(&now.elements[i]))
-                {
+                    .and_then(|i| reading(&now.elements[i]));
+                end = Some(now);
+                match again {
                     Some(again) if !close(again) => {
                         got = again;
                         if again.1 {
@@ -930,7 +1129,7 @@ impl Actor {
             already: false,
             dismissed: Vec::new(),
         };
-        Ok((result, last, Some(e.r#ref)))
+        Ok((result, last, Some(e.r#ref), end))
     }
 
     async fn set_choose(
@@ -965,7 +1164,7 @@ impl Actor {
                 already: true,
                 dismissed: Vec::new(),
             };
-            return Ok((result, None, Some(e.r#ref)));
+            return Ok((result, None, Some(e.r#ref), None));
         }
         if !want {
             return Err(Error::NotSet {
@@ -1005,7 +1204,7 @@ impl Actor {
             already: false,
             dismissed: Vec::new(),
         };
-        Ok((result, Some(tapped), Some(e.r#ref)))
+        Ok((result, Some(tapped), Some(e.r#ref), Some(now)))
     }
 
     async fn read_back(
@@ -1013,29 +1212,10 @@ impl Actor {
         s: &mut Session,
         f: &SetField,
         e: &Element,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<(Option<String>, Rendered), Error> {
         let now = self.set_read(s).await?;
-        // React Native's Picker is a new element with a new ref after an option is chosen, the same Spinner at the same
-        // place (0.88 on API 37).
-        let same = |n: &Element| n.role == e.role && n.bounds == e.bounds;
-        let i = match now.index_of(e.r#ref).or_else(|| {
-            let mut alike = (0..now.elements.len()).filter(|&j| same(&now.elements[j]));
-            alike.next().filter(|_| alike.next().is_none())
-        }) {
-            Some(i) => i,
-            None => match s.resolve_read(&f.field, &now).ok().and_then(|r| r.element) {
-                Some(found) => {
-                    let found = field_of(&now, found);
-                    now.index_of(found.r#ref).ok_or_else(unreachable_state)?
-                }
-                None => return Ok(None),
-            },
-        };
-        let asked = match &f.field {
-            Target::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        };
-        Ok(check::read(&now, i, asked).ok().and_then(|r| r.value))
+        let held = read_back_on(s, f, e, &now)?;
+        Ok((held, now))
     }
 
     async fn set_dropdown(
@@ -1044,9 +1224,10 @@ impl Actor {
         f: &SetField,
         label: &str,
         e: Element,
+        seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
-        let held = self.read_back(s, f, &e).await?;
+        let held = read_back_on(s, f, &e, seen)?;
         let same = |shown: &str| {
             check::Reading {
                 name: String::new(),
@@ -1063,7 +1244,7 @@ impl Actor {
                 already: true,
                 dismissed: Vec::new(),
             };
-            return Ok((result, None, Some(e.r#ref)));
+            return Ok((result, None, Some(e.r#ref), None));
         }
         let tap = |r: Ref| {
             sub(Action::Tap {
@@ -1086,7 +1267,8 @@ impl Actor {
             .element
             .ok_or_else(unreachable_state)?;
         let chosen = Box::pin(self.act_now(s, tap(option.r#ref))).await?;
-        match self.read_back(s, f, &e).await? {
+        let (held, now) = self.read_back(s, f, &e).await?;
+        match held {
             Some(shown) if same(&shown) => {
                 let result = FieldResult {
                     field: label.to_string(),
@@ -1094,7 +1276,7 @@ impl Actor {
                     already: false,
                     dismissed: Vec::new(),
                 };
-                Ok((result, Some(chosen), Some(e.r#ref)))
+                Ok((result, Some(chosen), Some(e.r#ref), Some(now)))
             }
             Some(shown) => Err(Error::NotSet {
                 detail: format!(
@@ -1119,15 +1301,15 @@ impl Actor {
         label: &str,
         e: Element,
         want: Want,
+        seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
         let names = self.device()?.calendar_names(None).await.ok().flatten();
-        let mut held = self.read_back(s, f, &e).await?;
+        let mut held = read_back_on(s, f, &e, seen)?;
         if held.is_none()
             && let Some(names) = names.as_ref()
         {
-            let now = self.set_read(s).await?;
-            held = wheels_show(&now, e.bounds, names);
+            held = wheels_show(seen, e.bounds, names);
         }
         if let Some(shown) = held
             .as_deref()
@@ -1139,7 +1321,7 @@ impl Actor {
                 already: true,
                 dismissed: Vec::new(),
             };
-            return Ok((result, None, Some(e.r#ref)));
+            return Ok((result, None, Some(e.r#ref), None));
         }
         let picked = Box::pin(self.act_now(
             s,
@@ -1151,7 +1333,7 @@ impl Actor {
             }),
         ))
         .await?;
-        let after = self.read_back(s, f, &e).await?;
+        let (after, now) = self.read_back(s, f, &e).await?;
         if let Some(shown) = after
             .as_deref()
             .filter(|shown| picker_shows(want, shown, names.as_ref()) == Some(false))
@@ -1169,7 +1351,7 @@ impl Actor {
             already: false,
             dismissed: Vec::new(),
         };
-        Ok((result, Some(picked), Some(e.r#ref)))
+        Ok((result, Some(picked), Some(e.r#ref), Some(now)))
     }
 }
 

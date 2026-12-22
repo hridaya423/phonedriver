@@ -15,6 +15,8 @@ mod app_scope;
 mod assert;
 #[path = "camera.rs"]
 mod camera;
+#[path = "checked_tap.rs"]
+mod checked_tap;
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "cli.rs"]
@@ -166,6 +168,8 @@ mod teach;
 mod trace;
 #[path = "tree_reads.rs"]
 mod tree_reads;
+#[path = "wait.rs"]
+mod wait;
 #[path = "watch.rs"]
 mod watch;
 #[path = "why.rs"]

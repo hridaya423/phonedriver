@@ -18,7 +18,7 @@ import android.widget.LinearLayout;
 
 public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final String[] TABS = {
-        "taps", "text", "list", "gestures", "busy", "secure", "dialogs", "web", "settle", "wait", "compose", "checkout", "form", "signup", "shop", "relay", "relaylog", "drain", "loop", "carousel", "shimmer", "l10n", "draft", "register", "drawn", "faint"
+        "taps", "text", "list", "gestures", "busy", "secure", "dialogs", "web", "settle", "wait", "compose", "checkout", "form", "signup", "shop", "relay", "relaylog", "drain", "loop", "carousel", "shimmer", "l10n", "draft", "register", "drawn", "faint", "hold", "departures", "until"
     };
 
     private FrameLayout content;
@@ -287,6 +287,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "register": screen = Register.screen(this); break;
             case "drawn": screen = Drawn.screen(this); break;
             case "faint": screen = Drawn.faint(this); break;
+            case "departures": screen = Departures.screen(this, getIntent()); break;
+            case "hold": screen = Hold.screen(this); break;
             case "shop": screen = Buggy.shop(this); break;
             case "feedback": screen = Buggy.feedback(this); break;
             case "hang": screen = Buggy.hang(this); break;
@@ -306,6 +308,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "tone": screen = Tone.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
+            case "until": screen = Until.screen(this); break;
             case "release": screen = Release.screen(this); break;
             case "perf": screen = Perf.screen(this); break;
             case "ghost": screen = Ghost.screen(this); break;

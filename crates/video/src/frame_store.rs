@@ -217,50 +217,16 @@ impl FrameStore {
             _ => (h, w),
         };
         let (cols, rows) = (shown_w / b, shown_h / b);
-        if w == 0 || h == 0 || cols == 0 || rows == 0 {
-            return Picture {
-                luma: Vec::new(),
-                cols,
-                rows,
-                sample_pt: b as f32 / self.pixels_per_point(frame),
-            };
-        }
-        let area = (b * b) as u32;
-        let mut sums = vec![0u32; cols * rows];
-        let y = &frame.y;
-        match frame.turns {
-            0 => {
-                for (row, line) in y.chunks_exact(w).take(rows * b).enumerate() {
-                    let out = &mut sums[(row / b) * cols..(row / b + 1) * cols];
-                    for (sum, block) in out.iter_mut().zip(line.chunks_exact(b)) {
-                        *sum += block.iter().map(|&p| p as u32).sum::<u32>();
-                    }
-                }
-            }
-            turns => {
-                let row_sum = |row: usize, col: usize| {
-                    let start = row * w + col;
-                    y[start..start + b].iter().map(|&p| p as u32).sum::<u32>()
-                };
-                for ty in 0..rows {
-                    for tx in 0..cols {
-                        sums[ty * cols + tx] = (0..b)
-                            .map(|d| match turns {
-                                1 => row_sum(h - 1 - (tx * b + d), ty * b),
-                                2 => row_sum(h - 1 - (ty * b + d), w - (tx + 1) * b),
-                                _ => row_sum(tx * b + d, w - (ty + 1) * b),
-                            })
-                            .sum();
-                    }
-                }
-            }
-        }
-        Picture {
-            luma: sums.into_iter().map(|sum| (sum / area) as u8).collect(),
+        let picture = |luma| Picture {
+            luma,
             cols,
             rows,
             sample_pt: b as f32 / self.pixels_per_point(frame),
+        };
+        if w == 0 || h == 0 || cols == 0 || rows == 0 {
+            return picture(Vec::new());
         }
+        picture(samples(&frame.y, w, h, b, frame.turns, cols, rows))
     }
 
     fn change(
@@ -433,9 +399,171 @@ impl FrameStore {
     }
 }
 
+/// The mean luma of each sample of `y`, `cols` by `rows` of them, in the order the picture is shown. A sample is a
+/// `b` by `b` square of stored pixels however the frame is turned, so all four turns take one scan of `y` and differ
+/// only in which sample each block sum lands on: a turn by a quarter makes the stored rows the shown columns.
+fn samples(y: &[u8], w: usize, h: usize, b: usize, turns: u8, cols: usize, rows: usize) -> Vec<u8> {
+    let blocks = (h / b, w / b);
+    let from = match turns {
+        1 => (h % b, 0),
+        2 => (h % b, w % b),
+        3 => (0, w % b),
+        _ => (0, 0),
+    };
+    let mut luma = vec![0; cols * rows];
+    let at = |br: usize, c: usize| match turns {
+        1 => c * cols + (blocks.0 - 1 - br),
+        2 => (blocks.0 - 1 - br) * cols + (blocks.1 - 1 - c),
+        3 => (blocks.1 - 1 - c) * cols + br,
+        _ => br * cols + c,
+    };
+    match b {
+        1 => block_luma::<1>(y, w, blocks, from, &mut luma, &at),
+        2 => block_luma::<2>(y, w, blocks, from, &mut luma, &at),
+        3 => block_luma::<3>(y, w, blocks, from, &mut luma, &at),
+        4 => block_luma::<4>(y, w, blocks, from, &mut luma, &at),
+        5 => block_luma::<5>(y, w, blocks, from, &mut luma, &at),
+        6 => block_luma::<6>(y, w, blocks, from, &mut luma, &at),
+        7 => block_luma::<7>(y, w, blocks, from, &mut luma, &at),
+        8 => block_luma::<8>(y, w, blocks, from, &mut luma, &at),
+        9 => block_luma::<9>(y, w, blocks, from, &mut luma, &at),
+        10 => block_luma::<10>(y, w, blocks, from, &mut luma, &at),
+        11 => block_luma::<11>(y, w, blocks, from, &mut luma, &at),
+        12 => block_luma::<12>(y, w, blocks, from, &mut luma, &at),
+        13 => block_luma::<13>(y, w, blocks, from, &mut luma, &at),
+        14 => block_luma::<14>(y, w, blocks, from, &mut luma, &at),
+        15 => block_luma::<15>(y, w, blocks, from, &mut luma, &at),
+        16 => block_luma::<16>(y, w, blocks, from, &mut luma, &at),
+        _ => block_luma_any(y, w, b, blocks, from, &mut luma, &at),
+    }
+    luma
+}
+
+/// Sums every block of `B` by `B` pixels in the band `blocks` and `from` name, one block row after another, and
+/// writes each mean to the sample `at` gives it. `B` is at most 16, so a block's sum stays inside `u16` and the
+/// compiler divides by `B * B` with a multiply.
+fn block_luma<const B: usize>(
+    y: &[u8],
+    w: usize,
+    blocks: (usize, usize),
+    from: (usize, usize),
+    luma: &mut [u8],
+    at: &impl Fn(usize, usize) -> usize,
+) {
+    let (block_rows, block_cols) = blocks;
+    let (row_from, col_from) = from;
+    let band = col_from..col_from + block_cols * B;
+    let area = (B * B) as u16;
+    let mut sums = vec![0u16; block_cols];
+    let mut lines = y[row_from * w..(row_from + block_rows * B) * w].chunks_exact(w);
+    for br in 0..block_rows {
+        sums.fill(0);
+        for _ in 0..B {
+            let Some(line) = lines.next() else { return };
+            let squares = line[band.clone()].as_chunks::<B>().0;
+            for (sum, block) in sums.iter_mut().zip(squares) {
+                *sum += block.iter().map(|&p| u16::from(p)).sum::<u16>();
+            }
+        }
+        for (c, sum) in sums.iter().enumerate() {
+            luma[at(br, c)] = (sum / area) as u8;
+        }
+    }
+}
+
+/// `block_luma` for a block wider than 16 pixels, whose sums no longer fit `u16`.
+fn block_luma_any(
+    y: &[u8],
+    w: usize,
+    b: usize,
+    blocks: (usize, usize),
+    from: (usize, usize),
+    luma: &mut [u8],
+    at: &impl Fn(usize, usize) -> usize,
+) {
+    let (block_rows, block_cols) = blocks;
+    let (row_from, col_from) = from;
+    let band = col_from..col_from + block_cols * b;
+    let area = (b * b) as u32;
+    let mut sums = vec![0u32; block_cols];
+    let mut lines = y[row_from * w..(row_from + block_rows * b) * w].chunks_exact(w);
+    for br in 0..block_rows {
+        sums.fill(0);
+        for _ in 0..b {
+            let Some(line) = lines.next() else { return };
+            let squares = line[band.clone()].chunks_exact(b);
+            for (sum, block) in sums.iter_mut().zip(squares) {
+                *sum = sum.wrapping_add(block.iter().map(|&p| u32::from(p)).sum::<u32>());
+            }
+        }
+        for (c, sum) in sums.iter().enumerate() {
+            luma[at(br, c)] = (sum / area) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame of `w` by `h` pixels whose luma is noise, `salt` giving a picture of its own, so no block's mean is a
+    /// constant by accident and two salts rarely agree on one.
+    fn frame_of(w: u32, h: u32, salt: u32) -> Frame {
+        let (wu, hu) = (w as usize, h as usize);
+        let seed = 2_654_435_761u32 ^ salt.wrapping_mul(0x9E37_79B9);
+        let y = (0..wu * hu)
+            .map(|i| ((i as u32).wrapping_mul(seed) >> 13) as u8)
+            .collect();
+        let chroma = wu.div_ceil(2) * hu.div_ceil(2);
+        Frame::from_i420(w, h, y, vec![100; chroma], vec![150; chroma])
+    }
+
+    /// Each sample's mean taken the slow way: the picture turned upright first, then every block summed as a plain
+    /// square of pixels, which is what a sample claims to be.
+    fn upright_samples(frame: &Frame, ppp: f32) -> Picture {
+        let b = ((SAMPLE_POINTS * ppp).round() as usize).max(1);
+        let up = frame.upright();
+        let (w, h) = (up.width as usize, up.height as usize);
+        let (cols, rows) = (w / b, h / b);
+        let mut luma = vec![0u8; cols * rows];
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut sum = 0u32;
+                for row in r * b..(r + 1) * b {
+                    for col in c * b..(c + 1) * b {
+                        sum += u32::from(up.y[row * w + col]);
+                    }
+                }
+                luma[r * cols + c] = (sum / (b * b) as u32) as u8;
+            }
+        }
+        Picture {
+            luma,
+            cols,
+            rows,
+            sample_pt: b as f32 / ppp,
+        }
+    }
+
+    /// The samples of `now` that differ from `before`, counted, and the box around them as columns and rows.
+    fn changed_samples(
+        before: &Picture,
+        now: &Picture,
+    ) -> (usize, Option<(usize, usize, usize, usize)>) {
+        assert_eq!((before.cols, before.rows), (now.cols, now.rows));
+        let (mut count, mut bounds) = (0, None);
+        for r in 0..now.rows {
+            for c in 0..now.cols {
+                let i = r * now.cols + c;
+                if before.luma[i].abs_diff(now.luma[i]) > CHANGED_LEVELS {
+                    count += 1;
+                    let (c0, r0, c1, r1) = bounds.unwrap_or((c, r, c, r));
+                    bounds = Some((c0.min(c), r0.min(r), c1.max(c), r1.max(r)));
+                }
+            }
+        }
+        (count, bounds)
+    }
 
     #[test]
     fn a_quarter_turn_clockwise_moves_the_left_edge_to_the_top() {
@@ -481,5 +609,161 @@ mod tests {
         let whole = stored.clone().turned(3).turned(1);
         assert_eq!(whole.display_size(), (w, h));
         assert_eq!(whole.upright().y, stored.y);
+    }
+
+    #[test]
+    fn a_thumbnail_is_the_mean_of_each_block_of_the_upright_picture() {
+        let dims = [
+            (1u32, 1u32),
+            (2, 3),
+            (7, 5),
+            (13, 7),
+            (23, 15),
+            (24, 16),
+            (25, 17),
+            (37, 29),
+            (64, 64),
+            (99, 101),
+        ];
+        let densities = [0.25f32, 1.0, 2.0, 2.625, 3.0, 4.0, 4.25];
+        for (w, h) in dims {
+            let frame = frame_of(w, h, 7);
+            for density in densities {
+                let fitted = w.max(h) as f32 / 480.0;
+                let stores = [
+                    (FrameStore::new(density), density),
+                    (FrameStore::fitted(480.0), fitted),
+                ];
+                for (store, ppp) in stores {
+                    for turns in 0..4u8 {
+                        let turned = frame.clone().turned(turns);
+                        let want = upright_samples(&turned, ppp);
+                        let got = store.thumb(&turned);
+                        let at = format!("{w}x{h} at {ppp} px/pt, {turns} quarters");
+                        assert_eq!((got.cols, got.rows), (want.cols, want.rows), "{at}");
+                        assert_eq!(got.sample_pt.to_bits(), want.sample_pt.to_bits(), "{at}");
+                        assert_eq!(got.luma, want.luma, "{at}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_publish_reports_the_samples_that_differ_from_the_frame_before() {
+        let dims = [(24u32, 16u32), (25, 17), (23, 15), (37, 29), (99, 101)];
+        for (w, h) in dims {
+            let first = frame_of(w, h, 3);
+            let mut part = first.clone();
+            for row in 0..h as usize / 3 {
+                for col in 0..(w as usize / 2).max(1) {
+                    part.y[row * w as usize + col] = 20;
+                }
+            }
+            let mut bright = first.clone();
+            bright.y.iter_mut().for_each(|p| *p = 255);
+            for density in [1.0f32, 2.625, 4.0] {
+                for turns in 0..4u8 {
+                    for (which, other) in [("part", &part), ("bright", &bright)] {
+                        let at = format!("{w}x{h} at {density} px/pt, {turns} quarters, {which}");
+                        let store = FrameStore::new(density);
+                        let opening = store.publish(first.clone().turned(turns));
+                        assert_eq!((opening.seq, opening.changed_area_pt2), (1, 0.0), "{at}");
+                        assert_eq!(opening.changed_box, None, "{at}");
+                        let same = store.publish(first.clone().turned(turns));
+                        assert_eq!((same.seq, same.changed_area_pt2), (2, 0.0), "{at}");
+                        assert_eq!(same.changed_box, None, "{at}");
+                        let was = upright_samples(&first.clone().turned(turns), density);
+                        let is = upright_samples(&other.clone().turned(turns), density);
+                        let (count, bounds) = changed_samples(&was, &is);
+                        if which == "bright" {
+                            assert_eq!(count, is.cols * is.rows, "{at} left a sample as it was");
+                        }
+                        let s = is.sample_pt;
+                        let published = store.publish(other.clone().turned(turns));
+                        assert_eq!(published.seq, 3, "{at}");
+                        assert_eq!(published.changed_area_pt2, count as f32 * s * s, "{at}");
+                        let want = bounds.map(|(c0, r0, c1, r1)| Rect {
+                            x: c0 as f32 * s,
+                            y: r0 as f32 * s,
+                            w: (c1 - c0 + 1) as f32 * s,
+                            h: (r1 - r0 + 1) as f32 * s,
+                        });
+                        assert_eq!(published.changed_box, want, "{at}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_that_changed_size_counts_as_the_whole_screen_and_an_empty_one_as_nothing() {
+        let empty = Picture {
+            luma: Vec::new(),
+            cols: 0,
+            rows: 0,
+            sample_pt: 4.0,
+        };
+        let (area, boxed, cells) = FrameStore::change(&empty, &empty, (10.0, 20.0));
+        assert_eq!((area, boxed), (0.0, None));
+        assert_eq!(cells.map(|c| c.count()), Some(0));
+        let other = Picture {
+            luma: vec![0; 6],
+            cols: 3,
+            rows: 2,
+            sample_pt: 4.0,
+        };
+        let (area, boxed, cells) = FrameStore::change(&empty, &other, (10.0, 20.0));
+        assert_eq!(area, 200.0);
+        assert_eq!(
+            boxed,
+            Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 20.0
+            })
+        );
+        assert!(cells.is_none());
+    }
+
+    #[test]
+    fn the_samples_a_picture_changed_are_the_ones_the_box_and_the_area_name() {
+        let (cols, rows) = (7usize, 5usize);
+        let before = Picture {
+            luma: (0..cols * rows).map(|i| (i * 3 % 200) as u8).collect(),
+            cols,
+            rows,
+            sample_pt: 2.0,
+        };
+        let mut after = before.clone();
+        after.luma[2 * cols + 5] = before.luma[2 * cols + 5] + CHANGED_LEVELS + 1;
+        after.luma[2 * cols + 4] = before.luma[2 * cols + 4].wrapping_sub(CHANGED_LEVELS + 1);
+        let (count, bounds) = changed_samples(&before, &after);
+        let (area, boxed, cells) = FrameStore::change(&before, &after, (14.0, 10.0));
+        assert_eq!(count, 2);
+        assert_eq!(area, 8.0);
+        assert_eq!(
+            boxed,
+            Some(Rect {
+                x: 8.0,
+                y: 4.0,
+                w: 4.0,
+                h: 2.0
+            })
+        );
+        let cells = cells.expect("samples");
+        assert_eq!((cells.cols(), cells.rows()), (cols, rows));
+        for r in 0..rows {
+            for c in 0..cols {
+                let i = r * cols + c;
+                assert_eq!(
+                    cells.get(c, r),
+                    before.luma[i].abs_diff(after.luma[i]) > CHANGED_LEVELS,
+                    "sample {c},{r}"
+                );
+            }
+        }
+        assert_eq!(bounds, Some((4, 2, 5, 2)));
     }
 }

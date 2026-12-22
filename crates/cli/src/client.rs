@@ -188,8 +188,37 @@ pub struct Client {
     write: WriteHalf<Stream>,
     next: u64,
     session: String,
+    /// Whether the daemon on this connection said, in the reply to this connection's own `hello`, that it keeps a
+    /// `check_same` step. Only a `true` does: a reply without it is a daemon older than this client.
+    check_same: bool,
+    /// Whether the daemon on this connection said, in the reply to this connection's own `hello`, that a screenshot can
+    /// ask for the picture in the reply only (`inline_only`). Only a `true` does: a daemon that does not know the
+    /// parameter refuses a request carrying it, so it is asked only by a client that heard this.
+    inline_shot: bool,
+    /// Whether the daemon on this connection said, in the reply to this connection's own `hello`, that an `act` takes
+    /// `until_checked`: the one control state a tap asked to see. Only a `true` does: a daemon that does not know the
+    /// field refuses the whole call carrying it, so it is sent only to a daemon that heard this.
+    until_checked: bool,
     /// What the last reply says of the time its call queued behind another, when its text has no summary to say it.
     pub late: Option<String>,
+}
+
+/// Whether a reply to `hello` names the capability a `check_same` step needs. Nothing else in a reply is read for it,
+/// and a value that is not `true` counts as absent, so an unreadable greeting cannot advertise a guard.
+fn keeps_check_same(greeted: &Value) -> bool {
+    greeted["check_same"] == Value::Bool(true)
+}
+
+/// Whether a reply to `hello` says a screenshot can ask for the picture in the reply only, with no file kept. As with
+/// `check_same`, a value that is not `true` counts as absent.
+fn keeps_inline_shot(greeted: &Value) -> bool {
+    greeted["inline_shot"] == Value::Bool(true)
+}
+
+/// Whether a reply to `hello` says an `act` takes `until_checked`, the state a tap asked to see. As with `check_same`,
+/// a value that is not `true` counts as absent, so a greeting this client cannot read never sends the field.
+fn keeps_until_checked(greeted: &Value) -> bool {
+    greeted["until_checked"] == Value::Bool(true)
 }
 
 impl Client {
@@ -211,6 +240,9 @@ impl Client {
         };
         match client.call_raw("hello", hello(kind, &session)).await {
             Ok(greeted) => {
+                client.check_same = keeps_check_same(&greeted);
+                client.inline_shot = keeps_inline_shot(&greeted);
+                client.until_checked = keeps_until_checked(&greeted);
                 if let Some(note) = greeted["note"].as_str() {
                     eprintln!("note: {note}");
                 }
@@ -222,7 +254,10 @@ impl Client {
                 wait_until_gone(&path).await;
                 start_daemon().await?;
                 let mut fresh = Self::open_with_retry(&path, &session).await?;
-                fresh.call_raw("hello", hello(kind, &session)).await?;
+                let greeted = fresh.call_raw("hello", hello(kind, &session)).await?;
+                fresh.check_same = keeps_check_same(&greeted);
+                fresh.inline_shot = keeps_inline_shot(&greeted);
+                fresh.until_checked = keeps_until_checked(&greeted);
                 Ok(fresh)
             }
             Err(e) => Err(e.into()),
@@ -243,7 +278,10 @@ impl Client {
         let mut client = Self::open(path, session)
             .await
             .map_err(|e| Failure::Local(format!("no daemon at {}: {e}", path.display())))?;
-        client.call_raw("hello", hello(kind, session)).await?;
+        let greeted = client.call_raw("hello", hello(kind, session)).await?;
+        client.check_same = keeps_check_same(&greeted);
+        client.inline_shot = keeps_inline_shot(&greeted);
+        client.until_checked = keeps_until_checked(&greeted);
         Ok(client)
     }
 
@@ -254,6 +292,9 @@ impl Client {
             write,
             next: 1,
             session: session.to_string(),
+            check_same: false,
+            inline_shot: false,
+            until_checked: false,
             late: None,
         })
     }
@@ -307,17 +348,49 @@ impl Client {
     }
 
     /// Whether the daemon has closed this connection, as `daemon stop` does under an MCP server that lives on, found
-    /// without sending anything on it (decision D984).
+    /// without sending anything on it (decision D984). On a Unix socket the reader is asked once and not waited on:
+    /// bytes already queued or a read that would block are a connection still there, a read of nothing is its end, and
+    /// an error is the daemon gone. A named pipe does not report its end to that one look, so Windows keeps the 1 ms.
     pub async fn closed(&mut self) -> bool {
-        match tokio::time::timeout(Duration::from_millis(1), self.read.fill_buf()).await {
-            Ok(Ok(unread)) => unread.is_empty(),
-            Ok(Err(_)) => true,
-            Err(_) => false,
+        #[cfg(unix)]
+        {
+            use tokio::io::AsyncBufRead as _;
+            std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(match std::pin::Pin::new(&mut self.read).poll_fill_buf(cx) {
+                    std::task::Poll::Ready(Ok(unread)) => unread.is_empty(),
+                    std::task::Poll::Ready(Err(_)) => true,
+                    std::task::Poll::Pending => false,
+                })
+            })
+            .await
+        }
+        #[cfg(windows)]
+        {
+            match tokio::time::timeout(Duration::from_millis(1), self.read.fill_buf()).await {
+                Ok(Ok(unread)) => unread.is_empty(),
+                Ok(Err(_)) => true,
+                Err(_) => false,
+            }
         }
     }
 
     pub fn session(&self) -> &str {
         &self.session
+    }
+
+    /// Whether this connection's daemon keeps a `check_same` step, as its greeting said.
+    pub fn keeps_check_same(&self) -> bool {
+        self.check_same
+    }
+
+    /// Whether this connection's daemon takes a screenshot with the picture in the reply only, as its greeting said.
+    pub fn keeps_inline_shot(&self) -> bool {
+        self.inline_shot
+    }
+
+    /// Whether this connection's daemon takes `until_checked`, the state a tap asked to see, as its greeting said.
+    pub fn keeps_until_checked(&self) -> bool {
+        self.until_checked
     }
 
     /// The next event of a connection that sent `watch`, in the shape the daemon pushed it.
@@ -679,6 +752,45 @@ fn late_line(reply: &Value) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_with_nothing_to_read_is_not_one_the_daemon_closed() {
+        use interprocess::local_socket::traits::tokio::Listener as _;
+        use tokio::io::AsyncWriteExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("run").join("closed.sock");
+        let listener = crate::daemon::socket::listen(&path).await.unwrap();
+        let answering = tokio::spawn(async move { listener.accept().await.unwrap() });
+        let mut client = Client::open(&path, "closed-test").await.unwrap();
+        let mut peer = answering.await.unwrap();
+        let started = tokio::time::Instant::now();
+        assert!(
+            !client.closed().await,
+            "a connection with nothing to read was taken for one the daemon had closed"
+        );
+        assert_eq!(
+            started.elapsed(),
+            Duration::ZERO,
+            "an idle socket cost a timer"
+        );
+        let queued = "{\"jsonrpc\":\"2.0\",\"method\":\"watch\",\"params\":{}}\n";
+        peer.write_all(queued.as_bytes()).await.unwrap();
+        assert!(
+            !client.closed().await,
+            "a line already queued was taken for a daemon that had closed"
+        );
+        let mut line = String::new();
+        client.read.read_line(&mut line).await.unwrap();
+        assert_eq!(line, queued, "the look took the line it looked past");
+        drop(peer);
+        // Tokio must observe the peer's shutdown before a nonblocking read can report EOF.
+        assert!(client.read.fill_buf().await.unwrap().is_empty());
+        assert!(
+            client.closed().await,
+            "a connection whose daemon closed was taken for one still there"
+        );
+    }
+
     #[tokio::test]
     async fn a_reply_left_by_a_cancelled_call_is_not_taken_for_the_next_calls() {
         let wire = concat!(
@@ -710,6 +822,35 @@ mod tests {
             RpcError::new(-32000, "no element", json!({"hint": "x"})),
         );
         assert_eq!(other.data["hint"], "x");
+    }
+
+    #[test]
+    fn only_a_greeting_that_says_true_offers_the_check_same_step() {
+        assert!(keeps_check_same(
+            &json!({"version": "1", "pid": 2, "check_same": true})
+        ));
+        for quiet in [
+            json!({"version": "1", "pid": 2}),
+            json!({"version": "1", "check_same": false}),
+            json!({"check_same": "true"}),
+            json!({"check_same": 1}),
+            json!({"check_same": null}),
+            json!(null),
+        ] {
+            assert!(!keeps_check_same(&quiet), "{quiet}");
+        }
+        assert!(keeps_until_checked(
+            &json!({"version": "1", "pid": 2, "until_checked": true})
+        ));
+        for quiet in [
+            json!({"version": "1", "pid": 2}),
+            json!({"until_checked": false}),
+            json!({"until_checked": "true"}),
+            json!({"until_checked": 1}),
+            json!(null),
+        ] {
+            assert!(!keeps_until_checked(&quiet), "{quiet}");
+        }
     }
 
     #[test]

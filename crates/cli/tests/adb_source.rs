@@ -22,8 +22,19 @@ const SILENT: &str = "emulator-5566";
 
 const ONE_SILENT: &str = "emulator-5554          device product:sdk model:sdk_gphone64 device:emu64xa transport_id:5\nemulator-5566          device product:sdk model:sdk_gphone64 device:emu64xa transport_id:6\n";
 
+/// When the server first saw a `host:transport:` request, which is the first thing a connect sends to a device.
+type FirstTransport = Arc<Mutex<Option<Instant>>>;
+
 /// Answers `getprop ro.serialno` with a serial for an emulator, and with nothing and exit code 1 for any other device.
-async fn serve_devices(mut s: TcpStream, requests: Arc<Mutex<Vec<String>>>, devices: &str) {
+/// Each request is answered `latency` after it arrives, which is one round trip of a server that is not on this
+/// computer: a part of a connect that is measured in them is measured in these.
+async fn serve_devices(
+    mut s: TcpStream,
+    requests: Arc<Mutex<Vec<String>>>,
+    first: FirstTransport,
+    latency: Duration,
+    devices: &str,
+) {
     let mut target = String::new();
     loop {
         let mut len = [0u8; 4];
@@ -35,6 +46,12 @@ async fn serve_devices(mut s: TcpStream, requests: Arc<Mutex<Vec<String>>>, devi
         s.read_exact(&mut buf).await.unwrap();
         let req = String::from_utf8(buf).unwrap();
         requests.lock().unwrap().push(req.clone());
+        if req.starts_with("host:transport:") {
+            first.lock().unwrap().get_or_insert_with(Instant::now);
+        }
+        if !latency.is_zero() {
+            tokio::time::sleep(latency).await;
+        }
         match req.as_str() {
             "host:devices-l" => s
                 .write_all(format!("OKAY{:04x}{devices}", devices.len()).as_bytes())
@@ -89,7 +106,13 @@ async fn an_empty_serial_answer_is_a_failed_read_that_a_deny_list_hides_and_that
     tokio::spawn(async move {
         loop {
             let (s, _) = listener.accept().await.unwrap();
-            tokio::spawn(serve_devices(s, log.clone(), WIFI));
+            tokio::spawn(serve_devices(
+                s,
+                log.clone(),
+                Arc::default(),
+                Duration::ZERO,
+                WIFI,
+            ));
         }
     });
     let source = Arc::new(AdbSource::new(Adb::from_socket_spec(Some(&addr))));
@@ -121,7 +144,13 @@ async fn listing_through_a_deny_list_never_asks_a_device_it_names_by_id() {
     tokio::spawn(async move {
         loop {
             let (s, _) = listener.accept().await.unwrap();
-            tokio::spawn(serve_devices(s, log.clone(), BOTH));
+            tokio::spawn(serve_devices(
+                s,
+                log.clone(),
+                Arc::default(),
+                Duration::ZERO,
+                BOTH,
+            ));
         }
     });
     let source = Arc::new(AdbSource::new(Adb::from_socket_spec(Some(&addr))));
@@ -146,7 +175,13 @@ async fn silent_server() -> (String, Arc<Mutex<Vec<String>>>) {
     tokio::spawn(async move {
         loop {
             let (s, _) = listener.accept().await.unwrap();
-            tokio::spawn(serve_devices(s, log.clone(), ONE_SILENT));
+            tokio::spawn(serve_devices(
+                s,
+                log.clone(),
+                Arc::default(),
+                Duration::ZERO,
+                ONE_SILENT,
+            ));
         }
     });
     (addr, requests)
@@ -184,4 +219,55 @@ async fn a_command_naming_no_such_device_ends_while_another_device_answers_nothi
         "{said}"
     );
     assert!(stopped.status.success(), "{stopped:?}");
+}
+
+/// One request to the server below is answered this long after it arrives, as one to a server off this computer is.
+const LATENCY: Duration = Duration::from_millis(1000);
+
+/// The first use of an emulator: nothing is known about it, adb lists it, and the agent is already on it. The connect
+/// reaches the device before a round trip it does not need, and reaches it over the connection it was named by.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_connect_reaches_the_device_without_a_listing_of_the_server_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let first: FirstTransport = Arc::default();
+    let seen = first.clone();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = listener.accept().await.unwrap();
+            tokio::spawn(serve_devices(
+                s,
+                log.clone(),
+                seen.clone(),
+                LATENCY,
+                ONE_SILENT,
+            ));
+        }
+    });
+    let source = AdbSource::new(Adb::from_socket_spec(Some(&addr)));
+    let began = Instant::now();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(2500),
+        source.connect("android:emulator-5554"),
+    )
+    .await;
+    let reached = first
+        .lock()
+        .unwrap()
+        .expect("a connect to a device adb lists reaches it");
+    let waited = reached.duration_since(began);
+    assert!(
+        waited < LATENCY / 2,
+        "the connect waited {waited:?} before it reached the device, which is a listing that cannot change which \
+         connection it opens"
+    );
+    let sent = requests.lock().unwrap().clone();
+    let named = sent.iter().find(|r| r.starts_with("host:transport:"));
+    assert_eq!(
+        named.map(String::as_str),
+        Some("host:transport:emulator-5554"),
+        "a device no connection of which is proven is opened over the name the caller gave"
+    );
 }

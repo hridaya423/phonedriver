@@ -148,14 +148,20 @@ final class Input {
         if (Hidden.active()) {
             return;
         }
-        Pointer[] inOrder = ps.clone();
-        Arrays.sort(inOrder, (a, b) -> Integer.compare(a.t[0], b.t[0]));
-        StringBuilder ids = new StringBuilder();
-        for (Pointer p : inOrder) {
-            ids.append(p.id).append(' ');
+        String ids;
+        if (ps.length == 1) {
+            ids = ps[0].id + " ";
+        } else {
+            Pointer[] inOrder = ps.clone();
+            Arrays.sort(inOrder, (a, b) -> Integer.compare(a.t[0], b.t[0]));
+            StringBuilder all = new StringBuilder();
+            for (Pointer p : inOrder) {
+                all.append(p.id).append(' ');
+            }
+            ids = all.toString();
         }
         try {
-            Files.write(FINGERS_MARK.toPath(), ids.toString().getBytes(StandardCharsets.US_ASCII));
+            Files.write(FINGERS_MARK.toPath(), ids.getBytes(StandardCharsets.US_ASCII));
         } catch (IOException e) {
             System.err.println("fingers mark: " + e);
         }
@@ -228,6 +234,10 @@ final class Input {
     static void gesture(JSONArray pointers) throws JSONException {
         TreeSet<Integer> times = new TreeSet<>();
         Pointer[] ps = parse(pointers, times);
+        if (ps.length == 1 && ps[0].t.length == 2 && ps[0].t[0] == 0 && ps[0].t[1] >= 0) {
+            downAndUp(ps[0]);
+            return;
+        }
         markFingers(ps);
         List<Pointer> active = new ArrayList<>();
         long downTime = 0;
@@ -291,6 +301,45 @@ final class Input {
             }
         } finally {
             lift(active, downTime);
+            FINGERS_MARK.delete();
+        }
+    }
+
+    /**
+     * One finger put down and taken up with nothing between: a tap, and a press held for its plan's length. The events,
+     * their stamps and their modes are the ones the plan above gives a single finger with two points that starts now,
+     * without a time set, a list of fingers or the plan's walks over them.
+     */
+    private static void downAndUp(Pointer p) {
+        List<Pointer> one = java.util.Collections.singletonList(p);
+        p.curX = p.x[0];
+        p.curY = p.y[0];
+        markFingers(new Pointer[] {p});
+        long downTime = 0;
+        boolean down = false;
+        boolean lifted = false;
+        try {
+            downTime = SystemClock.uptimeMillis();
+            // The plan restarts at the real down (D310), so the up keeps its distance from the down's planned moment.
+            long at = downTime + p.t[1] - p.t[0];
+            Stop.refuseIfStopped();
+            down = true;
+            send(MotionEvent.ACTION_DOWN, one, downTime, downTime, false);
+            // A plan with two moments checks for the stop before each of them; one with a single moment checks once.
+            if (at > downTime) {
+                long wait = at - SystemClock.uptimeMillis();
+                if (wait > 0 ? Stop.waitUnlessStopped(wait) : Stop.stopped) {
+                    Stop.refuseIfStopped();
+                }
+            }
+            p.curX = p.x[1];
+            p.curY = p.y[1];
+            send(MotionEvent.ACTION_UP, one, downTime, at, true);
+            lifted = true;
+        } finally {
+            if (down && !lifted) {
+                cancel(one, downTime);
+            }
             FINGERS_MARK.delete();
         }
     }

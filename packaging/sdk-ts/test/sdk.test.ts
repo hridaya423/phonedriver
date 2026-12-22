@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  AssertFailed, ERROR_CLASSES, NeedsApproval, NeedsUser, NotFound, NotAsExpected, NotSettled, PhonedriverError,
-  Screenshot, ServerError, connect, withPhone, socketPath, SPECS, OPTION_WIRE, type Phone, type Step,
+  AssertFailed, ERROR_CLASSES, InvalidParams, NeedsApproval, NeedsUser, NotFound, NotAsExpected, NotSettled, PhonedriverError,
+  Screenshot, ServerError, VersionMismatch, connect, withPhone, socketPath, SPECS, OPTION_WIRE, type Phone, type Step,
 } from "../src/index.js";
 import { dial as dialSocket } from "../src/socket.js";
 import { callTimeout } from "../src/phone.js";
@@ -556,6 +556,58 @@ describe("the connection", () => {
   test("an answer written just before the daemon goes is still delivered", async (t) => {
     const { phone } = await phoneOn(t);
     assert.equal((await phone.call("answer_then_die")).text, "ok last words");
+  });
+});
+
+describe("a value held to the one an earlier check read", () => {
+  const steps: Step[] = [
+    { tool: "check", target: "Total", as: "before" },
+    { tool: "tap", target: "Remove" },
+    { tool: "check_same", target: "Total", from: "before" },
+  ];
+
+  test("goes in the one batch that read it", async (t) => {
+    const { phone, at } = await phoneOn(t);
+    const reply = await phone.batch(steps);
+    assert.deepEqual(at.sent(), [["batch", {
+      steps: [
+        { kind: "check", target: { text: "Total" }, as: "before" },
+        { kind: "tap", target: { text: "Remove" } },
+        { kind: "check_same", target: { text: "Total" }, from: "before" },
+      ],
+      device: "fake:1",
+    }]]);
+    assert.equal((reply.data as { ok: boolean }).ok, true);
+    assert.deepEqual(reply.steps.map((s) => s.summary), ["check done", "tap done", "check_same done"]);
+  });
+
+  test("is refused whole by a daemon that does not say check_same in its hello", async (t) => {
+    const { phone, at } = await phoneOn(t, { FAKE_NO_CHECK_SAME: "1" });
+    await assert.rejects(phone.batch(steps), (e: unknown) => e instanceof VersionMismatch && /^step 3: .*no step ran$/.test(e.reason) && /daemon stop/.test(e.hint ?? ""));
+    assert.deepEqual(at.sent(), []);
+  });
+
+  test("is asked of each connection's own greeting", async (t) => {
+    const at = await daemon({ FAKE_NO_CHECK_SAME: "1" });
+    t.after(() => at.stop());
+    const phone = await connect({ bin, device: "fake:1", env: at.env });
+    t.after(() => phone.close());
+    await assert.rejects(phone.batch(steps), VersionMismatch);
+    assert.deepEqual(at.sent(), []);
+    process.kill(Number(readFileSync(at.env.FAKE_PID!, "utf8")));
+    await new Promise((r) => setTimeout(r, 200));
+    if (process.platform !== "win32") rmSync(at.env.PHONEDRIVER_SOCKET!);
+    delete at.env.FAKE_NO_CHECK_SAME;
+    const again = await serving(at);
+    t.after(() => again.kill());
+    assert.equal(((await phone.batch(steps)).data as { ok: boolean }).ok, true);
+    assert.deepEqual(at.sent().map(([method]) => method).filter((m) => m === "batch"), ["batch"]);
+  });
+
+  test("is refused whole when the name it reads is not one the batch bound", async (t) => {
+    const { phone, at } = await phoneOn(t);
+    await assert.rejects(phone.batch([steps[0]!, steps[1]!, { tool: "check_same", target: "Total", from: "total" } as Step]), (e: unknown) => e instanceof InvalidParams && e.code === -32602 && /^step 3: /.test(e.reason));
+    assert.deepEqual(at.sent(), []);
   });
 });
 

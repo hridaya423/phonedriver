@@ -2,6 +2,7 @@
 
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
+use super::observe::early_asked;
 use super::ops::SYSTEM_UI;
 use super::typing::{
     Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, may_replace, no_adding, no_erasing,
@@ -15,7 +16,7 @@ use phonedriver_core::aim::Aim;
 use phonedriver_core::device::{
     FieldWindow, KEYS_ELSEWHERE, KEYS_IN_WINDOW, LONG_ERASE, NO_INPUT_FOCUS,
 };
-use phonedriver_core::raw::IOS_VALUE_UNITS;
+use phonedriver_core::raw::{IOS_VALUE_UNITS, RawNode};
 
 /// The share of its container a `scroll` keeps from each end.
 const GESTURE_AREA: &str = "system gesture area";
@@ -206,7 +207,61 @@ pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(25
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
 const ERASE_WAIT: Duration = Duration::from_secs(1);
 
+/// The step a guarded tap leaves in a session's journal (decision D1323): a replay cannot tell whether the row still
+/// stands, so it stops there rather than tapping the row unguarded.
+const A_BOUND_TAP: &str = "a tap of a row checked against the screen it was read on; read the screen and tap the row again";
+
+/// The row this call's tap is bound to, when this action is that tap (decision D1323). The session holds it for the
+/// one call a `tap_observed` step makes, so an ordinary tap, an order's tap and every other action has none.
+fn bound_to(action: &Action, s: &Session) -> Option<Ref> {
+    let row = s.bound?;
+    match action {
+        Action::Tap {
+            target: Target::Ref { r#ref },
+            ..
+        } if *r#ref == row => Some(row),
+        _ => None,
+    }
+}
+
+/// The one app the semantic long press is tried on (decision D1328): the testbed's own `hold` tab, where a row
+/// advertises a long press and the app's own log says whether its listener ran. Every other app keeps the touch path.
+const TRIAL_APP: &str = "dev.phonedriver.testbed";
+
 impl Actor {
+    /// The app and the node the platform is asked for, for the trial's semantic long press (decision D1328): the ref
+    /// is named back to the read `ops::rendered` wrote — the tree the agent was shown, the screen the session holds
+    /// and the table that assigned the refs — and refused before anything is sent when that read has moved on, when
+    /// the node carries no identity of its own, or when the row is not the testbed's own hold surface.
+    fn pressing_node(&self, s: &Session, r: Ref) -> Result<(AppId, RawNode), Error> {
+        let tree = self.shown().ok_or_else(|| Error::Refused {
+            detail: format!(
+                "@{r} was named on a screen this session has not read, so nothing was sent"
+            ),
+        })?;
+        let screen = s.last.as_ref().ok_or_else(|| Error::Refused {
+            detail: format!(
+                "@{r} was named on a screen this session no longer holds, so nothing was sent"
+            ),
+        })?;
+        let node = s
+            .refs
+            .raw_node(screen, &tree, r)
+            .map_err(|why| Error::Refused { detail: why.say(r) })?;
+        let trial = tree
+            .windows
+            .iter()
+            .find(|w| w.id == node.window)
+            .and_then(|w| w.package.clone())
+            .filter(|package| package == TRIAL_APP);
+        let app = trial.map(AppId).ok_or_else(|| Error::Refused {
+            detail: format!(
+                "@{r} is not a row of the testbed's own hold surface, the one screen the semantic long press is tried on ({TRIAL_APP}); nothing was sent"
+            ),
+        })?;
+        Ok((app, node.clone()))
+    }
+
     /// Where a target is now. Only a ref or text target needs the screen, so a point costs no tree read.
     pub(super) async fn resolve_target(
         &mut self,
@@ -296,7 +351,7 @@ impl Actor {
         // keyboard goes.
         let started = self.begin_action();
         self.device()?.hide_keyboard().await?;
-        self.settle_probing(cfg, started, false, None).await;
+        self.settle_probing(cfg, started, false, None, None).await;
         let now = self.fresh(s).await?;
         let r = s.resolve(&Target::Ref { r#ref: e.r#ref }, &now)?;
         if r.under_keyboard
@@ -830,6 +885,7 @@ impl Actor {
         s.acted_at = Some(self.now());
         s.came_back = false;
         self.zones = None;
+        let bound = bound_to(&p.action, s);
         let reads_before = self.seen_serial();
         let t = Instant::now();
         let prepared = self.prepare(&p.action).await;
@@ -944,7 +1000,11 @@ impl Actor {
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
         }
-        if let Some(mut step) = kept.step(&result) {
+        let kept_step = match bound {
+            Some(_) => Some(journal::manual(A_BOUND_TAP)),
+            None => kept.step(&result),
+        };
+        if let Some(mut step) = kept_step {
             if watched {
                 step["expect"] = json!(["net"]);
             }
@@ -1045,7 +1105,7 @@ impl Actor {
         let allowed = (self.once_spent, self.guarded_out);
         let aim_changed = |e: &Error| matches!(e, Error::Refused { detail } if detail == phonedriver_core::device::AIM_CHANGED);
         match self.act_once(s, p).await {
-            Err(e) if aim_changed(&e) && self.aimed_sent == 1 => {
+            Err(e) if aim_changed(&e) && self.aimed_sent == 1 && !s.semantic => {
                 (self.once_spent, self.guarded_out) = allowed;
                 match self.act_once(s, again).await {
                     Err(e) if aim_changed(&e) => {
@@ -1078,7 +1138,28 @@ impl Actor {
         if let Some(c) = &self.stuck {
             return Err(faults::left_unread(c));
         }
+        // A caller that asked for a state this action cannot show is told so before anything of the action is done:
+        // `until` is a tap's own state, and a tap that picks the row showing a value, or any other action, never gets
+        // to it (plan 2).
+        if p.until_checked.is_some() {
+            match &p.action {
+                Action::Tap {
+                    select: Some(_), ..
+                } => {
+                    return Err(Checked::refusal(
+                        "until reads a switch's or a check box's own state, and select picks the row that shows a value",
+                    ));
+                }
+                Action::Tap { .. } => {}
+                _ => {
+                    return Err(Checked::refusal(
+                        "until is the state a tap gives one control, and this action is not a tap",
+                    ));
+                }
+            }
+        }
         self.aim_afresh();
+        let bound = bound_to(&p.action, s);
         if let Action::Clear { target } = p.action.clone()
             && !self
                 .device()?
@@ -1127,6 +1208,7 @@ impl Actor {
                 on: None,
                 next: None,
                 expect: Vec::new(),
+                until_checked: None,
             };
             let open = sub(Action::Tap {
                 target: target.clone(),
@@ -1217,6 +1299,19 @@ impl Actor {
                 }) {
                     return Err(Error::Disabled { r#ref: e.r#ref });
                 }
+                // The state the caller asked to see, bound to the control the read that aimed this tap found: a
+                // request no single tap on it can give is refused here, with nothing touched (plan 2).
+                let checked = match p.until_checked {
+                    Some(want) => Some(Checked::armed(
+                        self.aimed_on.as_ref(),
+                        found.as_ref(),
+                        count.unwrap_or(1),
+                        long.is_some() || s.semantic,
+                        p.settle,
+                        want,
+                    )?),
+                    None => None,
+                };
                 let mut hid = false;
                 let (at, element, found, covered, beside_bar) = match (under_keyboard, &found) {
                     (true, Some(e)) => {
@@ -1247,34 +1342,97 @@ impl Actor {
                     }
                     None => at,
                 };
+                if let Some(row) = bound {
+                    let now = self.screen_for_guard(s).await?;
+                    s.stands_up(row, &now)?;
+                }
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
+                // The trial's one press, and the only way to make it (decision D1328): the row is named back to the
+                // node of the read the screen the agent was shown came from, after the approval guard has set the aim
+                // and before anything is begun. A refusal here is the last word — no finger follows it.
+                let semantic = match s.semantic {
+                    true => {
+                        let r = found.as_ref().map(|e| e.r#ref).ok_or_else(|| {
+                            Error::Refused {
+                                detail: "the trial's long press names the row it is for, never a point, so nothing was sent".to_string(),
+                            }
+                        })?;
+                        Some(self.pressing_node(s, r)?)
+                    }
+                    false => None,
+                };
                 let press = Press::of(
                     self.aimed_on.as_ref(),
                     found.as_ref(),
                     count.unwrap_or(1),
-                    long.is_some(),
+                    long.is_some() || semantic.is_some(),
                     p.settle,
                 );
                 let modal_before = a_modal_is_in_front(s.last.as_ref());
+                let early = if let (Some(press), Some(e)) = (&press, &found)
+                    && matches!(e.role, Role::Switch | Role::Checkbox)
+                    && !matches!(target, Target::Point { .. })
+                    && self.id.starts_with("android:")
+                    && early_asked()
+                    && cfg == Config::action()
+                    && p.timeout_ms.is_none()
+                    && p.expect_change_ms.is_none()
+                    && bound.is_none()
+                    && !self.obeying
+                    && !modal_before
+                    && frames_flow(&*device)
+                    && !hid
+                    && checked.is_none()
+                    && self.ready.is_none()
+                    && approved.is_none()
+                {
+                    let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+                    seen.as_ref().and_then(|seen| {
+                        let aimed = self.aimed_on.as_ref()?;
+                        super::checked::Native::of(
+                            s,
+                            Some(aimed),
+                            seen.held(self.windows_heard)?,
+                            press.aimed_at(),
+                            Some(&aimed.header.app.as_ref()?.id),
+                            press.wanted(),
+                        )
+                    })
+                } else {
+                    None
+                };
                 let started = self.begin_action();
-                self.bars_touched = device
-                    .system_bars()
-                    .iter()
-                    .any(|bar| bar.contains_point(at));
-                if let Some(m) = self.motion() {
+                if early.is_some()
+                    && let Some(live) = &self.live
+                {
+                    self.frame_seq = Some(live.frames.newest);
+                }
+                self.bars_touched = semantic.is_none()
+                    && device
+                        .system_bars()
+                        .iter()
+                        .any(|bar| bar.contains_point(at));
+                if semantic.is_none()
+                    && let Some(m) = self.motion()
+                {
                     m.yield_around(at, TOUCH_RADIUS);
                 }
                 let t = Instant::now();
-                let sent = self
-                    .watching(device.gesture(gesture::tap(at, count.unwrap_or(1), long)))
-                    .await;
+                let sent = match &semantic {
+                    Some((app, node)) => self.watching(device.long_click(app, node)).await,
+                    None => {
+                        self.watching(device.gesture(gesture::tap(at, count.unwrap_or(1), long)))
+                            .await
+                    }
+                };
                 self.lap("input", t);
                 sent?;
-                let verb = match (count, long) {
-                    (_, Some(ms)) => format!("long-pressed {ms} ms"),
-                    (Some(n), None) if n > 1 => format!("tapped {n} times"),
+                let verb = match (count, long, semantic.is_some()) {
+                    (_, _, true) => "long-pressed with the platform's own long click".to_string(),
+                    (_, Some(ms), false) => format!("long-pressed {ms} ms"),
+                    (Some(n), None, false) if n > 1 => format!("tapped {n} times"),
                     _ => "tapped".to_string(),
                 };
                 let summary = match &element {
@@ -1289,6 +1447,26 @@ impl Actor {
                 };
                 let summary = format!("{looked}{summary}");
                 let summary = approved_summary(summary, approved);
+                // The one state the caller asked for, read from the app as soon as it shows it: the reply then says
+                // that and no more, the screen the agent was last shown stays what the next diff is against, and the
+                // next input resolves from a fresh read (`plan 2`). Nothing conclusive here leaves the call to the
+                // ordinary settle, inside the deadline it always had.
+                // A device that sends no frames cannot say when the app presented anything, so the state is left to
+                // the settle it always had rather than spent on a wait with nothing to wait for.
+                if let Some(to) = checked.as_ref().filter(|_| frames_flow(&*device)) {
+                    let t = Instant::now();
+                    let seen = self.witnessed_soon(s, to, cfg, started).await?;
+                    self.lap("witness", t);
+                    if let Some(now) = seen {
+                        let ms = self.now().saturating_sub(started).as_millis() as u32;
+                        let r = to.reply(&now, s, summary, ms);
+                        // The reply read the screen, so it is not the screen the agent was last shown: the next
+                        // diff is against that one, and the next input resolves from a fresh read.
+                        self.unobserved = None;
+                        s.unsure = true;
+                        return Ok(landed(r));
+                    }
+                }
                 if let Some(e) = found.as_ref().filter(|e| {
                     let can_change = match e.role {
                         Role::Checkbox => true,
@@ -1300,8 +1478,17 @@ impl Actor {
                     self.await_toggle(s, e.r#ref, e.state.contains(ElementState::CHECKED))
                         .await?;
                 }
-                let r = self
-                    .finish(s, p.settle, cfg, started, summary.clone(), None, None)
+                let (r, early) = self
+                    .finish_early(
+                        s,
+                        p.settle,
+                        cfg,
+                        started,
+                        summary.clone(),
+                        None,
+                        None,
+                        early.as_ref(),
+                    )
                     .await?;
                 let ripple_only = r.settled
                     && r.changed
@@ -1315,7 +1502,16 @@ impl Actor {
                     .await?;
                 self.let_a_modal_present(s, modal_before).await;
                 match press {
-                    Some(press) => self.confirm(s, press, r).await,
+                    Some(press) => {
+                        let r = self.confirm(s, press, r).await?;
+                        if early {
+                            s.unsure = true;
+                        }
+                        match &checked {
+                            Some(to) => Ok(to.reported(r, s.last.as_ref())),
+                            None => Ok(r),
+                        }
+                    }
                     None => Ok(r),
                 }
             }
@@ -1868,6 +2064,7 @@ impl Actor {
                             st,
                             None,
                             "keyboard already hidden".into(),
+                            None,
                             None,
                             None,
                             None,
@@ -2908,7 +3105,12 @@ impl Actor {
                 expect_change: Some(left),
                 ..cfg
             };
-            let (st, probe) = self.settle_probing(late, self.now(), true, None).await;
+            let (st, probe, stalled) = self
+                .settle_probing(late, self.now(), true, None, None)
+                .await;
+            if stalled {
+                return Err(self.read_interrupted(s, late_from));
+            }
             match st {
                 // On the API 37 emulator under load the ripple's frames came 1.3 to 2.5 s after the tap, which the app
                 // logged within 80 ms, and were answered `changed` 31 of 32 (D296).
@@ -2933,7 +3135,18 @@ impl Actor {
                         elapsed: self.now() - late_from + first,
                     };
                     self.late_content = true;
-                    let r = self.report(s, st, probe, summary, None, None, None).await?;
+                    let r = self
+                        .report(
+                            s,
+                            st,
+                            probe,
+                            summary,
+                            None,
+                            None,
+                            None,
+                            Some((late_from, cfg.timeout)),
+                        )
+                        .await?;
                     return self.explain(s, landed(r), at, target).await;
                 }
                 st => {
@@ -2965,7 +3178,18 @@ impl Actor {
             still_changing,
             elapsed: self.now() - late_from + first,
         };
-        let r = self.report(s, st, probe, summary, None, None, None).await?;
+        let r = self
+            .report(
+                s,
+                st,
+                probe,
+                summary,
+                None,
+                None,
+                None,
+                Some((late_from, cfg.timeout)),
+            )
+            .await?;
         let r = self.explain(s, landed(r), at, target).await?;
         let drew = matches!(r.nochange, Some(nochange::NoChange::Drew { .. }));
         Ok(
@@ -3500,7 +3724,9 @@ impl Actor {
             still_changing: None,
             elapsed: Duration::ZERO,
         });
-        let mut done = self.report(s, st, None, summary, None, None, None).await?;
+        let mut done = self
+            .report(s, st, None, summary, None, None, None, None)
+            .await?;
         done.rows = all.into_iter().map(|r| r.text).collect();
         Ok(done)
     }
@@ -3607,7 +3833,9 @@ impl Actor {
                             elapsed: Duration::ZERO,
                         },
                     };
-                    return self.report(s, st, None, summary, None, None, None).await;
+                    return self
+                        .report(s, st, None, summary, None, None, None, None)
+                        .await;
                 }
                 Ok(_) | Err(Error::NotFound { .. } | Error::StaleRef { .. }) => {}
                 Err(Error::Ambiguous { query, matches }) => {

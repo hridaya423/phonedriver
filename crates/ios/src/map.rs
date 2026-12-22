@@ -208,13 +208,32 @@ fn cut_off_rows_scroll(nodes: &mut [Value], barred: &[bool]) {
     let Some(screen) = nodes.first().and_then(ltrb) else {
         return;
     };
+    // The list each node sits in, in one pass: a node's parent comes before it, so the list that holds the parent is
+    // already known, where walking up from each of a long list's rows read the same parents again.
+    let mut lists: Vec<Option<usize>> = Vec::with_capacity(nodes.len());
+    for (i, n) in nodes.iter().enumerate() {
+        let found = match parent(n) {
+            Some(p) if p < i => match list(&nodes[p]) {
+                true => Some(p),
+                false => lists[p],
+            },
+            Some(_) => {
+                let mut at = parent(n);
+                while let Some(a) = at.filter(|&a| !list(&nodes[a])) {
+                    at = parent(&nodes[a]);
+                }
+                at
+            }
+            None => None,
+        };
+        lists.push(found);
+    }
     let mut ways = vec![(false, false); nodes.len()];
-    for n in nodes.iter().filter(|n| n["cls"] == "XCUIElementTypeCell") {
-        let mut at = parent(n);
-        while let Some(a) = at.filter(|&a| !list(&nodes[a])) {
-            at = parent(&nodes[a]);
+    for (i, n) in nodes.iter().enumerate() {
+        if n["cls"] != "XCUIElementTypeCell" {
+            continue;
         }
-        let Some(owner) = at.filter(|&o| !barred[o]) else {
+        let Some(owner) = lists[i].filter(|&o| !barred[o]) else {
             continue;
         };
         let (Some(row), Some(seen)) = (ltrb(n), ltrb(&nodes[owner])) else {
@@ -240,6 +259,197 @@ fn cut_off_rows_scroll(nodes: &mut [Value], barred: &[bool]) {
     }
 }
 
+/// The class of a node, by the number `tidy` tells apart: every rule asked a node for its `cls` again, and a list of
+/// 2,710 rows answered nine times a row. `NONE_CLASS` is every other class, which the one rule that compares two
+/// nodes' classes settles by their own values.
+const NONE_CLASS: u8 = 0;
+const SWITCH_CLASS: u8 = 1;
+const STATIC_TEXT_CLASS: u8 = 2;
+const BUTTON_CLASS: u8 = 3;
+const ALERT_CLASS: u8 = 4;
+const KEYBOARD_CLASS: u8 = 5;
+
+fn class_of(cls: Option<&str>) -> u8 {
+    match cls {
+        Some("XCUIElementTypeSwitch") => SWITCH_CLASS,
+        Some("XCUIElementTypeStaticText") => STATIC_TEXT_CLASS,
+        Some("XCUIElementTypeButton") => BUTTON_CLASS,
+        Some("XCUIElementTypeAlert") => ALERT_CLASS,
+        Some("XCUIElementTypeKeyboard") => KEYBOARD_CLASS,
+        _ => NONE_CLASS,
+    }
+}
+
+/// Sets a key of a node, keeping the map's own key when it has one: `node[key] = value` builds a new key string for
+/// every write, and `tidy` renumbers a parent on every node of the screen.
+fn put(n: &mut Value, key: &str, value: Value) {
+    let Some(m) = n.as_object_mut() else {
+        // A node that is not an object is one the wire cannot hold: `node[key] = value` is what says so.
+        n[key] = value;
+        return;
+    };
+    match m.get_mut(key) {
+        Some(slot) => *slot = value,
+        None => {
+            m.insert(key.to_string(), value);
+        }
+    }
+}
+
+/// A node's actions, made and kept as the list `tidy` adds scroll ways to.
+fn actions_of(n: &mut Value) -> &mut Vec<Value> {
+    if !n["a"].is_array() {
+        n["a"] = json!([]);
+    }
+    n["a"].as_array_mut().expect("set above")
+}
+
+/// Whether a detail's text is the last of its button's name, `Av, Medium` under a `Picker` row's `Av`: the row takes
+/// the bounds of the text it opens under. Answered without building the `, ` and the text as a string to compare.
+fn names_its_detail(detail: &Value, button: &Value) -> bool {
+    let (Some(text), Some(name)) = (detail["text"].as_str(), button["text"].as_str()) else {
+        return false;
+    };
+    name.strip_suffix(text)
+        .is_some_and(|rest| rest.ends_with(", "))
+}
+
+/// `tidy` of the node list, over what one read of each node tells it.
+fn tidy_nodes(nodes: &mut Vec<Value>, prompt_listed_apart: bool) {
+    let parent = |n: &Value| usize::try_from(n["p"].as_i64().unwrap_or(-1)).ok();
+    for (i, n) in nodes.iter_mut().enumerate() {
+        if n["p"].as_i64().is_some_and(|p| p >= i as i64) {
+            put(n, "p", (-1).into());
+        }
+    }
+    // What no rule changes: each node's parent, its class, whether it repeats its parent's class, and the scroll
+    // position its indicator tells. Read once, because each was a map lookup per rule.
+    let mut parents: Vec<Option<usize>> = Vec::with_capacity(nodes.len());
+    let mut classes: Vec<u8> = Vec::with_capacity(nodes.len());
+    let mut same_class: Vec<bool> = Vec::with_capacity(nodes.len());
+    let mut drop = vec![false; nodes.len()];
+    let mut barred = vec![false; nodes.len()];
+    let mut has_children = vec![false; nodes.len()];
+    let mut keyboard = None;
+    for (i, n) in nodes.iter().enumerate() {
+        let p = parent(n);
+        let cls = n["cls"].as_str();
+        let class = class_of(cls);
+        // Two nodes of no class the rules name are still the same class when the wire says the same of them.
+        let repeats = match p {
+            Some(p) => match n["cls"].as_str().zip(nodes[p]["cls"].as_str()) {
+                Some((mine, theirs)) => mine == theirs,
+                None => n["cls"] == nodes[p]["cls"],
+            },
+            None => false,
+        };
+        let indicator = scroll_indicator(n);
+        // The indicator's own position says which way its owner scrolls, and its owner is the node's parent.
+        if indicator
+            && let Some(owner) = p
+            && scroll_position(n).is_some_and(|(vertical, ..)| vertical)
+        {
+            barred[owner] = true;
+        }
+        drop[i] = indicator || (prompt_listed_apart && class == ALERT_CLASS);
+        if class == KEYBOARD_CLASS && keyboard.is_none() {
+            keyboard = Some(i);
+        }
+        if let Some(p) = p {
+            has_children[p] = true;
+        }
+        parents.push(p);
+        classes.push(class);
+        same_class.push(repeats);
+    }
+    for i in 0..nodes.len() {
+        let p = parents[i];
+        // A SwiftUI `ProgressView` came as an activity indicator holding another of the same frame, with no
+        // identifier or text, which simio reads as one (iPhone 17 Pro Simulator, iOS 26.5, decision D322).
+        if let Some(p) = p
+            && !has_children[i]
+            && same_class[i]
+            && nodes[i]["b"] == nodes[p]["b"]
+            && nodes[i]["id"].is_null()
+            && nodes[i]["text"].is_null()
+        {
+            drop[i] = true;
+        }
+        if drop[i]
+            && let Some(p) = p
+            && let Some((vertical, pages, percent)) = scroll_position(&nodes[i])
+            && pages > 1
+        {
+            let (back, forward) = if vertical {
+                ("scroll_up", "scroll_down")
+            } else {
+                ("scroll_left", "scroll_right")
+            };
+            let actions = actions_of(&mut nodes[p]);
+            for (wanted, name) in [(percent > 0.0, back), (percent < 100.0, forward)] {
+                if wanted && !actions.iter().any(|a| a == name) {
+                    actions.push(name.into());
+                }
+            }
+            if vertical && nodes[p]["sd"].is_null() {
+                put(&mut nodes[p], "sd", format!("{pages} pages").into());
+            }
+        }
+        if let Some(p) = p
+            && classes[i] == SWITCH_CLASS
+            && classes[p] == SWITCH_CLASS
+        {
+            let b = nodes[i]["b"].clone();
+            put(&mut nodes[p], "b", b);
+            drop[i] = true;
+        }
+        if let Some(p) = p
+            && classes[i] == STATIC_TEXT_CLASS
+            && classes[p] == BUTTON_CLASS
+            && names_its_detail(&nodes[i], &nodes[p])
+        {
+            let b = nodes[i]["b"].clone();
+            put(&mut nodes[p], "b", b);
+        }
+    }
+    cut_off_rows_scroll(nodes, &barred);
+    if let Some(k) = keyboard {
+        let mut window = k;
+        while let Some(p) = parent(&nodes[window]).filter(|&p| p != 0) {
+            window = p;
+        }
+        // The keyboard's window and what it holds, in one pass: the walk up from each node re-read its parents.
+        let mut inside = vec![false; nodes.len()];
+        for i in 0..nodes.len() {
+            let here = i == window || parents[i].is_some_and(|p| inside[p]);
+            inside[i] = here;
+        }
+        for (i, dropped) in drop.iter_mut().enumerate() {
+            if inside[i] {
+                *dropped = i != k;
+            }
+        }
+        put(&mut nodes[k], "p", 0.into());
+    }
+    let mut index: Vec<Option<i64>> = Vec::with_capacity(nodes.len());
+    let mut kept = Vec::with_capacity(nodes.len());
+    for (i, mut n) in std::mem::take(nodes).into_iter().enumerate() {
+        let new_parent = match parent(&n) {
+            Some(p) => index.get(p).copied().flatten(),
+            None => Some(-1),
+        };
+        match new_parent {
+            Some(p) if !drop[i] => {
+                put(&mut n, "p", p.into());
+                index.push(Some(kept.len() as i64));
+                kept.push(n);
+            }
+            _ => index.push(None),
+        }
+    }
+    *nodes = kept;
+}
+
 /// Removes scroll indicators and inner switches with their subtrees from the runner's preorder node list,
 /// renumbering parents. The window that holds the keyboard keeps only the `Keyboard` node (now a child of the
 /// application): its keys and its Emoji and Dictate buttons are the keyboard, and typing is `type`. A scroll view
@@ -256,123 +466,7 @@ fn tidy(reply: &mut Value) {
     let Some(nodes) = reply["nodes"].as_array_mut() else {
         return;
     };
-    for (i, n) in nodes.iter_mut().enumerate() {
-        if n["p"].as_i64().is_some_and(|p| p >= i as i64) {
-            n["p"] = (-1).into();
-        }
-    }
-    let parent = |n: &Value| usize::try_from(n["p"].as_i64().unwrap_or(-1)).ok();
-    let is_switch = |n: &Value| n["cls"] == "XCUIElementTypeSwitch";
-    let mut drop: Vec<bool> = nodes
-        .iter()
-        .map(|n| scroll_indicator(n) || (prompt_listed_apart && n["cls"] == "XCUIElementTypeAlert"))
-        .collect();
-    let mut barred = vec![false; nodes.len()];
-    for n in nodes.iter() {
-        if scroll_indicator(n)
-            && let Some(p) = parent(n)
-            && scroll_position(n).is_some_and(|(vertical, ..)| vertical)
-        {
-            barred[p] = true;
-        }
-    }
-    let mut has_children = vec![false; nodes.len()];
-    for n in nodes.iter() {
-        if let Some(p) = parent(n) {
-            has_children[p] = true;
-        }
-    }
-    for i in 0..nodes.len() {
-        // A SwiftUI `ProgressView` came as an activity indicator holding another of the same frame, with no
-        // identifier or text, which simio reads as one (iPhone 17 Pro Simulator, iOS 26.5, decision D322).
-        if let Some(p) = parent(&nodes[i])
-            && !has_children[i]
-            && nodes[i]["cls"] == nodes[p]["cls"]
-            && nodes[i]["b"] == nodes[p]["b"]
-            && nodes[i]["id"].is_null()
-            && nodes[i]["text"].is_null()
-        {
-            drop[i] = true;
-        }
-        if drop[i]
-            && let Some(p) = parent(&nodes[i])
-            && let Some((vertical, pages, percent)) = scroll_position(&nodes[i])
-            && pages > 1
-        {
-            let (back, forward) = if vertical {
-                ("scroll_up", "scroll_down")
-            } else {
-                ("scroll_left", "scroll_right")
-            };
-            let owner = &mut nodes[p];
-            if !owner["a"].is_array() {
-                owner["a"] = json!([]);
-            }
-            let actions = owner["a"].as_array_mut().expect("set above");
-            for (wanted, name) in [(percent > 0.0, back), (percent < 100.0, forward)] {
-                if wanted && !actions.iter().any(|a| a == name) {
-                    actions.push(name.into());
-                }
-            }
-            if vertical && owner["sd"].is_null() {
-                owner["sd"] = format!("{pages} pages").into();
-            }
-        }
-        if let Some(p) = parent(&nodes[i])
-            && is_switch(&nodes[i])
-            && is_switch(&nodes[p])
-        {
-            nodes[p]["b"] = nodes[i]["b"].clone();
-            drop[i] = true;
-        }
-        if let Some(p) = parent(&nodes[i])
-            && nodes[i]["cls"] == "XCUIElementTypeStaticText"
-            && nodes[p]["cls"] == "XCUIElementTypeButton"
-            && let (Some(value), Some(name)) =
-                (nodes[i]["text"].as_str(), nodes[p]["text"].as_str())
-            && name.ends_with(&format!(", {value}"))
-        {
-            nodes[p]["b"] = nodes[i]["b"].clone();
-        }
-    }
-    cut_off_rows_scroll(nodes, &barred);
-    if let Some(k) = nodes
-        .iter()
-        .position(|n| n["cls"] == "XCUIElementTypeKeyboard")
-    {
-        let mut window = k;
-        while let Some(p) = parent(&nodes[window]).filter(|&p| p != 0) {
-            window = p;
-        }
-        for (i, dropped) in drop.iter_mut().enumerate() {
-            let mut at = Some(i);
-            while let Some(a) = at {
-                if a == window {
-                    *dropped = i != k;
-                    break;
-                }
-                at = parent(&nodes[a]);
-            }
-        }
-        nodes[k]["p"] = 0.into();
-    }
-    let mut index: Vec<Option<i64>> = Vec::with_capacity(nodes.len());
-    let mut kept = Vec::with_capacity(nodes.len());
-    for (i, mut n) in std::mem::take(nodes).into_iter().enumerate() {
-        let new_parent = match parent(&n) {
-            Some(p) => index.get(p).copied().flatten(),
-            None => Some(-1),
-        };
-        match new_parent {
-            Some(p) if !drop[i] => {
-                n["p"] = p.into();
-                index.push(Some(kept.len() as i64));
-                kept.push(n);
-            }
-            _ => index.push(None),
-        }
-    }
-    *nodes = kept;
+    tidy_nodes(nodes, prompt_listed_apart);
 }
 
 /// XCTest sends no touch-moved event for a point that does not move, so UIKit keeps the velocity of the last real
@@ -1192,5 +1286,71 @@ mod tests {
         assert_eq!(one_page.value, None);
         let sideways = list("Horizontal scroll bar, 2 pages", "0%");
         assert_eq!(sideways.actions, Actions::SCROLL_RIGHT);
+    }
+
+    /// A row is a `Cell` whose nearest list is the one that scrolls, however deep the cells of a form sit: Settings'
+    /// rows come under an `Other` of the table, and Contacts' under the table itself.
+    #[test]
+    fn a_row_two_levels_below_its_list_that_is_cut_off_says_the_list_scrolls() {
+        use phonedriver_core::element::Actions;
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeTable", "b": [0, 62, 402, 402], "f": "vVeS"},
+            {"p": 1, "cls": "XCUIElementTypeOther", "b": [0, 62, 402, 402], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeCell", "b": [0, 380, 402, 420], "f": "vVe"},
+            {"p": 3, "cls": "XCUIElementTypeButton", "text": "Row", "a": ["tap"], "b": [0, 380, 402, 420], "f": "vVe"}
+        ]});
+        let nodes = phonedriver_core::prune::prune(&raw_tree(reply, SCREEN).unwrap());
+        let list = nodes.iter().find(|n| n.role == Role::List).unwrap();
+        assert!(
+            list.actions.contains(Actions::SCROLL_DOWN),
+            "a row cut off by its list's edge: {:?}",
+            list.actions
+        );
+        assert!(
+            !list.actions.contains(Actions::SCROLL_UP),
+            "{:?}",
+            list.actions
+        );
+    }
+
+    /// A SwiftUI menu `Picker` in a form is a button `Size, Medium` the width of its row that opens only under its
+    /// value, so it takes the bounds of its text `Medium`.
+    #[test]
+    fn a_row_takes_the_bounds_of_the_text_its_name_ends_with() {
+        let row = |name: &str, text: &str| {
+            json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+                {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+                {"p": 0, "cls": "XCUIElementTypeButton", "text": name, "a": ["tap"], "b": [16, 100, 386, 140], "f": "vVe"},
+                {"p": 1, "cls": "XCUIElementTypeStaticText", "text": text, "b": [300, 104, 380, 136], "f": "vVe"}
+            ]})
+        };
+        let button = |reply| {
+            let tree = raw_tree(reply, SCREEN).unwrap();
+            tree.nodes
+                .iter()
+                .find(|n| n.role == Role::Button)
+                .unwrap()
+                .bounds
+        };
+        assert_eq!(
+            button(row("About, Version", "Version")),
+            Rect {
+                x: 300.0,
+                y: 104.0,
+                w: 80.0,
+                h: 32.0
+            }
+        );
+        assert_eq!(
+            button(row("About, Version", "About")),
+            Rect {
+                x: 16.0,
+                y: 100.0,
+                w: 370.0,
+                h: 40.0
+            },
+            "a text the name does not end with leaves the row's own bounds"
+        );
     }
 }

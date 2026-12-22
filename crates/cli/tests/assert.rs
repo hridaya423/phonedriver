@@ -1,10 +1,11 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppId, Device, Image, ImageFormat};
-use phonedriver_core::geometry::Scale;
+use phonedriver_core::device::{AppId, Device, DeviceEvent, FrameRef, Image, ImageFormat};
+use phonedriver_core::geometry::{Rect, Scale};
 use phonedriver_core::perf::Reading;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::storage::{File, Snapshot};
@@ -595,5 +596,169 @@ async fn a_replay_invariant_is_held_after_every_step_and_fails_at_the_first_step
     assert!(
         !saved.contains("no-text") && !saved.contains("audit"),
         "an invariant is not a step: {saved}"
+    );
+}
+
+/// The timer a wait for the screen falls back on where the device pushes nothing (decision D381): an answer sooner
+/// than this can only have come from the screen itself.
+const TIMER: Duration = Duration::from_millis(200);
+
+/// A screen whose one line of text is `text`.
+fn screen_with(text: &str) -> RawTree {
+    let node = format!(
+        r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{text}","b":[0,20,360,60],"f":"vVe"}}"#
+    );
+    screen(&[node.as_str()])
+}
+
+/// A frame that moved more than a caret or a spinner: a list dragged, a screen coming in.
+fn changed(seq: u64) -> FrameRef {
+    FrameRef {
+        seq,
+        shown_by: None,
+        device_us: None,
+        changed_area_pt2: 10_000.0,
+        changed_box: Some(Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 360.0,
+            h: 300.0,
+        }),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assert_answers_a_window_change_before_the_poll_that_would_have_followed_it() {
+    let r = rig(screen_with("Paying"), None);
+    let fake = r.fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        fake.set_tree(screen_with("Paid"));
+        fake.emit(DeviceEvent::WindowChanged { package: None });
+    });
+    let began = tokio::time::Instant::now();
+    let ok = r
+        .ok(json!({"that": "text", "text": "Paid", "timeout_ms": 5000}))
+        .await;
+    let took = began.elapsed();
+    assert_eq!(ok["summary"], "asserted \"Paid\" is on the screen", "{ok}");
+    assert!(
+        took >= Duration::from_millis(40),
+        "the assert passed before the screen changed: {took:?}"
+    );
+    assert!(
+        took < TIMER,
+        "the assert waited for the poll that would have come next: {took:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assert_answers_a_frame_before_the_poll_that_would_have_followed_it() {
+    let r = rig(screen_with("Paying"), None);
+    let fake = r.fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        fake.set_tree(screen_with("Paid"));
+        fake.push_frame(changed(1));
+    });
+    let began = tokio::time::Instant::now();
+    let ok = r
+        .ok(json!({"that": "text", "text": "Paid", "timeout_ms": 5000}))
+        .await;
+    let took = began.elapsed();
+    assert_eq!(ok["summary"], "asserted \"Paid\" is on the screen", "{ok}");
+    assert!(
+        took < TIMER,
+        "a device that pushes frames but no window events left the assert on its timer: {took:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assert_answers_a_change_whose_window_events_the_channel_dropped() {
+    let r = rig(screen_with("Paying"), None);
+    let fake = r.fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        fake.set_tree(screen_with("Paid"));
+        for _ in 0..70 {
+            fake.emit(DeviceEvent::WindowChanged { package: None });
+        }
+    });
+    let began = tokio::time::Instant::now();
+    let ok = r
+        .ok(json!({"that": "screen", "text": "Paid", "timeout_ms": 5000}))
+        .await;
+    let took = began.elapsed();
+    assert_eq!(ok["summary"], "asserted the screen is \"Paid\"", "{ok}");
+    assert!(
+        took < TIMER,
+        "an event the channel dropped left the assert on its timer: {took:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assert_on_a_device_that_says_nothing_reads_on_the_wait_itself_and_ends_at_its_deadline()
+{
+    let r = rig(screen_with("Paying"), None);
+    let began = tokio::time::Instant::now();
+    let e = r
+        .fails(json!({"that": "text", "text": "Receipt", "timeout_ms": 450}))
+        .await;
+    let took = began.elapsed();
+    assert_eq!(e.code, -32032, "{e:?}");
+    assert!(e.data["waited_ms"].as_u64().unwrap() >= 450, "{e:?}");
+    assert!(
+        took < Duration::from_millis(600),
+        "the wait went past its own deadline to the poll after it: {took:?}"
+    );
+    let reads = r.fake.tree_reads();
+    assert!(
+        reads <= 4,
+        "{reads} reads in 450 ms on a device that pushed nothing"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_never_stops_drawing_does_not_make_the_assert_read_after_read() {
+    let r = rig(screen_with("Paying"), None);
+    let fake = r.fake.clone();
+    let drawn = tokio::spawn(async move {
+        for seq in 1..=25 {
+            tokio::time::sleep(Duration::from_millis(16)).await;
+            fake.push_frame(changed(seq));
+        }
+    });
+    let e = r
+        .fails(json!({"that": "text", "text": "Receipt", "timeout_ms": 400}))
+        .await;
+    drawn.await.unwrap();
+    assert_eq!(e.code, -32032, "{e:?}");
+    let reads = r.fake.tree_reads();
+    assert!(
+        reads * 2 < 25,
+        "{reads} reads for the 25 frames that woke the wait: a read followed each frame"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assert_ends_when_the_device_goes_away_instead_of_waiting_out_its_timer() {
+    let r = rig(screen_with("Paying"), None);
+    let fake = r.fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        fake.emit(DeviceEvent::Gone);
+    });
+    let began = tokio::time::Instant::now();
+    let e = r
+        .fails(json!({"that": "text", "text": "Paid", "timeout_ms": 5000}))
+        .await;
+    let took = began.elapsed();
+    assert_eq!(
+        e.code, -32003,
+        "a device gone, not an assertion that did not hold: {e:?}"
+    );
+    assert!(
+        took < TIMER,
+        "the assert waited out its timer on a device that went away: {took:?}"
     );
 }

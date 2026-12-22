@@ -4,6 +4,11 @@
 # mobile-mcp is told the emulator's AVD name, which it lists as the device id: AVD_NAME, else read from the emulator.
 # phonedriver's `shell` and `logs` tools are off unless ALLOW_ADB=1 (the mixed jobs) or CORE_SHELL=1 (how the runs of 5 December 2026 went).
 # Exits 1 without starting an agent when `bench reset` fails.
+# Each row carries the whole-second `wall_s` of the old harness and the monotonic nanosecond `child_ns` of the child, so
+# a job that finishes in under a second has a time. `timed-child.py` holds one clock from just before the fork to the
+# reap, so no timer startup is charged to the child, and it forwards the watchdog's kill to the agent it timed.
+# A child that did not exit 0, a transcript that does not end in a successful `result`, and a timing that is not a
+# positive nanosecond count are each never a success.
 set -u
 harness=$1; task=$2; out=$3
 case $harness in
@@ -54,11 +59,16 @@ J
     args+=(--tools Bash --allowedTools "Bash(adb:*)");;
 esac
 start=$(date +%s)
-(cd "$workdir" && claude -p "$prompt" --append-system-prompt "$sys" "${args[@]}" >"$out/$id.jsonl" 2>"$out/$id.stderr") &
+rm -f "$out/$id.timing"
+python3 -S "$here/timed-child.py" "$out/$id.timing" "$workdir" "$out/$id.jsonl" "$out/$id.stderr" -- \
+  claude -p "$prompt" --append-system-prompt "$sys" "${args[@]}" &
 pid=$!
 ( sleep 600; kill "$pid" 2>/dev/null ) &
 wd=$!
 wait "$pid" 2>/dev/null
+child_exit=$?
+child_ns=0
+read -r child_ns child_exit <"$out/$id.timing" 2>/dev/null || :
 if [ "$harness" = mobile-mcp ]; then
   for p in $(lsof -t +D "$workdir" 2>/dev/null) $(lsof -t "$mobilecli_home/daemon.sock" 2>/dev/null); do kill "$p" 2>/dev/null; done
   adb -s "$serial" shell "pkill -f mobilecli" >/dev/null 2>&1
@@ -67,7 +77,19 @@ kill "$wd" 2>/dev/null
 wall=$(( $(date +%s) - start ))
 for p in $(lsof -t "$home/run/daemon.sock" 2>/dev/null); do kill "$p" 2>/dev/null; done
 "$PHONEDRIVER_BENCH" stats "$out/$id.jsonl" | python3 -c 'import json,sys; print(json.load(sys.stdin)["answer"] or "")' >"$out/$id.answer.txt"
+complete=false
+python3 -c 'import json, sys
+try:
+    events = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+except (OSError, ValueError):
+    sys.exit(1)
+last = events[-1] if events else {}
+subtype = last.get("subtype") or ""
+sys.exit(0 if last.get("type") == "result" and not last.get("is_error") and not subtype.startswith("error") else 1)' "$out/$id.jsonl" && complete=true
 if bench check "$tasks" "$task" "$PHONEDRIVER_BIN" "$dev" "$out/$id.answer.txt" "$out/$id.jsonl" >"$out/$id.check.txt" 2>&1; then ok=true; else ok=false; fi
+[ "$child_exit" = 0 ] || ok=false
+[ "$complete" = true ] || ok=false
+[ "$child_ns" -gt 0 ] 2>/dev/null || ok=false
 bench cleanup "$tasks" "$task" "$PHONEDRIVER_BIN" "$dev" >/dev/null 2>&1
 stats=$("$PHONEDRIVER_BENCH" stats "$out/$id.jsonl")
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(harness=sys.argv[2], task=sys.argv[3], success=sys.argv[4]=="true", wall_s=int(sys.argv[5])); d.pop("answer",None); print(json.dumps(d))' "$stats" "$harness" "$task" "$ok" "$wall" | tee -a "$out/results.jsonl"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(harness=sys.argv[2], task=sys.argv[3], success=sys.argv[4]=="true", wall_s=int(sys.argv[5]), child_ns=int(sys.argv[6]), child_exit=int(sys.argv[7]), complete=sys.argv[8]=="true"); d.pop("answer",None); print(json.dumps(d))' "$stats" "$harness" "$task" "$ok" "$wall" "$child_ns" "$child_exit" "$complete" | tee -a "$out/results.jsonl"

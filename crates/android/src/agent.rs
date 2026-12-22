@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use phonedriver_core::device::DisplayMode;
 use phonedriver_core::error::{Error, Op, UserAction};
@@ -13,7 +13,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 
-use crate::adb::{Adb, Result, ShellPacket, ShellStream};
+use crate::adb::{Adb, Attached, Result, ShellPacket, ShellStream};
+use crate::launch_timing::Connect;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -199,25 +200,34 @@ pub async fn deploy(adb: &Adb, serial: &str) -> Result<Deployed> {
             pushed: false,
         });
     }
+    deploy_missing(adb, serial, &path).await?;
+    Ok(Deployed { path, pushed: true })
+}
+
+/// Puts the jar at `path`, which the device has just reported not whole. The shell that starts the agent exits
+/// `JAR_MISSING` only when its own `whole` test fails, so a caller that has that answer does not ask for it again.
+/// Every version left its jar behind (an emulator here held 52), and a running agent keeps the jar it opened, so the
+/// shell that moves the new jar into place takes the others away in the same round trip, and only a failed move is
+/// that shell's failure.
+async fn deploy_missing(adb: &Adb, serial: &str, path: &str) -> Result<()> {
     let part = format!("{path}.part");
     adb.shell(serial, &format!("rm -f {part}")).await?;
     adb.push(serial, JAR, &part, 0o444).await?;
-    let moved = adb.shell(serial, &format!("mv -f {part} {path}")).await?;
+    let moved = adb
+        .shell(
+            serial,
+            &format!(
+                "mv -f {part} {path} || exit 1; for f in /data/local/tmp/phonedriver-agent-*.jar; do [ \"$f\" = {path} ] || rm -f \"$f\"; done || true"
+            ),
+        )
+        .await?;
     if moved.exit_code != 0 {
         return Err(transport(format!(
             "could not move the agent jar into place: {}",
             String::from_utf8_lossy(&moved.stderr)
         )));
     }
-    // Every version left its jar behind (an emulator here held 52), and a running agent keeps the jar it opened.
-    adb.shell(
-        serial,
-        &format!(
-            "for f in /data/local/tmp/phonedriver-agent-*.jar; do [ \"$f\" = {path} ] || rm -f \"$f\"; done"
-        ),
-    )
-    .await?;
-    Ok(Deployed { path, pushed: true })
+    Ok(())
 }
 
 /// The last lines the agent wrote to stdout and stderr, for the daemon's log.
@@ -451,6 +461,7 @@ async fn agent_for(
     serial: &str,
     named: &str,
     boot: Option<&str>,
+    mut timing: Option<&mut Connect>,
 ) -> Result<(Arc<Launched>, bool)> {
     let slot = running(adb, named);
     let mut held = slot.lock().await;
@@ -458,6 +469,13 @@ async fn agent_for(
         && alive.way == serial
         && !alive.drain.is_finished()
     {
+        if let Some(timing) = timing {
+            timing.skipped(
+                "agent_start",
+                "connect",
+                "this daemon's agent on the device was already running",
+            );
+        }
         return Ok((alive, false));
     }
     if let Some((name, token, log, push)) = held.last.clone() {
@@ -470,9 +488,20 @@ async fn agent_for(
             drain: tokio::spawn(std::future::pending()),
         });
         held.alive = Arc::downgrade(&found);
+        if let Some(timing) = timing {
+            timing.skipped(
+                "agent_start",
+                "connect",
+                "the agent this daemon started before was still there",
+            );
+        }
         return Ok((found, false));
     }
-    let launched = Arc::new(launch_new(adb, serial, named, boot).await?);
+    let began = Instant::now();
+    let launched = Arc::new(launch_new(adb, serial, named, boot, timing.as_deref_mut()).await?);
+    if let Some(timing) = timing {
+        timing.took("agent_start", "connect", began);
+    }
     held.alive = Arc::downgrade(&launched);
     held.last = Some((
         launched.name.clone(),
@@ -530,13 +559,19 @@ async fn unanswering_too_long(adb: &Adb, named: &str) -> bool {
 
 /// The device's running agent, or a new one when this daemon knows of none.
 pub async fn launch(adb: &Adb, serial: &str) -> Result<Arc<Launched>> {
-    Ok(agent_for(adb, serial, serial, None).await?.0)
+    Ok(agent_for(adb, serial, serial, None, None).await?.0)
 }
 
 /// Kills this daemon's own running agent, starts a new one and waits for it to listen. One adb shell does the existence check of the
 /// jar, the kill and the start, so a warm start costs one round trip to the device before the agent boots; the jar is
 /// pushed only when the shell reports it missing.
-async fn launch_new(adb: &Adb, serial: &str, named: &str, boot: Option<&str>) -> Result<Launched> {
+async fn launch_new(
+    adb: &Adb,
+    serial: &str,
+    named: &str,
+    boot: Option<&str>,
+    timing: Option<&mut Connect>,
+) -> Result<Launched> {
     let jar = jar_path();
     let name = format!("phonedriver-{VERSION}-{}", random_hex(4)?);
     let token = random_hex(32)?;
@@ -545,7 +580,11 @@ async fn launch_new(adb: &Adb, serial: &str, named: &str, boot: Option<&str>) ->
     let (mut shell, found) =
         start_ready(adb, serial, &jar, &name, &token, &log, push, boot).await?;
     if !found {
-        deploy(adb, serial).await?;
+        let began = timing.as_ref().map(|_| Instant::now());
+        deploy_missing(adb, serial, &jar).await?;
+        if let (Some(timing), Some(began)) = (timing, began) {
+            timing.took("deploy", "agent_start", began);
+        }
         let (again, found) =
             start_ready(adb, serial, &jar, &name, &token, &log, push, boot).await?;
         shell = again;
@@ -554,6 +593,8 @@ async fn launch_new(adb: &Adb, serial: &str, named: &str, boot: Option<&str>) ->
                 "the agent jar is not at {jar} after the push"
             )));
         }
+    } else if let Some(timing) = timing {
+        timing.skipped("deploy", "agent_start", "the jar was already on the device");
     }
     let sink = log.clone();
     let drain = tokio::spawn(async move {
@@ -585,13 +626,7 @@ async fn launch_new(adb: &Adb, serial: &str, named: &str, boot: Option<&str>) ->
 }
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(s: &mut W, v: &Value) -> Result<()> {
-    let mut msg = Vec::with_capacity(256);
-    msg.extend_from_slice(&[0u8; 4]);
-    serde_json::to_writer(&mut msg, v)
-        .map_err(|e| transport(format!("cannot encode a frame: {e}")))?;
-    let length = (msg.len() - 4) as u32;
-    msg[..4].copy_from_slice(&length.to_be_bytes());
-    s.write_all(&msg)
+    s.write_all(&frame_bytes(v)?)
         .await
         .map_err(|e| transport(format!("the agent connection broke: {e}")))
 }
@@ -666,20 +701,45 @@ pub struct Agent {
     pub(crate) launched: Arc<Launched>,
 }
 
+/// Opens the stream of `kind` on the agent's socket, over the connection to the device `attached` made or, without one,
+/// over a connection made here, and says which stream it is.
 async fn open_stream(
     adb: &Adb,
     serial: &str,
     launched: &Launched,
     kind: u8,
-    first: Value,
+    first: &Value,
+    attached: Option<Attached>,
 ) -> Result<TcpStream> {
-    let mut stream = adb.open_abstract(serial, &launched.name).await?;
+    let mut stream = match attached {
+        Some(attached) => {
+            adb.open_abstract_on(serial, attached, &launched.name)
+                .await?
+        }
+        None => adb.open_abstract(serial, &launched.name).await?,
+    };
     stream
-        .write_all(&[kind])
+        .write_all(&opening_bytes(kind, first)?)
         .await
         .map_err(|e| transport(format!("the agent connection broke: {e}")))?;
-    write_frame(&mut stream, &first).await?;
     Ok(stream)
+}
+
+/// What opens a stream: its kind and then its first frame, in one write, so the agent's read of the kind does not wait
+/// for a second packet to carry the frame.
+fn opening_bytes(kind: u8, first: &Value) -> Result<Vec<u8>> {
+    let mut msg = vec![kind];
+    msg.extend_from_slice(&frame_bytes(first)?);
+    Ok(msg)
+}
+
+fn frame_bytes(v: &Value) -> Result<Vec<u8>> {
+    let mut msg = vec![0u8; 4];
+    serde_json::to_writer(&mut msg, v)
+        .map_err(|e| transport(format!("cannot encode a frame: {e}")))?;
+    let length = (msg.len() - 4) as u32;
+    msg[..4].copy_from_slice(&length.to_be_bytes());
+    Ok(msg)
 }
 
 /// Why the agent answered hello with a refusal: a phone that cannot give a hidden display, a locked phone asked
@@ -781,9 +841,23 @@ impl Agent {
         lane: Option<&str>,
         boot: Option<&str>,
     ) -> Result<Agent> {
-        let (launched, started) = agent_for(adb, serial, named, boot).await?;
+        Agent::start_timed(adb, serial, named, display, lane, boot, None).await
+    }
+
+    /// `start_as`, for a connect the daemon's log says the parts of (task 6 of 0.2.5).
+    pub(crate) async fn start_timed(
+        adb: &Adb,
+        serial: &str,
+        named: &str,
+        display: DisplayMode,
+        lane: Option<&str>,
+        boot: Option<&str>,
+        mut timing: Option<&mut Connect>,
+    ) -> Result<Agent> {
+        let (launched, started) =
+            agent_for(adb, serial, named, boot, timing.as_deref_mut()).await?;
         let name = launched.name.clone();
-        match Agent::open(adb, serial, launched, display, lane).await {
+        match Agent::open(adb, serial, launched, display, lane, timing.as_deref_mut()).await {
             Err(failed) if failed.unreachable && started => {
                 forget(adb, named, &name).await;
                 Err(failed.error)
@@ -802,8 +876,8 @@ impl Agent {
                 }
                 // Every connect after `release` comes here: the agent ended at its goodbye, and its name is still held.
                 forget(adb, named, &name).await;
-                let (again, _) = agent_for(adb, serial, named, boot).await?;
-                Agent::open(adb, serial, again, display, lane)
+                let (again, _) = agent_for(adb, serial, named, boot, timing.as_deref_mut()).await?;
+                Agent::open(adb, serial, again, display, lane, timing)
                     .await
                     .map_err(|f| f.error)
             }
@@ -821,6 +895,7 @@ impl Agent {
         launched: Arc<Launched>,
         display: DisplayMode,
         lane: Option<&str>,
+        mut timing: Option<&mut Connect>,
     ) -> std::result::Result<Agent, Box<Failed>> {
         let unreachable = |error| {
             Box::new(Failed {
@@ -843,35 +918,40 @@ impl Agent {
             transport(format!("no hello from the agent ({e}); agent log: {lines}"))
         };
         let asked = std::time::Instant::now();
-        let control = open_stream(
-            adb,
-            serial,
-            &launched,
-            b'C',
-            with(json!({"id": 0, "op": "hello", "version": VERSION, "token": launched.token})),
-        )
-        .await
-        .map_err(unreachable)?;
+        let hello =
+            with(json!({"id": 0, "op": "hello", "version": VERSION, "token": launched.token}));
+        let control = open_stream(adb, serial, &launched, b'C', &hello, None)
+            .await
+            .map_err(unreachable)?;
         let (mut control, farewell) = Farewell::on(control).map_err(unreachable)?;
-        let reply = match display {
-            DisplayMode::Main => read_reply(&mut control, 0)
-                .await
-                .map_err(|e| unreachable(no_hello(e)))?,
-            DisplayMode::Hidden => {
-                tokio::time::timeout(HIDDEN_HELLO_TIMEOUT, read_reply(&mut control, 0))
+        // The second stream's connection to the device is attached while the first waits for its hello, so that round
+        // trip is spent then. Nothing reaches the agent until hello has answered: the stream it opens, the lane it
+        // opens it on, and the encoder's numbers are all said after, as the slow link's bit rate needs (D50).
+        let opening = Instant::now();
+        let attaching = adb.attach_abstract(serial, &launched.name);
+        let hearing = async {
+            match display {
+                DisplayMode::Main => read_reply(&mut control, 0)
                     .await
-                    .map_err(|_| {
-                        Box::new(Failed {
-                            unreachable: false,
-                            error: transport(format!(
-                                "the agent did not open a hidden display within {} s",
-                                HIDDEN_HELLO_TIMEOUT.as_secs()
-                            )),
-                        })
-                    })?
-                    .map_err(|e| unreachable(no_hello(e)))?
+                    .map_err(|e| unreachable(no_hello(e))),
+                DisplayMode::Hidden => {
+                    tokio::time::timeout(HIDDEN_HELLO_TIMEOUT, read_reply(&mut control, 0))
+                        .await
+                        .map_err(|_| {
+                            Box::new(Failed {
+                                unreachable: false,
+                                error: transport(format!(
+                                    "the agent did not open a hidden display within {} s",
+                                    HIDDEN_HELLO_TIMEOUT.as_secs()
+                                )),
+                            })
+                        })?
+                        .map_err(|e| unreachable(no_hello(e)))
+                }
             }
         };
+        let (reply, attached) = tokio::join!(hearing, attaching);
+        let reply = reply?;
         if reply["ok"] != true {
             return Err(Box::new(Failed {
                 unreachable: false,
@@ -879,6 +959,9 @@ impl Agent {
             }));
         }
         let asked = asked.elapsed();
+        if let Some(timing) = timing.as_deref_mut() {
+            timing.held("hello", "connect", asked);
+        }
         let mut first = with(json!({"token": launched.token}));
         if let Some((bit_rate, fps, max_size)) = video_for(display, asked) {
             first["bit_rate"] = json!(bit_rate);
@@ -886,12 +969,19 @@ impl Agent {
             first["max_size"] = json!(max_size);
         }
         let mut farewell = farewell;
-        let video = open_stream(adb, serial, &launched, b'V', first)
+        let attached = attached.map_err(|e| {
+            farewell.unsaid();
+            unreachable(e)
+        })?;
+        let video = open_stream(adb, serial, &launched, b'V', &first, Some(attached))
             .await
             .map_err(|e| {
                 farewell.unsaid();
                 unreachable(e)
             })?;
+        if let Some(timing) = timing {
+            timing.took("video", "connect", opening);
+        }
         let hello = serde_json::from_value(reply).map_err(|e| {
             Box::new(Failed {
                 unreachable: false,
@@ -1032,5 +1122,300 @@ Caused by: java.lang.NullPointerException: Attempt to invoke interface method 'v
             "{text}"
         );
         assert!(!text.contains("UiAutomationConnection"), "{text}");
+    }
+
+    const TOKEN: &str = "0123456789abcdef";
+    const SERIAL: &str = "fake-1";
+    const NAME: &str = "phonedriver-test-0000";
+    /// How long the agent holds its hello, so that it is a slow link and the video stream is asked for its slow numbers.
+    const HELD: Duration = Duration::from_millis(150);
+
+    fn hello_reply() -> Value {
+        json!({
+            "id": 0,
+            "ok": true,
+            "api": 34,
+            "model": "Fake phone",
+            "density": 2.0,
+            "display": {"w": 1080, "h": 2400, "rotation": 0},
+        })
+    }
+
+    fn launched() -> Arc<Launched> {
+        Arc::new(Launched {
+            name: NAME.into(),
+            token: TOKEN.into(),
+            log: AgentLog::default(),
+            crash_push: false,
+            way: SERIAL.into(),
+            drain: tokio::spawn(std::future::pending::<()>()),
+        })
+    }
+
+    /// Everything the peer saw, in the order it saw it, so that a test can say which came first.
+    #[derive(Clone, Default)]
+    struct Seen {
+        notes: Arc<Mutex<Vec<String>>>,
+        added: Arc<tokio::sync::Notify>,
+    }
+
+    impl Seen {
+        fn note(&self, what: impl Into<String>) {
+            self.notes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(what.into());
+            self.added.notify_waiters();
+        }
+
+        fn at(&self, what: &str) -> usize {
+            let all = self.all();
+            all.iter()
+                .position(|s| s == what)
+                .unwrap_or_else(|| panic!("`{what}` was not seen: {all:?}"))
+        }
+
+        fn all(&self) -> Vec<String> {
+            self.notes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+
+        /// Waits until the peer has seen `what`, which is what says a later note has happened without a sleep.
+        async fn saw(&self, what: &str) {
+            loop {
+                let waiting = self.added.notified();
+                tokio::pin!(waiting);
+                waiting.as_mut().enable();
+                if self.all().iter().any(|s| s == what) {
+                    return;
+                }
+                waiting.await;
+            }
+        }
+    }
+
+    /// A stand-in that is the adb server and the agent at once: it answers the host's own requests, each costing
+    /// `cost`, and then speaks the agent's on the same connection. The control stream's hello is answered with
+    /// `hello`, or the connection is dropped instead when it is `None`, and it is held until the second stream's
+    /// connection has been attached or `wait` has passed, whichever is first.
+    struct Peer {
+        addr: String,
+        seen: Seen,
+    }
+
+    impl Peer {
+        async fn start(hello: Option<Value>, cost: Duration, wait: Duration) -> Peer {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            let seen = Seen::default();
+            let attached = Arc::new(tokio::sync::Notify::new());
+            let (mine, hello) = (seen.clone(), Arc::new(hello));
+            tokio::spawn(async move {
+                let mut streams = 0;
+                while let Ok((s, _)) = listener.accept().await {
+                    streams += 1;
+                    let (seen, attached, hello) = (mine.clone(), attached.clone(), hello.clone());
+                    tokio::spawn(async move {
+                        serve(
+                            s,
+                            streams == 1,
+                            cost,
+                            wait,
+                            hello.as_ref().clone(),
+                            seen,
+                            attached,
+                        )
+                        .await
+                    });
+                }
+            });
+            Peer { addr, seen }
+        }
+    }
+
+    fn seen_frame(seen: &Seen, kind: u8, body: &str) {
+        seen.note(format!("stream {} {body}", kind as char));
+    }
+
+    /// The host's two requests for one stream, then the agent's side of it. The hello is held until the other
+    /// stream's connection has been attached: a host that opens the second stream afterwards waits that out here.
+    async fn serve(
+        mut s: tokio::net::TcpStream,
+        control: bool,
+        cost: Duration,
+        wait: Duration,
+        hello: Option<Value>,
+        seen: Seen,
+        attached: Arc<tokio::sync::Notify>,
+    ) {
+        let Some(first) = read_request(&mut s).await else {
+            return;
+        };
+        assert_eq!(first, format!("host:transport:{SERIAL}"));
+        if !control {
+            seen.note("the second stream's connection was attached");
+            attached.notify_one();
+        }
+        tokio::time::sleep(cost).await;
+        s.write_all(b"OKAY").await.unwrap();
+        let Some(second) = read_request(&mut s).await else {
+            seen.note("the connection went after the device was attached");
+            return;
+        };
+        assert_eq!(second, format!("localabstract:{NAME}"));
+        tokio::time::sleep(cost).await;
+        s.write_all(b"OKAY").await.unwrap();
+        let Some((kind, body)) = read_kind_and_frame(&mut s).await else {
+            return;
+        };
+        seen_frame(&seen, kind, &body);
+        if !control {
+            return;
+        }
+        let overlapped = tokio::time::timeout(wait, attached.notified())
+            .await
+            .is_ok();
+        seen.note(match overlapped {
+            true => "the second stream was attached before the hello was answered",
+            false => "the second stream was attached after the hello was answered",
+        });
+        tokio::time::sleep(HELD).await;
+        let Some(reply) = hello else {
+            seen.note("the control stream went without a hello");
+            return;
+        };
+        write_frame_to(&mut s, &reply).await;
+        seen.note("the hello was answered");
+        if let Some(body) = read_frame_body(&mut s).await {
+            seen.note(format!("after the hello: {body}"));
+        }
+    }
+
+    async fn read_request(s: &mut tokio::net::TcpStream) -> Option<String> {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).await.ok()?;
+        let n = usize::from_str_radix(std::str::from_utf8(&len).ok()?, 16).ok()?;
+        let mut buf = vec![0u8; n];
+        s.read_exact(&mut buf).await.ok()?;
+        String::from_utf8(buf).ok()
+    }
+
+    async fn read_kind_and_frame(s: &mut tokio::net::TcpStream) -> Option<(u8, String)> {
+        let mut kind = [0u8; 1];
+        s.read_exact(&mut kind).await.ok()?;
+        Some((kind[0], read_frame_body(s).await?))
+    }
+
+    async fn read_frame_body(s: &mut tokio::net::TcpStream) -> Option<String> {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).await.ok()?;
+        let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut body).await.ok()?;
+        String::from_utf8(body).ok()
+    }
+
+    async fn write_frame_to(s: &mut tokio::net::TcpStream, v: &Value) {
+        let mut msg = vec![0u8; 4];
+        serde_json::to_writer(&mut msg, v).unwrap();
+        let n = (msg.len() - 4) as u32;
+        msg[..4].copy_from_slice(&n.to_be_bytes());
+        s.write_all(&msg).await.unwrap();
+    }
+
+    async fn connect(peer: &Peer) -> std::result::Result<Agent, (bool, Error)> {
+        let adb = Adb::with_addr(&peer.addr).answering_within(Duration::from_secs(5));
+        Agent::open(&adb, SERIAL, launched(), DisplayMode::Main, None, None)
+            .await
+            .map_err(|failed| (failed.unreachable, failed.error))
+    }
+
+    async fn refused(peer: &Peer) -> (bool, Error) {
+        match connect(peer).await {
+            Ok(_) => panic!("the connect was expected to fail"),
+            Err(failed) => failed,
+        }
+    }
+
+    fn frame_text(v: &Value) -> String {
+        serde_json::to_string(v).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_video_streams_connection_is_attached_while_the_control_stream_waits_for_its_hello()
+    {
+        let peer = Peer::start(Some(hello_reply()), Duration::ZERO, Duration::from_secs(2)).await;
+        let agent = connect(&peer).await.unwrap();
+        assert_eq!(agent.hello.model, "Fake phone");
+        assert_eq!(agent.hello.display.w, 1080);
+        let hello = format!(
+            "stream C {}",
+            frame_text(&json!({"id": 0, "op": "hello", "version": VERSION, "token": TOKEN}))
+        );
+        let video = format!(
+            "stream V {}",
+            frame_text(&json!({
+                "token": TOKEN,
+                "bit_rate": 400_000,
+                "fps": 10,
+                "max_size": 1280,
+            }))
+        );
+        let early = "the second stream was attached before the hello was answered";
+        peer.seen.saw(&video).await;
+        let all = peer.seen.all();
+        assert!(all.contains(&hello), "{all:?}");
+        assert!(all.iter().any(|s| s == early), "{all:?}");
+        assert!(
+            all.iter().filter(|s| s.starts_with("stream ")).count() == 2,
+            "each stream is opened once: {all:?}"
+        );
+        assert!(peer.seen.at(early) < peer.seen.at(&video), "{all:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_hello_drops_the_attached_connection_and_still_says_goodbye() {
+        let refusal = json!({"id": 0, "ok": false, "error": "lane in use: the phone's own screen"});
+        let peer = Peer::start(Some(refusal), Duration::ZERO, Duration::from_secs(2)).await;
+        let (unreachable, error) = refused(&peer).await;
+        assert!(
+            !unreachable,
+            "a refusal is not a device to try again: {error}"
+        );
+        assert!(matches!(error, Error::Refused { .. }), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "lane the phone's own screen of this device is already open from this daemon"
+        );
+        let goodbye = format!(
+            "after the hello: {}",
+            frame_text(&json!({"id": 0, "op": "bye"}))
+        );
+        peer.seen.saw(&goodbye).await;
+        let all = peer.seen.all();
+        assert!(
+            all.contains(&"the second stream's connection was attached".to_string()),
+            "{all:?}"
+        );
+        assert!(!all.iter().any(|s| s.starts_with("stream V")), "{all:?}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_goes_without_answering_hello_is_unreachable_and_not_a_refusal() {
+        let peer = Peer::start(None, Duration::ZERO, Duration::from_secs(2)).await;
+        let (unreachable, error) = refused(&peer).await;
+        assert!(
+            unreachable,
+            "a connection that ended is tried again: {error}"
+        );
+        let text = error.to_string();
+        assert!(
+            text.starts_with("connection error: no hello from the agent ("),
+            "{text}"
+        );
+        assert!(text.contains("; agent log: "), "{text}");
+        assert!(
+            !peer.seen.all().iter().any(|s| s.starts_with("stream V")),
+            "{:?}",
+            peer.seen.all()
+        );
     }
 }

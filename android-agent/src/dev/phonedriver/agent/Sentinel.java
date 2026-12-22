@@ -61,7 +61,7 @@ final class Sentinel {
             Image image = r.acquireLatestImage();
             if (image != null) {
                 image.close();
-                lane.stir();
+                lane.painted();
             }
         }, handler());
         Surface surface = reader.getSurface();

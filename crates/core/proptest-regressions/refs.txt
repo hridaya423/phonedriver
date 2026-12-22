@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc e818114cdf575563558e6c05b331eb14a9dd0a3bbb6512f97667d243d23eda83 # shrinks to initial = 1, edits = [Relabel(0)]
+cc a53f244037c5e7ebb4468fbc4c9d409b1c3642d8257cb4b5bf18c1f9c10cd889 # shrinks to initial = 1, edits = [Jump(767728614293425542), Delete(0), Insert(776583936077999232), Delete(606225334106), Delete(352927131085105344)]

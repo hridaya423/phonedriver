@@ -224,6 +224,7 @@ impl Actor {
                 on: None,
                 next: None,
                 expect: Vec::new(),
+                until_checked: None,
             };
             self.guarded_out |= st.approval == Some(Approval::Autonomous);
             let alert = (pick.layer == orders::Layer::Alert)

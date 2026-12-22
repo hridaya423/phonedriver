@@ -22,8 +22,6 @@ final class TreeCache {
     private static final long WALK_HOLDS_NS = 10_000_000_000L;
     private static final int SAMPLE_EVERY = 32;
     private static final long LATE_EVENT_MS = 250;
-    private static final String WEB_VIEW = "android.webkit.WebView";
-    private static final String COMPOSE = "androidx.compose.ui.platform.AndroidComposeView";
     private static final Set<String> SILENT = new HashSet<>();
     private static final AtomicLong GENERATIONS = new AtomicLong();
 
@@ -60,7 +58,7 @@ final class TreeCache {
                 if (audit) {
                     long before = lane.stirs();
                     JSONObject fresh = Accessibility.tree(
-                            ServiceManager.getDisplayManager().getDisplayInfo(Hidden.displayId()));
+                            ServiceManager.getDisplayManager().getDisplayInfo(Hidden.displayId())).tree;
                     r.put("audit", fresh).put("audit_stirred", lane.stirs() != before);
                 }
                 return r;
@@ -116,21 +114,32 @@ final class TreeCache {
         w.stirs = lane.stirs();
         w.at = System.nanoTime();
         boolean quiet = w.at - lane.stirredAt() >= QUIET_NS;
-        w.tree = Accessibility.tree(di);
+        Accessibility.Read read = Accessibility.tree(di);
+        w.tree = read.tree;
         JSONArray windows = w.tree.getJSONArray("windows");
         JSONArray nodes = w.tree.getJSONArray("nodes");
         w.head = windows.toString() + w.tree.optInt("bar");
         w.bodies = new String[nodes.length()];
         w.parents = new int[nodes.length()];
         w.nodes = new JSONObject[nodes.length()];
-        boolean[] parent = new boolean[nodes.length()];
+        // The key names of one node, reused for the next: a body is the node's fields without its parent, which
+        // travels in the `p` array, and copying them costs an array of names per node otherwise.
+        String[] names = new String[0];
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject n = nodes.getJSONObject(i);
             w.parents[i] = n.getInt("p");
-            if (w.parents[i] >= 0) {
-                parent[w.parents[i]] = true;
+            int width = n.length() - 1;
+            if (names.length != width) {
+                names = new String[width];
             }
-            JSONObject body = new JSONObject(n, names(n));
+            int at = 0;
+            for (java.util.Iterator<String> keys = n.keys(); keys.hasNext(); ) {
+                String k = keys.next();
+                if (!"p".equals(k)) {
+                    names[at++] = k;
+                }
+            }
+            JSONObject body = new JSONObject(n, names);
             w.nodes[i] = body;
             w.bodies[i] = body.toString();
         }
@@ -140,33 +149,8 @@ final class TreeCache {
                 w.packages.add(p);
             }
         }
-        w.steady = quiet && nodes.length() > windows.length() && !unannounced(nodes, parent);
+        w.steady = quiet && nodes.length() > windows.length() && !read.unannounced();
         return w;
-    }
-
-    private static String[] names(JSONObject n) throws JSONException {
-        java.util.List<String> names = new java.util.ArrayList<>();
-        for (java.util.Iterator<String> keys = n.keys(); keys.hasNext(); ) {
-            String k = keys.next();
-            if (!"p".equals(k)) {
-                names.add(k);
-            }
-        }
-        return names.toArray(new String[0]);
-    }
-
-    /**
-     * A WebView's tree is built behind its drawing, so a walk right after a frame can be old with nothing left to say
-     * so; a Compose view with no children is still being built.
-     */
-    private static boolean unannounced(JSONArray nodes, boolean[] parent) throws JSONException {
-        for (int i = 0; i < nodes.length(); i++) {
-            String cls = nodes.getJSONObject(i).optString("cls");
-            if (WEB_VIEW.equals(cls) || (COMPOSE.equals(cls) && !parent[i])) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static void whole(JSONObject r, Walk w) throws JSONException {

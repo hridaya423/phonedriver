@@ -352,7 +352,9 @@ impl Served {
         }
     }
 
-    async fn ended(&mut self, method: &str, how: &str) -> ! {
+    // Returns a `String` it never produces: blaze's frontend does not compile an `async fn -> !` waited on where the
+    // match arm's value is wanted (E0381 on `line`), and this is the smallest type that arm accepts.
+    async fn ended(&mut self, method: &str, how: &str) -> String {
         let status =
             tokio::time::timeout(std::time::Duration::from_secs(5), self.child.wait()).await;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;

@@ -35,6 +35,33 @@ pub struct Control {
     events: broadcast::Sender<DeviceEvent>,
 }
 
+struct Answering<'a> {
+    control: &'a Control,
+    id: Option<u64>,
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            self.control.forget(id);
+        }
+    }
+}
+
+/// A cancelled write may have sent part of a length-prefixed frame. No later request can safely follow it.
+struct Writing<'a> {
+    control: &'a Control,
+    halfway: bool,
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        if self.halfway {
+            self.control.sever();
+        }
+    }
+}
+
 impl Control {
     /// Takes over a control stream that has already said hello. Pushed events go to `events`; when the
     /// stream ends, `DeviceEvent::Gone` is sent and every waiting request fails with `DeviceGone`.
@@ -125,6 +152,7 @@ impl Control {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         req["id"] = id.into();
         let (tx, rx) = oneshot::channel();
+        let mut writer = self.writer.lock().await;
         match self
             .pending
             .lock()
@@ -134,17 +162,21 @@ impl Control {
             Some(waiting) => waiting.insert(id, tx),
             None => return Err(gone()),
         };
-        if write_frame(&mut *self.writer.lock().await, &req)
-            .await
-            .is_err()
-        {
-            self.forget(id);
-            return Err(gone());
-        }
+        let mut answering = Answering {
+            control: self,
+            id: Some(id),
+        };
+        let mut writing = Writing {
+            control: self,
+            halfway: true,
+        };
+        write_frame(&mut *writer, &req).await.map_err(|_| gone())?;
+        writing.halfway = false;
+        drop(writer);
         let Ok(reply) = tokio::time::timeout(runs_for + NO_REPLY_MARGIN, rx).await else {
-            self.forget(id);
             return Err(gone());
         };
+        answering.id = None;
         let reply = reply.map_err(|_| gone())?;
         if reply["ok"] == true {
             Ok(reply)
@@ -166,7 +198,7 @@ impl Drop for Control {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpSocket};
 
     use super::*;
 
@@ -178,6 +210,109 @@ mod tests {
         let (agent, _) = listener.accept().await.unwrap();
         let (events, _) = broadcast::channel(4);
         (Control::new("android:x".into(), host, 2.0, events), agent)
+    }
+
+    // Windows loopback swallows a frame that fits its kernel buffers, whatever the buffer sizes are set
+    // to, so the room is taken before the stream is handed over: `try_write` until the socket refuses,
+    // and the peer never reads. Nothing drains it, so the stream stays full for the whole test.
+    async fn connected_with_no_room() -> (Control, TcpStream) {
+        const ROOM: u32 = 16 << 10;
+        let host = TcpSocket::new_v4().unwrap();
+        host.set_send_buffer_size(ROOM).unwrap();
+        let agent = TcpSocket::new_v4().unwrap();
+        agent.set_recv_buffer_size(ROOM).unwrap();
+        agent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = agent.listen(1).unwrap();
+        let host = host.connect(listener.local_addr().unwrap()).await.unwrap();
+        let (agent, _) = listener.accept().await.unwrap();
+        // A fresh socket is not known to be writable and `try_write` refuses before the reactor says so;
+        // readiness is only cleared again by a refused write, which ends the loop.
+        host.writable().await.unwrap();
+        let chunk = [0u8; 8 << 10];
+        let mut filled = 0;
+        let mut full = false;
+        for _ in 0..1024 {
+            match host.try_write(&chunk) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    full = true;
+                    break;
+                }
+                Err(e) => panic!("filling the pipe: {e}"),
+            }
+        }
+        assert!(full, "the pipe took {filled} bytes without filling");
+        let (events, _) = broadcast::channel(4);
+        (Control::new("android:x".into(), host, 2.0, events), agent)
+    }
+
+    fn waiting(control: &Control) -> usize {
+        control
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(0, HashMap::len)
+    }
+
+    #[tokio::test]
+    async fn a_request_dropped_while_it_waits_leaves_no_entry_and_no_reply_of_its_own() {
+        let (control, agent) = connected().await;
+        let (asked, heard) = oneshot::channel();
+        let answer = tokio::spawn(async move {
+            let mut agent = agent;
+            let abandoned = read_frame(&mut agent).await.unwrap();
+            let _ = asked.send(());
+            let following = read_frame(&mut agent).await.unwrap();
+            write_frame(&mut agent, &json!({"id": abandoned["id"], "ok": true}))
+                .await
+                .unwrap();
+            write_frame(
+                &mut agent,
+                &json!({"id": following["id"], "ok": true, "tree": []}),
+            )
+            .await
+            .unwrap();
+        });
+        tokio::select! {
+            _ = heard => (),
+            result = control.request(Op::Tree, json!({"op": "tree"}), Duration::ZERO) => panic!("{result:?}"),
+        }
+        assert_eq!(waiting(&control), 0, "the dropped request left its entry");
+        let reply = control
+            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(reply["tree"], json!([]));
+        assert_eq!(waiting(&control), 0);
+        answer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_dropped_mid_write_gives_up_the_stream_rather_than_half_a_frame() {
+        // Held open: only a given up write may end this stream, not the peer leaving.
+        let (control, _agent) = connected_with_no_room().await;
+        let mut asking = Box::pin(control.request(Op::Tree, json!({"op": "tree"}), Duration::ZERO));
+        tokio::select! {
+            biased;
+            result = &mut asking => panic!("the write went through a pipe with no room: {result:?}"),
+            () = std::future::ready(()) => (),
+        }
+        drop(asking);
+        assert!(
+            control.ended(),
+            "a request dropped with its write blocked left the stream open to carry the rest of the frame"
+        );
+        assert!(
+            matches!(
+                control
+                    .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
+                    .await,
+                Err(Error::DeviceGone { .. })
+            ),
+            "a request after a write was given up was still sent"
+        );
     }
 
     #[tokio::test]

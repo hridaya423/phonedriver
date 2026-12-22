@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import type { Socket } from "node:net";
 import { run, type Binary, type Ran } from "./cli.js";
 import { PhonedriverError, ServerError } from "./errors.js";
-import { ERROR_CLASSES, ERROR_CODES } from "./generated.js";
+import { ERROR_CLASSES, ERROR_CODES, VersionMismatch } from "./generated.js";
+import { checkSamePlan, refuse, type Args } from "./plan.js";
 import { dial, socketPath } from "./socket.js";
 
 export const VERSION = "0.2.1";
@@ -43,6 +44,28 @@ class Refused extends Error {
   }
 }
 
+/**
+ * What stops a batch with a `check_same` step before it is written, or undefined: a daemon that did not answer `true`
+ * to `check_same` in this connection's own `hello`, or a step held to a reading the call does not bind (D1325).
+ * Nothing is sent in either case, and neither check is a call of its own.
+ */
+function checkSameStop(method: string, params: Record<string, unknown>, connection: Connection): PhonedriverError | undefined {
+  const steps = method === "batch" ? params.steps : undefined;
+  if (!Array.isArray(steps)) return undefined;
+  const first = steps.findIndex((step) => typeof step === "object" && step !== null && (step as Args).kind === "check_same");
+  if (first < 0) return undefined;
+  if (!connection.checkSame) {
+    return new VersionMismatch({
+      code: VERSION_MISMATCH,
+      kind: "version_mismatch",
+      reason: `step ${first + 1}: the daemon on this connection is older than this SDK, and keeps no \`check_same\` step, so the value it reads could not be held to; no step ran`,
+      hint: "Upgrade the phonedriver binary this SDK runs (`bin`, or PHONEDRIVER_BIN), then run `phonedriver daemon stop` and send this batch again: the next call starts the new daemon.",
+    });
+  }
+  const why = checkSamePlan(steps);
+  return why === undefined ? undefined : refuse(why);
+}
+
 interface Pending {
   resolve(value: unknown): void;
   reject(error: Error): void;
@@ -54,6 +77,8 @@ class Connection {
   private next = 1;
   private parts: string[] = [];
   private gone: Error | null = null;
+  /** Whether this connection's own `hello` answered `true` to `check_same`. */
+  checkSame = false;
 
   constructor(private readonly socket: Socket) {
     if (socket.destroyed) this.gone = new ServerError("lost the daemon");
@@ -221,7 +246,11 @@ async function greet(options: SessionOptions): Promise<Link> {
   const path = socketPath(options.binary.env);
   const timeout = Math.max(options.callTimeoutMs, START_TIMEOUT_MS);
   let connection = await join(path, options, id);
-  const hello = (version: string) => connection.request("hello", { version, client: "sdk", progress: false, session: id, app_scope: options.appScope }, timeout);
+  const hello = async (version: string) => {
+    const greeted: any = await connection.request("hello", { version, client: "sdk", progress: false, session: id, app_scope: options.appScope }, timeout);
+    // Only a `true` says the daemon keeps a `check_same` step: this connection's own greeting, not a remembered one.
+    connection.checkSame = greeted?.check_same === true;
+  };
   try {
     try {
       await hello(VERSION);
@@ -280,8 +309,11 @@ export class Session {
 
   request(method: string, params: Record<string, unknown>, timeoutMs = this.options.callTimeoutMs): Promise<unknown> {
     return this.exclusive(timeoutMs, async (session) => {
+      const connection = this.link.connection;
       try {
-        const result: any = await this.link.connection.request(method, { ...params, session }, timeoutMs);
+        const stop = checkSameStop(method, params, connection);
+        if (stop) throw stop;
+        const result: any = await connection.request(method, { ...params, session }, timeoutMs);
         if (method === "expect" && Array.isArray(result?.orders)) this.orders = result.orders;
         return result;
       } catch (e) {

@@ -22,6 +22,14 @@ pub(super) struct Seen {
     at: Duration,
 }
 
+impl Seen {
+    /// The tree this read drew, when no window event has been heard since it began: a tree read before a window
+    /// changed is no tree to name a node in. Borrowed where it lies, never copied.
+    pub(super) fn held(&self, heard: u64) -> Option<&RawTree> {
+        (self.heard == heard).then_some(&self.tree)
+    }
+}
+
 /// How long the Simulator's log is waited for. `log show` over the last seconds took 0.9 to 1.7 s on the Mac mini.
 const EXIT_LIMIT: Duration = Duration::from_secs(8);
 /// How far back the log is read for the app a touch was about to land on: it was in front moments ago.

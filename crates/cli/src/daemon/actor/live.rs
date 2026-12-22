@@ -208,6 +208,21 @@ impl Frames {
             return Some(f);
         }
         self.rx.changed().await.ok()?;
+        self.take_newest(device)
+    }
+
+    /// The newest frame, with the ones the watch skipped over, when one has come since the last one taken: `next`
+    /// without the wait, for a reader that must never hold up what it is doing (`checked.rs`). No frame is waited
+    /// for, so a device that keeps sending them cannot keep this from returning.
+    pub(super) fn try_next(&mut self, device: &dyn Device) -> Option<FrameRef> {
+        if let Some(f) = self.unread.pop_front() {
+            return Some(f);
+        }
+        self.rx.has_changed().ok().filter(|new| *new)?;
+        self.take_newest(device)
+    }
+
+    fn take_newest(&mut self, device: &dyn Device) -> Option<FrameRef> {
         let newest = *self.rx.borrow_and_update();
         if newest.seq > self.newest.saturating_add(1) {
             let (after, upto) = (self.newest, newest.seq);
@@ -284,6 +299,8 @@ pub(super) async fn finished(
 pub(super) enum Signal {
     Frame(FrameRef),
     Window,
+    /// The event channel dropped what it could not keep: a change nobody here saw.
+    Lost,
     Display(Size),
     Power,
     Gone,
@@ -323,13 +340,19 @@ impl Actor {
     }
 
     pub(super) fn absorb(&mut self, sig: Signal, at: Duration) -> Option<Input> {
+        if matches!(sig, Signal::Lost) {
+            self.shadow.lost();
+        }
         let input = match sig {
             Signal::Frame(f) => {
-                if self
+                let gap = self
                     .frame_seq
-                    .is_none_or(|seen| f.seq > seen.saturating_add(1))
-                {
+                    .is_some_and(|seen| f.seq > seen.saturating_add(1));
+                if gap || self.frame_seq.is_none() {
                     self.frames_missed = true;
+                }
+                if gap {
+                    self.shadow.lost();
                 }
                 self.frame_seq = Some(f.seq);
                 self.shown_to = f.device_us.map(|t| self.shown_to.map_or(t, |s| s.max(t)));
@@ -365,7 +388,7 @@ impl Actor {
                     }
                 }
             }
-            Signal::Window => {
+            Signal::Window | Signal::Lost => {
                 self.windows_heard += 1;
                 if self.window_heard_at.len() < 16 {
                     self.window_heard_at.push(unix_ms());

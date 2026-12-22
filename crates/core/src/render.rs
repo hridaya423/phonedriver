@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
@@ -88,6 +90,43 @@ pub struct Rendered {
     pub drawn: Vec<Option<crate::aim::Drawn>>,
 }
 
+/// The ids that name one element of a screen and no other, which are the only ones a line can name a control by
+/// (decision D245). Telling them takes one walk of the screen, so a pass that prints many lines walks it once, the
+/// first time it has an id to tell, and a pass whose lines name no control by its id never walks it at all.
+struct Names<'a> {
+    screen: &'a Rendered,
+    once: OnceCell<HashSet<&'a str>>,
+}
+
+impl<'a> Names<'a> {
+    fn of(screen: &'a Rendered) -> Self {
+        Self {
+            screen,
+            once: OnceCell::new(),
+        }
+    }
+
+    /// Whether `id` names one element of the screen and no other.
+    fn names(&self, id: &str) -> bool {
+        let screen = self.screen;
+        self.once
+            .get_or_init(|| {
+                let mut count: HashMap<&'a str, usize> = HashMap::new();
+                for e in &screen.elements {
+                    if let Some(id) = e.id.as_deref() {
+                        *count.entry(id).or_default() += 1;
+                    }
+                }
+                count
+                    .into_iter()
+                    .filter(|(_, n)| *n == 1)
+                    .map(|(id, _)| id)
+                    .collect()
+            })
+            .contains(id)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filters {
     pub interactive: bool,
@@ -171,7 +210,7 @@ impl Rendered {
                 let e = &rendered.elements[i];
                 e.role.is_text_entry()
                     && e.state.contains(ElementState::FOCUSED)
-                    && rendered.in_web_view(e.r#ref)
+                    && rendered.under_web_view(i)
             })
             .collect();
         if claims.len() > 1 {
@@ -236,21 +275,28 @@ impl Rendered {
     /// whose line would only name its role (iOS's table around a form that fits on the screen): its rows print in its
     /// place, one level up (decision D87).
     pub fn listed(&self, e: &Element) -> bool {
-        e.role != Role::Keyboard && !self.silent(e)
+        self.listed_in(e, &Names::of(self))
     }
 
-    fn silent(&self, e: &Element) -> bool {
+    fn listed_in(&self, e: &Element, names: &Names<'_>) -> bool {
+        e.role != Role::Keyboard && !self.silent(e, names)
+    }
+
+    fn silent(&self, e: &Element, names: &Names<'_>) -> bool {
         matches!(e.role, Role::List | Role::Other)
             && !e.children.is_empty()
             && e.actions.is_empty()
-            && self.line(e) == format!("@{} {}", e.r#ref, e.role.name())
+            && self.line_upto(e, MAX_TEXT, names) == format!("@{} {}", e.r#ref, e.role.name())
     }
 
     pub fn in_web_view(&self, r: Ref) -> bool {
-        self.index_of(r).is_some_and(|i| {
-            self.ancestors(i)
-                .any(|a| self.elements[a].role == Role::WebView)
-        })
+        self.index_of(r).is_some_and(|i| self.under_web_view(i))
+    }
+
+    /// Whether element `i` is in a web view.
+    fn under_web_view(&self, i: usize) -> bool {
+        self.ancestors(i)
+            .any(|a| self.elements[a].role == Role::WebView)
     }
 
     /// Whether element `j` is a bar that stays where it is while the page under it scrolls: a "Toolbar", or a fixed bar
@@ -345,9 +391,10 @@ impl Rendered {
             w: b.w + 2.0 * SLACK,
             h: b.h + 2.0 * SLACK,
         };
+        let names = Names::of(self);
         self.elements
             .iter()
-            .filter(|e| self.listed(e) && slack(e.bounds).contains(region))
+            .filter(|e| self.listed_in(e, &names) && slack(e.bounds).contains(region))
             .min_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
             .filter(|e| region.area() * 4.0 >= e.bounds.area())
     }
@@ -381,12 +428,13 @@ impl Rendered {
             Some(r) => Some(self.index_of(r).ok_or(r)?),
             None => None,
         };
+        let names = Names::of(self);
         let shown: Vec<bool> = (0..self.elements.len())
             .map(|i| {
                 let inside = root.is_none_or(|r| i == r || self.ancestors(i).any(|a| a == r));
                 let e = &self.elements[i];
                 inside
-                    && (Some(i) == root || self.listed(e))
+                    && (Some(i) == root || self.listed_in(e, &names))
                     && (!f.interactive || !e.actions.is_empty())
             })
             .collect();
@@ -400,9 +448,9 @@ impl Rendered {
             .filter(|&i| shown[i])
             .filter_map(|i| match &plan[i] {
                 Plan::Own if Some(i) == root => {
-                    Some((i, self.line_upto(&self.elements[i], usize::MAX)))
+                    Some((i, self.line_upto(&self.elements[i], usize::MAX, &names)))
                 }
-                Plan::Own => Some((i, self.line(&self.elements[i]))),
+                Plan::Own => Some((i, self.line_upto(&self.elements[i], MAX_TEXT, &names))),
                 Plan::Line(l) => Some((i, l.clone())),
                 Plan::Skip => None,
             })
@@ -431,7 +479,9 @@ impl Rendered {
         let bare = lines
             .iter()
             .take(limit)
-            .filter(|(i, _)| self.is_unlabeled(*i) && self.shown_id(&self.elements[*i]).is_none())
+            .filter(|(i, _)| {
+                self.is_unlabeled(*i) && self.shown_id_in(&self.elements[*i], &names).is_none()
+            })
             .count();
         if bare > 0 {
             out.push('\n');
@@ -611,14 +661,14 @@ impl Rendered {
 
     /// One element line: `@eN role "label" ["value"] [state…]`.
     pub fn line(&self, e: &Element) -> String {
-        self.line_upto(e, MAX_TEXT)
+        self.line_upto(e, MAX_TEXT, &Names::of(self))
     }
 
-    fn line_upto(&self, e: &Element, max: usize) -> String {
+    fn line_upto(&self, e: &Element, max: usize, names: &Names<'_>) -> String {
         let mut s = format!("@{} {}", e.r#ref, e.role.name());
         if let Some(l) = &e.label {
             let _ = write!(s, " {}", quote_upto(l, max));
-        } else if let Some(id) = self.shown_id(e) {
+        } else if let Some(id) = self.shown_id_in(e, names) {
             let _ = write!(s, " #{}", one_line(id));
         }
         if let Some(size) = list_size(e) {
@@ -654,23 +704,32 @@ impl Rendered {
     /// (decision D796). An Android id shows without its `<package>:id/`, and only when the package is the app in front:
     /// the framework's `android:id/…` and a widget's ids are not names.
     pub fn shown_id<'a>(&self, e: &'a Element) -> Option<&'a str> {
-        let id = e.id.as_deref()?;
-        if e.label.is_some()
-            || e.hint.is_some()
-            || id.contains(char::is_whitespace)
-            || holds_uuid(id)
-            || !e
-                .actions
-                .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
-            || self
-                .elements
-                .iter()
-                .filter(|o| o.id.as_deref() == Some(id))
-                .nth(1)
-                .is_some()
+        let id = nameable_id(e)?;
+        if self
+            .elements
+            .iter()
+            .filter(|o| o.id.as_deref() == Some(id))
+            .nth(1)
+            .is_some()
         {
             return None;
         }
+        self.name_of(id)
+    }
+
+    /// `shown_id` for a pass holding the screen's unique ids (`Names`), which is one walk of the screen for every
+    /// line it prints, not one per line.
+    fn shown_id_in<'a>(&self, e: &'a Element, names: &Names<'_>) -> Option<&'a str> {
+        let id = nameable_id(e)?;
+        if !names.names(id) {
+            return None;
+        }
+        self.name_of(id)
+    }
+
+    /// The id a line prints: an Android id without its `<package>:id/`, when the package is the app in front; the
+    /// framework's `android:id/…` and a widget's ids are not names.
+    fn name_of<'a>(&self, id: &'a str) -> Option<&'a str> {
         match id.split_once(":id/") {
             Some((package, name)) => (package != "android"
                 && self.header.app.as_ref().is_some_and(|a| a.id == package))
@@ -800,6 +859,19 @@ fn chunks(run: &[(usize, Piece)]) -> Vec<&[(usize, Piece)]> {
 
 fn pressable(e: &Element) -> bool {
     e.actions.intersects(Actions::TAP | Actions::LONG_PRESS)
+}
+
+/// The id of a control a line could name it by: one with no label and no hint of its own, no whitespace, no UUID an
+/// app makes anew, and an action to aim it with (decision D245).
+fn nameable_id(e: &Element) -> Option<&str> {
+    let id = e.id.as_deref()?;
+    (e.label.is_none()
+        && e.hint.is_none()
+        && !id.contains(char::is_whitespace)
+        && !holds_uuid(id)
+        && e.actions
+            .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT))
+    .then_some(id)
 }
 
 /// Whether `s` holds a UUID: 8-4-4-4-12 hexadecimal digits.

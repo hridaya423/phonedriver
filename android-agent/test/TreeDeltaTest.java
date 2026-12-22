@@ -94,6 +94,29 @@ public final class TreeDeltaTest {
         List<int[]> same = TreeDelta.plan(ten, ten);
         check(same != null && same.size() == 1 && same.get(0)[1] == 10, "an unchanged list is one run");
 
+        // Repeated rows, which is what a list of identical cards is: every body is the same string, so a run may
+        // begin at any offset that holds it and the planner has to choose as well as rebuild.
+        String[] identical = new String[40];
+        Arrays.fill(identical, node(7));
+        String[] oneMore = new String[41];
+        Arrays.fill(oneMore, node(7));
+        List<int[]> grown = TreeDelta.plan(identical, oneMore);
+        check(grown != null && Arrays.equals(apply(identical, oneMore, grown), oneMore), "a row of identical cards rebuilds");
+        check(grown != null && wire(oneMore, grown).length() < array(oneMore).length(), "a row of identical cards is worth a patch");
+        List<int[]> shrunk = TreeDelta.plan(oneMore, identical);
+        check(shrunk != null && Arrays.equals(apply(oneMore, identical, shrunk), identical), "a shorter row of identical cards rebuilds");
+        String[] alternating = new String[40];
+        for (int i = 0; i < alternating.length; i++) {
+            alternating[i] = node(i % 2);
+        }
+        String[] turned = new String[40];
+        for (int i = 0; i < turned.length; i++) {
+            turned[i] = node((i + 1) % 2);
+        }
+        List<int[]> swapped = TreeDelta.plan(alternating, turned);
+        check(swapped != null && Arrays.equals(apply(alternating, turned, swapped), turned), "two interleaved cards rebuild");
+        check(TreeDelta.plan(new String[0], alternating) == null, "no card held: no patch of duplicates");
+
         Random r = new Random(7);
         List<String> cases = new ArrayList<>();
         int patched = 0;

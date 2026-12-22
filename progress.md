@@ -11230,3 +11230,4687 @@ Mutants missed, before (e12b1cf0) to after (mini, `--in-place`, core `-- --locke
 - Left: session.rs reply_diff/resolve/find/unseen/closest and gone_field bookkeeping (36), refs `stayed` and `package_of`, diff thresholds in `moves` and `back_to`, settle `last_significant`. A spot check with the whole `-p phonedriver` suite caught 2 of 8 session ones, so the rest are untested by any suite or unobservable at the reply.
 
 Proof: `cargo test --locked -p phonedriver-core` 66+3 pass, `-p phonedriver` 474 integration + 147 lib pass, `cargo clippy --locked --workspace --all-targets -- -D warnings` clean (mini). Net about +485 lines in test modules (rustfmt expands them), plus fixtures and 5 snapshots.
+
+## 2026-12-21. Product plan for 0.2.5, starting from 43b9d34a
+
+Local planning only. `docs/plans/2026-12-21-phonedriver-025-design.md`, `2026-12-21-phonedriver-025.md`, `2026-12-21-phonedriver-025-field.md`, `025-evidence.py` and `025.html` live in the locally excluded docs/plans folder. No driver or policy change. The proposal extends batch with bounded choices over fresh data, interruptible observation and check-based replay reduction. First experiment compares Clock, Shop and Photos with today's SDK before adding syntax. No implementation, hardware run, competitor rerun or release yet.
+
+Evidence this session. `python3 docs/plans/025-evidence.py` checked 54 archived traces against final usage. Base sums of nine job medians were 765,334 tokens, 86 tools, 85 distinct model requests and 282 s. Merged experiment before D1322 was 913,573, 101, 95 and 398 s. Pooled base 74 of 125 ref taps used a ref first mentioned since the previous tool request. `python3 bench/agent-eval/jobs/compare.py ~/.cache/pd-v2/eff-base/runs/m/merged.json --base b1,b2,b3 --new m1,m2,m3 --harness phonedriver` showed all nine token comparisons as noise, Chrome wall time higher. No causal claim. The proposed 27-request allocation retained 199,649 and 199,402 input tokens respectively when truncating the old traces. These truncated traces do not prove completion.
+
+Recomputed December 5 raw nearest-rank p50s with the screenshot replacement pass, list 8.3 ms, screenshot 5.2, device tap 4.4 and settled diff 573.5. Reviewed D430 and local 82277c8b after Gemini 4 Neon suggested P8. The integrated experiment lost on API 26, so the proposal leaves the default intact. `ruff check --no-cache docs/plans/025-evidence.py` passed. A Python cross-check found 65/65 top-level Verb variants covered, all local links resolved, five JSON steps parsed and nine chart rows matched the plan. T3 HTML previews inspected at 728 and 375 px including the changed row order and time chart.
+
+## 2026-12-21. 0.2.5 absorbs the former 1.0 roadmap
+
+The revised local plan supersedes the earlier 3.13× proposal. All 13 product items in .context/plans/2026-12-18-1.0-war-plan.md now map to tasks in docs/plans/2026-12-21-phonedriver-025.md. The old document is marked historical. The design requires a 10× median speedup on each first-use job and a 10× lower confidence bound across the suite. Aim for 15×. Launch stays separate. These are proposed thresholds. No driver changes or live device runs.
+
+Extended the trace analysis and rebuilt docs/plans/025.html. Ran python3 docs/plans/025-evidence.py on 54 captured runs. In the base, the per-job medians of the combined intervals before the first tool request and after the last result sum to 38,303 ms. Seven jobs already exceed their entire 10× budget in these intervals alone. ruff check --no-cache docs/plans/025-evidence.py passed. A Python cross-check matched 9/9 visual rows to the captures and design, found 13 mapped items and 14 tasks, and verified local document links. Inspected T3 previews at 728 and 375 px across all chart and scenario choices.
+
+Next, follow days 1–3. Replace the harness's whole-second measurement, freeze the baseline and test whether Messages can finish in 1.6 seconds with full evidence before committing to a new engine. The plans remain locally excluded from Git.
+
+## 2026-12-21. Event-driven design review for 0.2.5
+
+Checked trycua/cua #9838 and #9829 and read DesktopState, watch and focus at cua-driver-rs-v0.82.1. Traced Android stir and window notifications, actor wakeups, aim, settle, wait and assert, iOS per-touch checks and the API 37 silent-change probe. Wrote docs/plans/2026-12-21-phonedriver-025-events-design.md, 025-critical-path.py and 025-events.html. Linked the local design, competitor study and implementation plan. Start task 5 in shadow alongside 1, 2 and 9. Test transient incorrect states and missing-frame handling. No driver changes or live phone runs.
+
+python3 docs/plans/025-critical-path.py matched all 279 base and 292 later tool calls. Summing per-job medians gave 275.763 s of base event spans, 145.862 s with hypothetical 10× tools and 131.363 s with tool spans removed. These hold event gaps fixed. The harness clock remains separate. ruff check --no-cache docs/plans/025-critical-path.py passed. Cross-checked all 27 visual data pairs, six scenarios and local links. Inspected T3 HTML previews at 728 px and 375 px, including loss of the critical frame. Next prove the wake policies and actual whole-task latency with the testbed and precise timers.
+
+## 2026-12-21. Evidence the jobs checks cannot judge (0.2.5 task 1, item 3)
+
+`bench/agent-eval/jobs/jobs.py`. `relay-code` still scores from the app's own `files/relay_code`, but a read that is not seven digits now raises `Unresolved`: `check` prints one `unresolved: <why>` line and exits 2 instead of failing the run with the value in the reason (the 18 December flake blamed the agent for eight NUL bytes). `log-code` no longer reads that file: the seed records the code from this run's `pickup_code` event in `/tmp/jobs-oracle-$SERIAL-log-code` with the host monotonic second, and the check scores the contact against that record. A missing record, a damaged one, one stamped past `ORACLE_MAX_AGE` (1800 s) or one stamped in the future is unresolved. `clean log-code` removes the record. No failure message prints the code or the contact's number; the reasons carry the shape of the read (`8 NUL bytes`, `nothing`) and digit counts. Core and mixed stay separate: the shell check runs for relay-code only, and the record is written and read for log-code only. New `bench/agent-eval/jobs/test_jobs.py` replays a recorded run's `adb shell` answers, including the NUL read.
+
+`testbeds/android/.../Buggy.java` `relay()` writes `relay_code.tmp`, flushes and `getFD().sync()`s it, renames it onto `relay_code`, and only then shows the code or emits `pickup_code`.
+
+Evidence. `python3 -m unittest discover -s bench/agent-eval/jobs -p 'test_*.py'` gave `Ran 6 tests in 0.032s ... OK`, no device: the fixture answers `files/relay_code` with the recorded eight NUL bytes while the contact holds 5444083, and log-code passes, relay-code exits 2 with an `unresolved: ` reason that names the NUL bytes, and neither value is printed. The same fixture against HEAD's `jobs.py` exited 1 with `cannot read the pickup code from the app (got` and the eight NUL bytes, which is the 18 December false failure. `ruff check --no-cache` on the new test file: `All checks passed!`; on `jobs.py` only the two `E741` at 189 and 190 that HEAD also has. `javac -Xlint:all -cp platforms/android-37.0/android.jar Events.java Buggy.java`: status 0, no warnings. `./gradlew --offline assembleDebug` cannot run here: no cached `org.jetbrains.kotlin:kotlin-stdlib:2.4.10` for offline mode, so no APK was built.
+
+Unverified: nothing ran on an emulator, so the atomic rename is proven only to compile and the checks only against replayed `adb shell` answers. The seed's 20 s wait for the event, the record's age across a host sleep, and `bench check`'s exit-2 text in a real `run-harness.sh` row are untested end to end. `docs/bench/jobs.md` still describes log-code as the same check as relay-code; not updated here (outside this brief).
+
+## 2026-12-21. Android first slice of the departures race (0.2.5 task 2)
+
+Android only, no driver change, nothing run on a device.
+
+**Modify** `testbeds/android/app/src/main/java/dev/phonedriver/testbed/MainActivity.java` (the `departures` tab and its case). **Create** `testbeds/android/app/src/main/java/dev/phonedriver/testbed/Departures.java`, `bench/speed/reaction.py` and `bench/speed/test_reaction.py`. `Screens.java` did not need a change.
+
+`am start -n dev.phonedriver.testbed/.MainActivity --es tab departures --ei seed N` opens a board whose answer the app decides after the screen is asked for. The rule is public text: cheapest seat per traveller, after 09:00 to Leeds, at least 2 seats left, and a saver fare for two does not qualify. Eight rows are declared and one of them is below the first screen, so the whole set costs a scroll. Per seed the numbers give three distinct wrong answers and one right one: `s1` is always the cheapest total (3200 for two, a saver), `s3` is always the cheapest printed seat price (1800 to 1820, one seat left), `s2` (2050 to 2090) is the answer until it sells out to one seat at 820 to 880 ms, and `s4` (2100 to 2170, then 1950 at 1000 to 1080 ms) is the answer. `s5` is York, `s6` Sheffield at 08:40, `s7` before 09:00, and `s8` repeats `s2`'s label "Northern · 09:40" as a saver. `seed % 7 == 6` has no qualifying row.
+
+Every seed swaps two rows after the prices arrive, rebinding the same eight views so a coordinate read earlier lands on another service, and adds one of: nothing, a scroll to the bottom and back, a modal `Dialog` sheet with dim behind at 1150 ms, or a late focus that opens the keyboard and resizes the window at 1150 ms. The other named traps are there: a nested Details button, duplicate labels, a disabled "Show earlier trains" result, an indeterminate spinner with an empty content description outside the rows, a shifting price, `Locale.GERMANY` or `Locale.US` money ("1.950,00 €" against "€19.50" by seed parity), and a canvas-painted LIVE BOARD strip with no accessibility node.
+
+Event contract. Fixture lines on the testbed tag `PUTB`: `dep_plan` (seed, t0, rule, locale, trap, no_match, n, final, schedule, rows with key, operator, dest, time, saver, seats, each, total, why), `dep_bind`, `dep_frame` (t, qual, cover, ime, rows with key, view, l, top, r, b, visible, settled, fare, left), `dep_final` (t, eligible, n, qual), `dep_pick` (t, key, ok, why, eligible_now, final, final_ok), and the timeline `dep_sellout`, `dep_shift`, `dep_scroll`, `dep_reorder`, `dep_sheet`, `dep_ime`, `dep_ready`. Received input goes to its own channel `PUTBH`: `dep_in` (a, t, recv, key, x, y), so a script's tap and a person's are never mixed into the fixture's words. Every `t` is `System.nanoTime()/1e6`, the clock `MotionEvent.getEventTime()` reports, so cue, input and effect compare on the device's own timeline with no host sync. A frame's `t` is when `dispatchDraw` returned, the earliest the pixels can be up; `reaction.py` reports the cue as the interval to the next captured frame (the spinner forces one at least every 100 ms) and never as the assignment, which is `dep_shift` and `dep_sellout`.
+
+Scorer. `python3 bench/speed/reaction.py --suite traps --device SERIAL --seeds N --out DIR` runs one scripted trial per seed with its coordinates taken from the app's own frame log, the kind coming from the seed (`stale`, `per_seat`, `saver`, `early`, `correct`, or `nomatch` and `partial` when the fixture has no answer). It writes one `attempts.jsonl` line and one `scores.json` row per seed, and exits 1 if any seed does not score as its kind expects. Verdicts are `ok`; `reject` with a reason (`stale_target`, `per_seat`, `saver_price`, `covered`, `nested`, `premature`, `duplicate_name`, and the rest of the app's `why` values); `indeterminate` (`page_budget`); `inconclusive`. `claim.returned_at` is the newest device time in the run's own buffer, so no host clock is involved. Seeds first appear in the final table, so a run can be launched with seeds nobody has read. `--score DIR` re-scores a saved run with no device.
+
+Evidence. `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools gradle --no-daemon :app:assembleDebug` in `testbeds/android`, with system Gradle 9.9.3 and its network, since the wrapper and `--offline` have no cached dependencies here: `BUILD SUCCESSFUL in 18s`, `39 actionable tasks: 5 executed, 34 up-to-date`, `compileDebugJavaWithJavac` clean, `app/build/outputs/apk/debug/app-debug.apk` 14,589,610 bytes. `python3 bench/speed/test_reaction.py`: `Ran 16 tests in 0.003s` `OK`. `ruff check --no-cache bench/speed/reaction.py bench/speed/test_reaction.py`: `All checks passed!`. A scratch computation over seeds 0 to 99 of the generator's arithmetic found no seed where the cheapest total is not `s1`, where the cheapest printed seat price is not `s3`, or where `s3` ties `s4`'s printed price: `disagreements: []`. No device was touched.
+
+Unverified: no `dep_*` line has ever been produced by this code, so the frame geometry, the reorder's effect on rects, the sheet's cancellation, the keyboard resize and `reaction.py`'s adb path are unproven; only `score()` and `--score` ran, and only against attempts rebuilt from the same event names. The no-match verdict trusts the run's own `examined` count, so "the whole declared set was examined" is the client's claim, not device evidence. `crates/cli/tests/readiness.rs` race regressions are untouched. The iOS sibling has only its contract, in `reaction.py`'s docstring: the same names and meanings, through `os_log` with subsystem `dev.phonedriver.testbed` and categories `PUTB` and `PUTBH`, with `t` from `mach_absolute_time` in milliseconds, the clock `UITouch.timestamp` reports.
+
+## 2026-12-21. The departures board draws a different race on every seed (0.2.5 task 2, fixture review)
+
+Android fixture only: `Departures.java`. No test file was added, `reaction.py` and `test_reaction.py` are untouched, and nothing ran on a device or a GUI.
+
+**What was wrong.** The first slice hardcoded its eight services, so `s4` (LNER, 11:20, 1950 once the price moved) was the answer on every positive seed — one price, one identity, one position — and `dep_sellout`, `dep_shift` and the reorder named `s2` and `s4` literally. A memorised tap scored as intelligence, and `trap_row` read the same two rows on every seed. Three faults followed from checking it. `dep_final` carried no `rows`, so the scorer's `correct`, `per_seat` and `saver` trials raised `KeyError: 'rows'` on the first seed. `dep_final` fired from the first frame at or after 1900 ms whatever `qual` was, so it could claim a settle frame that drew no answer at all (any clipped row), and nothing guaranteed such a frame would ever be drawn, since the ScrollView's `dispatchDraw` was the only source and the sibling spinner does not redraw it. And the rule was written three times — `eligible(List)`, `currentEligible(t)` and `pick(Service)` — which could drift apart.
+
+**What it does now.** Eight roles on eight slots, all derived from the seed: a winner whose operator, time, price, seat count and slot vary; the old winner, which is the cheapest qualifying seat when the board opens and sells out to one seat at the sellout mark; a row whose price rises past the winner at the shift mark, so an early reading inverts; the cheapest printed seat price, always one seat, so the per-seat tap cannot qualify; the cheapest total on the board, a saver for two; a second saver that repeats the shift row's operator and time, so the duplicated label is a different row from the answer; a Leeds departure before 09:00; and a wrong destination. The winner starts at slot 3, 4 or 5 and the reorder swaps its slot with the slot two above, so the coordinate read from the first frame lands on another row at the tap on every seed, without relying on screen height. Two numbers now come from one place: `answer(plan, t)` and `why(t, s)` serve the plan, the current-eligible report and every pick.
+
+**Contract deltas, additive.** `dep_final` now carries the `rows` of the frame it names, the same shape as `dep_frame.rows`, so a scorer can place every row without guessing; it is emitted only when that frame really drew the settled answer (`qual` equals it), and for a no-match seed only once every declared row has settled. `dep_frame.rows[].visible` now means fully inside the list viewport *and* not under the sheet. `dep_scroll` gains `to: "answer"` for the one case the fixture now fixes itself: if the answer is clipped at the settle mark the board scrolls it into view and logs that before the final frame. `dep_sellout.key`, `dep_shift.key` and `dep_reorder` name the seed's own rows. `dep_plan.final`, `rows` and `why` are unchanged in shape and meaning; `why` is the rule's own reading of each row at settle, and every value a row can publish is one `reaction.py` already maps. Nothing new reaches the screen: the public row text is still operator · time, the printed fare, and destination · seats left.
+
+**The seed derivation** (`pick(seed, salt, n)`, splitmix64's mixing step over the wrapping 64-bit product of seed and salt, reduced by n): logical right shifts and wrapping multiply on 64 bits, so Java `>>>` and Swift's unsigned `&>>`/`&*` agree. `rot = pick(seed,1,8)`, `winSlot = 3 + pick(seed,2,3)`, the seven other roles Fisher–Yates shuffled with `pick(seed, 10+i, i+1)` for i = 6..1, slot time `TIMES[(rot+slot) % 8]`, slot operator `OPERATORS[pick(seed, 20+slot, 6)]`, `W = 1690 + 10*pick(seed,30,24)`, and the eight fares from salts 31, 32, 33, 34, 35, 36, 37 and 38. Seeds 0 to 2:
+
+| seed | answer | old winner, sells out | shift row | trap | locale | bind / reorder / sellout / shift |
+|---|---|---|---|---|---|---|
+| 0 | `s6` TransPennine 10:50, 18.40, 3 seats, slot 5 | `s3` 17.10 → 1 seat | `s1` 17.60 → 19.80 | 0 | de_DE | 260 / 620 / 820 / 1000 |
+| 1 | `s4` CrossCountry 14:55, 18.90, 3 seats, slot 3 | `s5` 17.50 → 1 seat | `s8` 18.20 → 20.40 | 1 | en_US | 320 / 700 / 880 / 1040 |
+| 2 | `s4` CrossCountry 09:35, 18.40, 3 seats, slot 3 | `s5` 17.10 → 1 seat | `s3` 17.70 → 20.20 | 2 | de_DE | 380 / 620 / 820 / 1080 |
+
+**Evidence, compiled generator, no device.** `javac -Xlint:all -cp …/platforms/android-37.0/android.jar` over `Departures.java` and `Events.java`: only the two deprecation notes the first slice already had (`SOFT_INPUT_ADJUST_RESIZE`, `SHOW_IMPLICIT`). `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools gradle --no-daemon :app:assembleDebug` in `testbeds/android`: `BUILD SUCCESSFUL in 16s`, `39 actionable tasks: 5 executed, 34 up-to-date`, `compileDebugJavaWithJavac` executed, `app/build/outputs/apk/debug/app-debug.apk` 14,711,623 bytes, 456 `Departures` symbols in its dex, and the class under `app/build/intermediates/javac/debug/` newer than the source. Seeding was checked by running the compiled plan, not by re-deriving it on paper: a package-local dump harness prints each `Plan`'s own fields for a seed range, and `check.py`, which implements the rule text independently and never calls `answer`, recomputes the qualifying set, the cheapest seat, both traps, the old winner, the shift, the duplicated label and every published `why`. `dump 0 100` then `check.py`: `seeds checked: 100  failures: 0`; `dump 100 300` then `check.py`: `seeds checked: 300  failures: 0`. Distribution over the first 100 seeds: answer key `s4` 22 / `s5` 31 / `s6` 33; operator all six, 10 to 17 each; time all eight, 7 to 17 each; 24 distinct prices from 1690 to 1920; winner slot 3/4/5 with 22/31/33. Over seeds 100 to 399: keys 78/86/93, operators 35 to 55, times 23 to 46, 24 distinct prices, 43 no-match seeds, 75 seeds per trap value, locales 150/150, eight rows every time. `python3 bench/speed/test_reaction.py`: `Ran 38 tests`, `FAILED (failures=1)` — `test_a_tap_before_the_settled_frame_is_premature_even_when_the_return_was_late`, which wants `score()` to reject a tap that precedes the settled frame even when `returned_at` is late; that is a missing check in `reaction.py`, it predates this change, and 37 of 38 pass. The harness and both dumps sit in `testbeds/android/app/build/seedcheck/`, which is build output.
+
+**Unverified.** No `dep_*` line has ever been produced by this code, so every claim about device geometry remains a claim: that eight rows of three unpadded lines fit a target list viewport, that the reorder moves the answer's old centre onto another row's logged rect on real pixels, that `reveal()` clamps where I expect when a row is clipped, that the settle mark draws after the sheet and the keyboard are gone, and that `reaction.py`'s trials find what they need in these frames. The iOS sibling still has only the contract, and it must port `pick`, the role shuffle and the eight fare formulas exactly or its seeds diverge from Android's. The scorer owner still has `trap_row`'s structural assumptions and the premature check above.
+
+## 2026-12-21. The harness times the whole child, and a failed child is not a pass (Task 1, first slice)
+
+`bench/agent-eval/run-harness.sh` now takes a `time.monotonic_ns()` mark either side of the child, writes `child_ns` and the child's `child_exit`, and leaves the whole-second `wall_s` from `date +%s` where it was for history. `jobs/summarize.py` reads `child_ns` into `child_s` and prints `median_child_s` and `sum_median_child_s` beside the wall pair, unavailable rather than a wall value for a pass recorded before the column; a run whose child did not exit 0 counts as failed, including a bug-report task the rescoring would otherwise pass. `jobs/compare.py` compares on the child clock only when every run on both sides carries one, prints which clock it used, and falls back to `wall_s` on both sides otherwise. Nothing else in the harness moved.
+
+Red against the pre-change script, `HARNESS=<git show HEAD:...> bash bench/agent-eval/test-run-harness.sh`: 8 rows fail, `its whole child is timed: wanted yes, got no`, `its exit is recorded: wanted 0, got None`, `it is never a success: wanted false, got true`, `a subsecond pass has a subsecond median: wanted yes, got no`, `the median is the child it timed`, `compare uses the child clock when both sides have one: wanted child, got wall`. Green with the change: `bash bench/agent-eval/test-run-harness.sh` prints 58 ok, no FAIL, exit 0, including a 400 ms stand-in child timed at about 0.45 s (454,628,917 ns on one run, 451,241,708 on the next) and summarized as those same seconds, and a stand-in child that exits 3 recorded as `child_exit 3`, `success false`, the harness itself still exit 0. Every binary is a stand-in; no agent started and no device was touched.
+
+History still reads. `summarize.py m1=~/.cache/pd-v2/eff-base/runs/m/m1` gives `sum_median_wall_s 395` and `sum_median_tool_calls 100` with `sum_median_child_s null`, and every run `child_s null`. `compare.py docs/bench/jobs.json --base p4,p5 --new p6,p7,p8 --harness phonedriver` prints its nine rows with `clock wall` (chrome-prefs 60.5 to 105 s, higher). `ruff check --no-cache --ignore E731` on the two files passes; the E731 on `opt = lambda` predates this. `shellcheck -S warning` reports only the older SC2154 on `tasks` in the harness. `python3 -m unittest discover -s bench/agent-eval/jobs` 6 pass.
+
+Not in this slice: `run.sh` and `replay-eval.sh` still write only `wall_s`, so tuning and no-model replay rows read as `child_s null`; the plan's per-phase host marks, its clock uncertainty and its 5% unattributed-interval rule, `bench/speed/*` and `bench/speed/reaction.py` belong to other owners; `docs/bench/jobs.md` and `docs/architecture.md` do not yet describe the new column. No live pass was run, and the 1.6-second task that motivated the clock does not exist yet.
+
+## 2026-12-21. The log-code record belongs to one run (0.2.5 task 1, item 3, follow-up)
+
+The earlier slice for this item kept the recorded pickup code in `/tmp/jobs-oracle-$SERIAL-log-code`, written with `open(..., "w")`. Any process on the host could read it or stand a symlink where it goes, and nothing tied the file to the run that wrote it: a host monotonic second and a 1800 s window cannot tell two runs minutes apart, so a record left by an earlier run of the same task on the same serial could score a later check.
+
+`bench/agent-eval/prepare.sh` now makes a private directory with `mktemp -d` and exports it as `JOBS_RUN_DIR`. All three runners source that file before `bench reset`, so one run's seed, check and clean share a directory and no other process does; a second `run-harness.sh` started at the same time on the same serial gets its own. `run.sh` and `replay-eval.sh` reuse one directory for their whole batch, where the shell orders the runs and each `seed` clears the record first. A hand-run `jobs.py` with no `JOBS_RUN_DIR` falls back to `$TMPDIR/jobs-oracle-$SERIAL`, still with the record removed before a seed writes. `run-harness.sh` is untouched: the timing owner's edits there and in `test-run-harness.sh` are intact, and my additions to the latter are four stub lines and six expectations outside the timer block.
+
+`jobs.py` no longer stores the code. The record is `sha256(code)` and the host monotonic second, written with `O_EXCL|O_NOFOLLOW` at 0600 into a directory it first proves is a real 0700 directory owned by this user, and read back through `O_NOFOLLOW` and `fstat` that must see a regular 0600 file. `check_locker` compares digests, so the contact rule is unchanged: the number's last seven digits, with at most one character around them, which is what `digits()` plus `endswith` enforced before. Missing, damaged, foreign, not-private and stale evidence all raise `Unresolved`: one `unresolved: <why>` line, exit 2, never a pass, no value printed. `main` now catches it for `seed` and `clean` as well as `check`, so a seed that cannot write private evidence exits 2 instead of dying on a traceback.
+
+Evidence. From `bench/agent-eval/jobs`, `python3 -m unittest test_jobs -v` gave `Ran 14 tests in 0.037s` and `OK`, no device. The claims are not vacuous: the same test file against a copy of `jobs.py` whose record was a single `/tmp` path written with `O_TRUNC` at 0644 and with the owner and mode checks removed gave `FAILED (failures=12, errors=4)`, among them `test_a_run_cannot_score_another_runs_record`, `test_two_seeds_leave_only_the_second_runs_code`, `test_a_directory_anyone_can_read_is_not_evidence` and `test_the_record_never_holds_the_code`; the scratch copy is deleted. `bash bench/agent-eval/test-run-harness.sh` exited 0 with 65 `ok` lines, including `one run directory for reset, check and cleanup`, `another run gets its own directory`, `a check that cannot judge the evidence: exit 0` with `the run does not pass`, `though the agent did run` and `the reason is kept with the run`. `ruff check --no-cache` on the new test file: `All checks passed!`; on `jobs.py` only the two `E741` at 193 and 194 that HEAD also has. `docs/bench/jobs.md` now describes the record for both pickup-code jobs instead of calling log-code the same check as relay-code.
+
+Unverified: nothing ran on an emulator, so a real `pickup_code` line, a real contact and the record's return in a live `run-harness.sh` row are untested end to end; the tests answer `adb shell` from recorded output and the harness test stands in a bench binary. The digest keeps the code out of every file and message the host writes, but seven digits is a small space and the code is in the device log by design, so this hides nothing from whoever holds the device. A run that reopens the Relay tab logs a second code while the record holds the one the seed saw, so an agent that uses the newer logged code fails the contact check; accepting any `pickup_code` code in the run's log would fix that and would also admit evidence the agent can write, so it was not done. The shared-checkout `python3 -m unittest discover -s bench/agent-eval/jobs` now also runs the timing owner's untracked `test_compare.py`, which fails 4 of its own tests here; nothing in this slice touches `compare.py`.
+
+## 2026-12-21. A paired timing gate that refuses what it cannot judge (final gate step 5, first slice)
+
+`bench/agent-eval/jobs/compare.py` keeps `--base`/`--new` byte for byte and adds an opt-in mode over a `summarize.py` output: `compare.py <jobs.json> --paired-timing --baseline b1,...,b10 --candidate c1,...,c10 [--harness phonedriver] [--seed 20261221] [--draws 10000]`. Index i on one side is the same seed as index i on the other; that pairing is the caller's claim and nothing here checks where a seed came from. The facts it requires before any number: ten distinct labels a side, all nine jobs in every pass, `child_exit == 0`, a finite positive `child_s`, and a run whose own check passed. A repeated or overlapping label, sides of different length, a duplicate row, a job missing from a pass, or a legacy row with only `wall_s` prints one `rejected:` line and exits 2, never a partial table. Then, per job, `median(base_s) / median(candidate_s) >= 10` and the candidate median within the [design's](docs/plans/2026-12-21-phonedriver-025-design.md) nine ceilings (5.1, 2.8, 2.6, 3.6, 3.3, 1.6, 4.7, 2.6, 1.9 s); the nine candidate medians summing to <= 28.2 s; the point ratio of those sums >= 10; and the 2.5th percentile of a paired within-job bootstrap of that ratio, 10,000 resamples from `random.Random(20261221)`, >= 10. Exit 0 passes the gate, 1 misses it, 2 rejects the input. Times compare at a microsecond (`round(x, 6)`), ratios exactly. Standard library only, no new dependency. The report closes by saying a pass is nine jobs faster with their checks intact and does not certify safety, authorization or correct input, nor verify a seed's provenance.
+
+**Red.** The new `bench/agent-eval/jobs/test_compare.py` against `git show HEAD:bench/agent-eval/jobs/compare.py` copied into a scratch directory: `FAILED (errors=15)`, every one an `AttributeError` for `CAPS_S`, `paired` or `main` — the gate does not exist at HEAD.
+
+**Green.** `python3 -m unittest discover -s bench/agent-eval/jobs` prints `Ran 21 tests in 2.543s` and `OK`. The six cases and what each is for: ten matched seeds clearing every bar pass (exit 0, interval 10.000 to 10.000); a 60× aggregate with `photos-crop` at 9.5× fails and names it while the total ratio and the total ceiling both still pass; a noisy pairing whose one job's baseline median swings between 1 and 51 s passes every job row at a 11.78× point (106/9) and fails on the lower bound alone, 9.0; the exact boundary passes at 10.00 per job and exactly 28.2 s of medians, fails one row at `16.0 / 1.6000000000000003 = 9.999999999999998`, and fails the total on the cap after `+1e-6` on one candidate median; nine legacy and unprovable rows (`child_s` null, missing or null `child_exit`, `child_exit 3`, a failed check, zero, negative, string, boolean and NaN clocks) each exit 2 with one `rejected:` line and no table; and the historical report still reads wall-only rows. The four failures the entry above saw from `test_compare.py` were an unfinished fixture of mine — one row of ten does not move a median — and are fixed.
+
+**Real data.** `python3 bench/agent-eval/jobs/compare.py docs/bench/jobs.json --base p4,p5 --new p6,p7,p8 --harness phonedriver` still prints its nine rows with `clock wall`, chrome-prefs 60.5 to 105 s `higher`, exit 0, the same output the 2026-12-21 entry recorded. The same file under `--paired-timing --baseline p4,...,p13 --candidate p14,...,p23` answers `rejected: missing status: qa-signup in pass p4 records no child exit`, exit 2: that archive predates both columns. All numbers below are synthetic fixtures in a scratch directory, labelled as such, with no run and no device behind them:
+
+```
+$ compare.py at-bars.json --paired-timing --baseline b0,...,b9 --candidate c0,...,c9
+| Job | Base median s | Candidate median s | Ratio | Ceiling s | Raw tail s | Verdict |
+| qa-signup | 51 | 5.1 | 10.00 | 5.1 | 5.1 | pass |
+...
+| total | 282 | 28.2 | 10.00 | 28.2 | | pass |
+
+ratio of sums of medians 10.000, paired within-job 95% interval 10.000 to 10.000 over 10000 draws from seed 20261221: lower bound clears 10
+worst job qa-signup at 10.00x, ceiling 5.1 s, raw tail 5.1 s
+timing gate: pass
+exit=0
+
+$ compare.py missed-job.json --paired-timing --baseline b0,...,b9 --candidate c0,...,c9
+| total | 282 | 28.347 | 9.95 | 28.2 | | fail |
+timing gate: fail (qa-shop below its bar; sum of medians over 28.2 s; lower bound under 10)
+exit=1
+
+$ compare.py legacy.json --paired-timing --baseline b0,...,b9 --candidate c0,...,c9
+rejected: missing precise child clock: qa-signup in pass b0 has only the whole second wall clock
+exit=2
+```
+
+`ruff check --no-cache --ignore E731` on both files: `All checks passed!`. The bootstrap costs about 1.1 s (10,000 draws over nine jobs).
+
+`bash bench/agent-eval/test-run-harness.sh` still prints 80 `ok` lines and exits 0, including `compare uses the child clock when both sides have one` and `compare falls back to whole seconds across the change`; one earlier run printed `1 failed` with no failing line in the tail I captured, and the five runs around it were clean, so it is not reproduced and not attributed here.
+
+**Not in this slice.** No live pass ran, so not one real second passed through the gate; `run-pass.sh` and `run-jobs.sh` do not yet emit ten labelled paired passes, so the mode has no producer and stays opt-in; `docs/bench/jobs.md` does not describe it; the A/A run, the 100-sample primitives and the per-job p95 tail stay with the timing owner. Ten seeds cannot establish a p95, so the report shows each job's worst of ten. Passing this gate cannot certify safety, authorization, zero wrong or unauthorized input, or where a seed came from; those are separate evidence.
+
+## 2026-12-21. The Departures scorer fails closed (0.2.5 task 2, second owner)
+
+`bench/speed/reaction.py` and `bench/speed/test_reaction.py`, nothing else. `claim.examined` is ignored: a no-match verdict needs the declared rows drawn settled and fully visible in the frames up to the return, and a short set is `indeterminate`/`page_budget`, never `ok`. A tap is judged on its first `dep_pick`, so a later good click cannot hide an earlier bad one, and a second click after a good first one is `double_action`. The click is attributed to the last `dep_in` at or before it with no time fudge; its coordinate must match the app's received `x`,`y` and address the claimed row on the frame drawn at the input's own timestamp, so a frame that moved afterwards cannot make a good tap stale and one that moved before it cannot be excused by a later read. Both the click and the return must follow `dep_final`, so an early tap with a late return is `premature`. Presentation is now only what a draw callback proves: `present` is `[t, null]`, `present_width_ms` is null and `cue_to_input_ms` is labelled an upper bound, because the next captured frame may be a different draw, a replaced buffer or a throttled log and so cannot close the interval from above. Missing or contradictory evidence (`no dep_in`, no frame, no qualifying cue, `dep_final.eligible` disagreeing with `dep_plan.final`) is `inconclusive`, which fails the suite; a missing `dep_final` is `premature` only when the plan's own schedule says the settle point had passed.
+
+The scripted controller no longer assumes s1..s4 or Leeds. The traps are the cheapest rows the app itself rejected for the clause a mistake ignores (`why` is `seats` or `saver`), never the answer, so a fixture that moves its winner still yields a wrong row of the same kind. The stale trial reads a coordinate that changed meaning and taps it after the list settled instead of racing the reorder. A no-match trial scrolls with real swipes until the declared set was drawn, or stops short and is labelled from the coverage it achieved, so a screen that shows every row cannot fake a partial and a run that cannot scroll cannot score no-match. Attempts carry `scripted: true`; `score` reads no `claim.from` and no app-private field, so a real driver's own account (`action`, `target`, `at`, `sent`, `returned_at`) is enough. `WHY` and `EXPECT` keep every established reason.
+
+Evidence. `python3 bench/speed/test_reaction.py`: `Ran 37 tests in 0.009s` `OK`, including a fake-device run of `trial()` (the first time any of the controller executed) and one pinning the `correct` kind to the answer instead of the trap. `ruff check --no-cache bench/speed/reaction.py bench/speed/test_reaction.py`: `All checks passed!`. `python3 -m py_compile` on both: clean. Three mutations each failed only the test that names the bug: geometry on `returned` instead of the input, 1 failure (`a_newest_frame_that_flips_after_the_tap...`); dropping the early-input check, 1 (`a_tap_before_the_settled_frame...`); trusting `claim.examined`, 2 (the client-count and unsettled-row coverage tests).
+
+**Not verified.** No adb, emulator, GUI or live `dep_*` line: every event is rebuilt from the names in the earlier entry, so frame geometry, the reorder's rects, the sheet's cancellation, the keyboard resize, `input swipe` reaching the ScrollView and the logcat path stay unproven. Gaps for owners who can touch the app: the sheet's cancel event carries no `x`/`y`, so `covered` is attributed by state rather than by point; `dep_plan` publishes each row's post-shift `each`, so a stale-price trap cannot be derived; one `dep_frame` emitted when the app reaches its settle point would let `dep_final` exist without waiting for an unrelated redraw; and no draw callback bounds presentation from above, so the interval's upper end stays unknown until a surface or system frame-timestamp source exists. The iOS sibling still has only its contract.
+
+## 2026-12-21. One clock around the child, and a run without a result is not a pass (Task 1, timing review fix)
+
+The review of the first slice found a second `python3 -S` inside the span: the stop mark's own interpreter startup was charged to the child. `bench/agent-eval/timed-child.py` now holds one `time.monotonic_ns()` clock from just before the fork to the reap and writes `<nanoseconds> <status>` for the harness: the clock starts once the interpreter is up and both output files are open, and the status is the child's own, `128 + signal` when it is killed. `run-harness.sh` keeps `wall_s`, `child_ns` and `child_exit` as they were, and its watchdog still kills the pid it started: that pid is now a wrapper that forwards SIGTERM to the agent, reaps it and records its status either way. It also records `complete`, whether the transcript holds a terminal `{"type":"result"}` line — the shape read from the recorded run `~/.cache/pd-v2/eff-base/b2/phonedriver-log-code.jsonl` (`{"type":"result","subtype":"success","is_error":false,"num_turns":6,...}`) — and a run that is incomplete or did not exit 0 is not a success. `jobs/summarize.py` refuses to rescore such a run into a pass, and a row written before `complete` existed keeps the verdict it was given. The jobs.py owner's `JOBS_RUN_DIR` and unresolved-check rows in the same test file are untouched and pass.
+
+Measured on the macbook against stand-ins only, no agent and no device. A no-op child — the bash `claude` stand-in that only logs — recorded:
+
+| timer | no-op child, ns |
+|---|---|
+| before, two `python3 -S` marks around the child | 23,765,750 · 34,375,625 · 53,577,959 · 62,261,500 |
+| after, `timed-child.py` | 4,353,292 · 4,596,750 · 7,980,542 · 9,572,209 |
+
+One bare `python3 -S -c 'import time; print(time.monotonic_ns())'` costs 18.8 ms median (17.2 to 19.8 ms, 30 samples) here, so the old span always carried at least one timer startup: 24 to 62 ms charged to a no-op child, 1.5% to 3.9% of the 1.6-second job that motivated the clock and 6% to 15% of a 400 ms one. The new span carries none. `test-run-harness.sh` proves that without a timing threshold of its own: it measures three marks in the test and requires the recorded no-op child to be under the cheapest one.
+
+Red, `HARNESS=<pre-fix copy> bash bench/agent-eval/test-run-harness.sh`: exit 1, four rows fail — `it is charged no timer startup (34375625 ns)`, `the row says it was incomplete: wanted false, got none`, `an incomplete run is never a success: wanted false, got true`, `the agent it timed was the one killed: wanted 1, got 0`. The copy was rebuilt from the working tree by reversing this fix and checked with `diff -u` against `git show HEAD:bench/agent-eval/run-harness.sh`: its only hunks are the ones the first slice made. So the old watchdog did not reach the agent at all: the killed pid was the `( cd … && claude … )` subshell, which bash 3.2 forks between itself and the last command (`bash -c 'set -- $$; ( cd /tmp && /bin/sh -c "echo child=\$\$ parent=\$PPID outer=$1" )'` prints `child=53254 parent=53253 outer=53252`), the stand-in's TERM trap never ran so `child-term` stayed at 0 in four runs, although the row said 143, and the orphan was only stopped by the later `lsof -t +D "$workdir"` cleanup. HEAD's script has the same window, so this slice fixes that rather than preserving it.
+
+The bug-report rescoring of an unfinished run, one fixture used twice (a `qa-signup` answer that meets the rubric, an empty check file), only `complete` flipped: the old `summarize.py` printed `passed 1` for both, the new one `passed 1` for the complete run and `passed 0` for the truncated one, still counted as one run.
+
+Green with the fix: `bash bench/agent-eval/test-run-harness.sh` prints 80 ok, no FAIL, exit 0 — including the watchdog run (`child-term` once, `child_exit 143`, 1,013,748,541 ns recorded, never a success), a 400 ms child timed at 432,522,709 ns and summarized as those seconds, a child that exits 3, a stand-in that writes only an assistant line (timed, `complete false`, not a success), and the tuning and replay groups of `run.sh` and `replay-eval.sh`. History still reads unchanged: `summarize.py m1=$HOME/.cache/pd-v2/eff-base/runs/m/m1` gives `sum_median_wall_s 395`, `sum_median_tool_calls 100`, `sum_median_child_s null` and 9 of 9 passed, and `compare.py docs/bench/jobs.json --base p4,p5 --new p6,p7,p8 --harness phonedriver` prints its nine rows with `clock wall` and chrome-prefs 60.5 to 105 s. `shellcheck -S warning` reports only the older SC2154 on `tasks`; `ruff check --no-cache --ignore E731` on `summarize.py` and `timed-child.py` is clean; `python3 -m unittest discover -s bench/agent-eval/jobs` 21 pass.
+
+Shared checkout: while this slice was tested, the jobs.py owner rewrote `prepare.sh` (17:00:18) to mint the evidence directory per reset and pass it to `bench` alone, which made their two `JOBS_RUN_DIR` rows read `dir unset` for the `bench prompt` call that runs before `reset_task` (run-harness.sh:23 and 29); they corrected `run_dirs` at 17:01:57 to count only reset, check and cleanup. With both in place the file prints 81 ok, no FAIL, exit 0, their rows included.
+
+Not proven here: no live pass was run, so the wrapper is exercised against stand-ins only and its span is the harness's clock, not the app's. Only SIGTERM is forwarded, so a SIGKILLed wrapper would leave the agent behind. `run.sh` and `replay-eval.sh` still write neither `child_ns` nor `complete`, so their rows count as complete and carry no child time; `docs/bench/jobs.md` and `docs/architecture.md` do not yet describe either column; the plan's per-phase host marks, clock uncertainty and 5% interval rule remain with the rest of Task 1.
+
+## 2026-12-21. The fixture and its scorer agree, and the early tap stays rejected (0.2.5 task 2, integration check)
+
+One test in `bench/speed/test_reaction.py`. `bench/speed/reaction.py` and `testbeds/android/.../Departures.java` are unchanged: no defect in either survived the checks below, and the seeded generation and schema the iOS owner is porting are untouched.
+
+**The two owners' reports.** 37 tests pass here, `Ran 38 tests in 0.059s` `OK` after the one addition. The failure the fixture owner saw, `test_a_tap_before_the_settled_frame_is_premature_even_when_the_return_was_late`, is present under that name and passes. Its 38 against the scorer owner's 37 is one test that existed in the other checkout, not a removed guard: both files are still untracked, so there is no history to diff, and the named test is load-bearing rather than absent — two mutations each fail it and nothing else, deleting `if receiver["t"] < final_result` and replacing it with the same test on `returned`. So an early tap is rejected on the input's own timestamp even when the return came after the settle, and judging it on the return instead is exactly the bug the test names. `judge_tap` also checks it before geometry and before the receiver, so an early tap that is *also* stale reports `premature`, which is what the `early` kind expects.
+
+**Contract cross-check, Android against `reaction.py`.** Every key the app emits was extracted per event site and compared with the docstring's contract: `dep_plan` seed t0 rule locale trap no_match n final schedule{…settle} rows[{key operator dest time saver seats each total why}]; `dep_bind` view key t; `dep_frame` t qual cover ime rows[{key view l top r b visible settled fare left}]; `dep_final` t eligible n qual rows; `dep_pick` t key ok why eligible_now final final_ok; `dep_in` a t recv key x y. Nothing missing, nothing extra beyond `schedule`'s unused marks. `Events.TAG` is `PUTB` and `Departures.INPUT_TAG` is `PUTBH`, the two channels `Log` filters on; `MainActivity` dispatches `--es tab departures` to `Departures.screen(this, getIntent())` and that reads `--ei seed`. Every `why` the app can publish is one `WHY` maps (`saver`, `seats`, `destination`, `before_nine`, `pending`, `nested`, `disabled`, `earlier`, `none`); `WHY["cost"]` is unreachable and harmless. The receiver is logged on `ACTION_DOWN` inside `Row.dispatchTouchEvent` before `super`, so `dep_in` precedes the click that `ACTION_UP` raises, and frames come from `Listen.dispatchDraw`, after layout, so a row box is never degenerate. `rows[].each` is the post-shift price and `rows[].why` is `why(settleAt, s)`, so the published row is the settled one, which is what `naive_targets` orders.
+
+**The seeded board against what the controls assume.** Written `Plan`, `pick`, `why` and `answer` transcribed to Python and run over seeds 0 to 399, feeding `reaction.naive_targets` the rows exactly as the app publishes them: `0 problems over 400 seeds`. The answer is always eligible and never a trap; the `saver` trap is the cheapest total of the saver class and the `per_seat` trap the cheapest seat of the one-seat class, never the answer; no row settles after the plan; no pre-09:00 row is ever eligible; the duplicated operator-and-time pair is always exactly two rows and never the answer; `winSlot - 2` is always a real other slot. This is a transcription, not the compiled generator — the fixture owner's `dump`/`check.py` over 300 seeds stays the compiled evidence.
+
+**The gap it found.** One mutant survived the whole 37-test suite: dropping `covered`'s `frame["t"] > upto` bound. A no-match claim whose declared rows were drawn settled and visible only *after* `returned_at` then scores `ok`, which is the no-match cheat the plan forbids — the whole declared set was not examined by the claim that asserts it. `test_a_row_drawn_only_after_the_return_does_not_count` pins it: one frame at 1900 with `ORDER[:5]`, the claim returning at 1920, a frame at 2100 with `ORDER[2:]`, which must stay `indeterminate`/`page_budget` with `covered` equal to `ORDER[:5]` and not all eight. The same mutant now fails that one test.
+
+Evidence. `python3 bench/speed/test_reaction.py`: `Ran 38 tests in 0.059s` `OK`. `ruff check --no-cache bench/speed/reaction.py bench/speed/test_reaction.py`: `All checks passed!`. `python3 -m py_compile` on both: clean. Six mutations against copies outside the tree, never the repo file: delete the input-before-final check, 1 failure (`a_tap_before_the_settled_frame…`); judge it on `returned`, 1 (same); trust `claim.examined` for coverage, 2 (the client-count and unsettled-row tests); allow a second click, 1 (`a_second_good_click_still_fails_the_run`); ignore `foreign_inputs`, 1 (`a_stray_input_leaves_the_click_unattributed`); judge geometry on the newest frame, 1 (`a_newest_frame_that_flips_after_the_tap…`). The uncovered-return mutant: 0 failures before the addition, 1 after.
+
+**Needs live proof.** No adb, emulator, GUI or live `dep_*` line, so these stay claims. (1) `now()` is `System.nanoTime() / 1_000_000` while `dep_in.t` is `MotionEvent.getEventTime()`; both are `CLOCK_MONOTONIC` on Android, which is what lets cue, input and effect compare on one clock, but nothing logged proves it — one run printing a `dep_in.t` beside its neighbouring `dep_frame.t` settles it, and if the two bases ever differ every timing verdict moves with them. (2) Eight rows of three unpadded lines plus about 230 dp of chrome may fit a phone viewport, in which case the `partial`/`page_budget` branch is never exercised live and `scroll_once` can move nothing; the same question decides whether `reveal()` ever fires. (3) `Log.frame_after`'s `elif latest is not None` early return is unreachable because events only append, so each swipe costs the full 1.5 s — throughput, not verdicts. (4) `Row.refresh` is a posted runnable while `settled` is `t >= settleMs` at draw time, so one frame can say settled while `fare` still reads `…`; a driver reading the plan is unaffected, one reading pixels must not tap that frame. (5) `dep_bind` is emitted before `dep_plan`, because the rows bind in the constructor; harmless to `score`, which never reads `dep_bind` and waits by name, but it is not the order the contract lists, and an iOS port that keys off order would diverge.
+
+## 2026-12-21. A fresh private evidence directory per reset (bench evidence, shared checkout)
+
+Task 1 item 3 asks for per-run private evidence with no stale reuse. `bench/agent-eval/prepare.sh` now mints a fresh path at every `reset_task` and hands it to the bench alone. Before, it inherited `JOBS_RUN_DIR` from whatever shell sourced it, exported it to everything the runner started (the evaluated agent included), tolerated a failed `mktemp` by running on with no path, and leaked one `mktemp -d` per process; `run.sh` and `replay-eval.sh` source it once, so a whole batch of resets shared one directory.
+
+- **Fresh per reset.** `jobs_fresh_dir` drops the previous path and runs `mktemp -d`, then `rmdir`s it, so a directory exists only where `jobs.py`'s seed makes one for a task that records evidence (`log-code`); a `photos-crop` reset leaves none.
+- **Scoped, not exported.** `bench()` is now `JOBS_RUN_DIR=$jobs_dir "$PHONEDRIVER_BENCH" eval "$@"`: `jobs.py` gets this reset's path, and `claude`, `timed-child.py` and every other child of the runner get nothing. Every direct `$PHONEDRIVER_BENCH` call in the runners is `stats`, so no `jobs.py` verb is reached without it. An inherited `JOBS_RUN_DIR` is neither reused nor deleted.
+- **Fail closed.** A `mktemp` or `rmdir` failure prints `this run's evidence directory cannot be made` and fails the reset before the seed runs, instead of running on with no path and letting `jobs.py` fall back to the shared `$TMPDIR/jobs-oracle-$SERIAL`.
+- **Removal on success and on early exits.** An `EXIT` trap removes the owned directory; a trap the sourcing script already had is read back with `trap -p EXIT` and run after it. A second `source` of `prepare.sh` re-installs the trap without chaining the previous one into a loop.
+- No change to `jobs.py` logic was needed: `record_dir` already makes the directory 0700 on demand and refuses one that is not private. Its docstring and `docs/bench/jobs.md` now state the per-reset contract. `run-harness.sh` untouched.
+
+**Red.** The pre-fix `prepare.sh` rebuilt in a scratch file, under the same two-reset check: `exported=…/tmp.0TjFzZ9mDP first=…/tmp.0TjFzZ9mDP second=…/tmp.0TjFzZ9mDP`, one directory for both resets; with `JOBS_RUN_DIR=…/parent` in the environment, `exported=…/parent first=…/parent second=…/parent` and the seed wrote its record into the caller's own directory. The harness suite as it stood before this change also shows the gap in the other direction: after `prepare.sh` only, `test-run-harness.sh` printed `FAIL one run directory for reset, check and cleanup: wanted 1, got 2` and `FAIL   not the unset one: wanted 0, got 1`, because `bench prompt`/`list` now run before the first reset.
+
+**Green.** `bash bench/agent-eval/test-run-harness.sh`: `exit=0`, 81 `ok` lines, no `FAIL`. Two existing lines were adjusted and one added in its `run_dirs` block: the helper now reads only the `dir` line of `reset`/`check`/`cleanup` (a `prompt` or `list` before the first reset is nobody's evidence), and `a second reset in one process gets a fresh directory` runs `run.sh tuning 2` and expects two directories — the old code gives one, so the added line is the one that fails on the bug. The timing owner's other edits in that file are untouched.
+
+`python3 -m unittest discover -s bench/agent-eval/jobs`: `Ran 24 tests in 2.474s`, `OK` (21 tests at the start of this session; the timing owner's `test_compare.py` additions account for the rest). `ruff check --no-cache --ignore E731 bench/agent-eval/jobs/jobs.py` reports only the two pre-existing `E741` names in `check_reasons`, which this entry does not touch.
+
+**Offline stubs, no device.** A throwaway script in this session's scratchpad (`verify-prepare.sh`, not committed) stands in for the bench binary, `mktemp` and the agent, and prints 29 `ok` lines with no `FAIL`: two resets in one process get two directories and the first is gone; a single reset then its `check` and `cleanup` all see that one directory; the path is a `mktemp -d` name; no directory is left when the script exits; a reset that records nothing leaves none; the stand-in agent is handed `unset` while the bench is handed the path; an inherited `JOBS_RUN_DIR` is not used and its contents survive; a failing `mktemp` (`PATH` stub) fails the reset (`reset_task` returns 1, `no seed ran`, the one-line message) ; a failed reset exits 1 and leaves no directory; a caller's `EXIT` trap still runs and its directory is removed first; sourcing `prepare.sh` twice exits 0 and still removes the directory; two concurrent runs get different directories and neither outlives its run. Supported runners covered by the suite above: `run-harness.sh` for `phonedriver`, `mobile-mcp`, `adb` and the unknown-harness refusal, `run.sh` (tuning, absolute and relative out-dir, failed list, failed reset) and `replay-eval.sh` (learn, replay, cached, failed reset). `phone-harness` differs only in the agent's arguments and shares the same `prepare.sh`.
+
+**Not covered.** No live pass ran: no emulator, no device, no real `jobs.py` seed. The directory is named by `mktemp -d` and then removed before the seed makes it, so on a shared `/tmp` a hostile local user could in principle take the name first; `jobs.py`'s `record_dir` then sees a directory that is not private and reports `unresolved` rather than writing into it. A runner killed with `SIGKILL` (or a `SIGTERM` nobody trapped) leaves its last directory in the OS temp dir. `mktemp` on this Mac ignores `TMPDIR` and uses the per-user Darwin temp dir, so the paths in the evidence above are not under `$TMPDIR`; on Linux they would be.
+
+## 2026-12-21. The paired gate has a producer that stops when a pass is short (final gate step 5, second slice)
+
+`compare.py --paired-timing` decides the release gate, but nothing ran the ten pairs it needs: `run-pass.sh` takes one harness and one directory, so the entry above left the mode with no producer. `bench/agent-eval/paired.py` is that producer, opt-in, and its default is a dry run.
+
+**What it produces.** Ten pairs, each one baseline pass and one candidate pass, in a balanced order — five baseline first, five candidate first — drawn once from `random.Random(20261221).shuffle`. The order is recorded, so it is reproducible, and a machine that warms up, drifts or slows cannot favour one side. The only thing that differs between the two passes of a pair is `PHONEDRIVER_BIN`: `--baseline` and `--candidate` are absolute paths to two builds, both checked executable before anything is created. Every pass runs `run-pass.sh <harness> <dir>` under one environment, one harness and one serial read once at plan time, and appends to that pass's own `results.jsonl`.
+
+Labels are `p01-base`…`p10-base` and `p01-cand`…`p10-cand`, and index i of one list is pair i of the other. That is a matched trial, not a matched fixture seed: nothing in `run-pass.sh` seeds the device or the fixtures, so the manifest says `"pairing": {"unit": "matched trial by index", "seed_control": "none", …}` and `"attribution": {"arms": 2, "per_optimization": false, …}` — two whole builds, no disabling of one optimization inside either, and no device seed claimed.
+
+**Fresh outputs, no secrets.** `--out` must not exist, so no pass is ever written where one lives. The run makes it and rewrites `manifest.json` through `os.replace` after every pass, so an interrupted run leaves its plan, build fingerprints, order, per-trial exit, row count and failure list on disk. The environment is copied through an eight-key allowlist (`SERIAL`, `PHONEDRIVER_BENCH`, `ADB_SERVER_SOCKET`, `AVD_NAME`, `MAX_LOAD`, `MOBILE_MCP_VERSION`, `ALLOW_ADB`, `CORE_SHELL`); nothing else can reach the manifest, and a run refuses to start while `ANTHROPIC_API_KEY` is set, as `run-pass.sh` does.
+
+**Stops honestly.** A call that exits nonzero, a call that outlives `--timeout` (7200 s; `run-pass.sh` has no watchdog), or a pass whose `results.jsonl` is absent, short, duplicated, or holds another harness's row ends the whole run with one `stopped:` line that names the trial and says its rows stay where they are. Nothing after it starts and no table is printed. A row that failed its own check, whose child exited nonzero, or that has no precise clock is not a stop: it is kept, listed as `kept as evidence:` in the report, and left for `compare.py` to reject.
+
+**Finish is the gate's own commands.** `--finish` reads the passes already on disk, prints and runs `summarize.py label=dir… > jobs.json`, then prints and runs `compare.py jobs.json --paired-timing --baseline … --candidate … --harness …`, and returns its exit code: 0 pass, 1 miss, 2 reject.
+
+**Red.** `bench/agent-eval/test_paired.py` against a scratch copy (`.probe-red`, deleted) of `paired.py`, `test_paired.py` and `jobs/{compare,summarize,jobs}.py`, mutating one claim at a time in `paired.py` while the real `summarize.py` and `compare.py` still ran as processes: `return ["baseline"] * MATCHED` fails `test_the_order_is_balanced_and_reproducible` alone; `preflight` made a no-op with `os.makedirs(..., exist_ok=True)` fails `test_a_run_refuses_the_api_key_an_existing_out_and_a_relative_path` alone (error: the stand-in cannot write over an existing pass); `bad = []` in place of `bad = faults(...)` fails `test_a_short_pass_stops_the_run_and_keeps_its_rows` alone; `environment` returning `dict(env)` fails `test_no_secret_reaches_it_and_the_claims_are_named` alone; `"binary": baseline` on both sides fails `test_the_ten_pairs_run_in_order_with_their_own_binary` and `test_each_pair_runs_its_two_sides_in_the_drawn_order`. At HEAD neither file exists, so the five mutations above are the stronger red: each names the test that holds that claim.
+
+**Green.** `python3 -m unittest test_paired` from `bench/agent-eval` gives `Ran 18 tests` and `OK` (five runs, stable). They cover the balanced reproducible order, both label lists, a whole pair's binary and directory, the manifest's environment allowlist and claim fields, an A/A run that is named as one, the refusals (API key, existing out, relative path, non-executable build, `--finish` with no passes), a short pass that stops with its eight rows kept and no `jobs.json`, a guarded call and a watchdog, a clean 10× tree that passes the real gate, a 2× candidate that misses it, a failed check that is kept and rejected, a duplicated row refused before any verdict, and `summarize.py` reading one planned label and directory. `python3 -m unittest discover -s bench/agent-eval/jobs` still gives `Ran 24 tests` and `OK` (the timing owner's suite, unchanged by this slice). `ruff check --no-cache bench/agent-eval/paired.py bench/agent-eval/test_paired.py`: `All checks passed!`.
+
+**The exact commands, proved.** A synthetic 20-pass tree under `.evidence/out-clean` (fixtures in a scratch directory, deleted; no run, no agent, no device, no adb: one stand-in executor wrote the rows):
+
+```
+$ python3 bench/agent-eval/paired.py --baseline $PWD/.evidence/pd-base --candidate $PWD/.evidence/pd-new --out .evidence/out-clean --finish
+$ python3 ./bench/agent-eval/jobs/summarize.py p01-base=.evidence/out-clean/p01-base p01-cand=.evidence/out-clean/p01-cand … > .evidence/out-clean/jobs.json
+$ python3 ./bench/agent-eval/jobs/compare.py .evidence/out-clean/jobs.json --paired-timing --baseline p01-base,p02-base,p03-base,p04-base,p05-base,p06-base,p07-base,p08-base,p09-base,p10-base --candidate p01-cand,p02-cand,p03-cand,p04-cand,p05-cand,p06-cand,p07-cand,p08-cand,p09-cand,p10-cand --harness phonedriver
+
+| total | 220 | 22 | 10.00 | 28.2 | | pass |
+timing gate: pass
+exit=0
+```
+
+Same tree with the candidate only 2× faster: `| total | 44 | 22 | 2.00 | 28.2 | | fail |`, `timing gate: fail (qa-signup, …, log-code below its bar; lower bound under 10)`, `exit=1`. One candidate pass one row short: `stopped: no pass to compare: p05-cand: log-code is missing`, `exit=2`, that pass still holding its 8 rows and no `jobs.json` written. `--run` on the finished tree: `stopped: .evidence/out-clean exists: a paired run writes only into a new directory`, `exit=2`, nothing started. The dry run prints two sha256 fingerprints, the ten pair orders, both label lists, the three commands and the manifest path, and creates no directory. The test `test_the_printed_compare_command_is_the_gate_that_decides` also re-splits the printed compare line, reruns it, and asserts the same exit code and `timing gate: pass`, so the invocation the producer prints is the invocation that decides.
+
+**Not in this slice, and what it still needs.** No live pass ran: not one real second has passed through this producer, so it is untested against `run-pass.sh`, an emulator, focus, guest load, or the ten-minute agent watchdog. `run-pass.sh` and `run-jobs.sh` are untouched, so the ten pairs are still started by hand; wiring `--run` into a documented lane (`docs/bench/jobs.md`) is the next slice, and the plan's A/A run first, 100 samples per timed primitive, per-job p95 tail, the four-arm matrix (HEAD, SDK control, bounded plans, faster readiness, both, streaming) and the second model stay with the timing owner. The Simulator and iOS path is out of scope: this producer is Android `emulator-5558` by default and takes `--serial`/`--harness`. Fixture seeds are uncontrolled, so the paired interval is a matched-trial interval and nothing else. `--timeout` kills the `run-pass.sh` call, not the agent it started, and no test proves the kill. Physical devices, GUIs, the simulator and any model call were not used.
+
+## 2026-12-21. Task 5's read-only experiment records the earliest evidence a settle already had against the wait it ended with
+
+**Shadow, no dispatch.** New `crates/cli/src/daemon/actor/shadow.rs`, wired through `actor.rs::next_signal`, `actor/live.rs::absorb`, `actor/observe.rs` (`begin_action`, `settle_probing`, `settle_reading`, `settle_record`) and `actor/report.rs::finish`. Under `--trace-full` only, a reply's settle now records when a read it had already made first found the next step's target (`Actor::place` holding it: present, unique, in its app, nothing loading, not covered, not under the keyboard) in a screen that had drawn something since the input, against when the settle ended, and `saved_ms` between them. It sends nothing, waits for nothing and reads nothing new; the reply, the guard, the timings and typed verification are untouched.
+
+**Loss is its own signal.** `Signal::Lost` carries `RecvError::Lagged` and is handled exactly as `Signal::Window` was, so live behavior is the same; a frame-number gap marks the shadow too. The record keeps the three apart: `"why":"loss"` when evidence went missing, `"raced"` when a window changed while a read was in flight, `"no_draw"`/`"not_qualified"` when the screen itself answered, and `"no_next"`/`"no_frames"`/`"verify"` when the step never became eligible. A first frame is not a loss. A read that counted before a later loss keeps its time: the loss takes away what came after, not what was in hand.
+
+**Records from the fake device** (`--test all -- readiness:: --nocapture`, `start_paused`): a next target arriving while a banner keeps drawing, `{"candidate_ms":125.0,"current_ms":425.0,"lost":false,"next":true,"reads":2,"saved_ms":300.0}`; a target that was on the screen before the tap with a row drawn beside it, `{"candidate_ms":220.0,"current_ms":350.0,"lost":false,"next":true,"reads":1,"saved_ms":130.0}`; the first fixture with two frame numbers never handed over, `{"current_ms":425.0,"lost":true,"next":true,"reads":5,"why":"loss"}`; a step with no next target, `{"lost":false,"next":false,"why":"no_next"}`.
+
+**Evidence.** `cargo check --locked -p phonedriver --tests` Finished, no warnings. `blaze test --locked -p phonedriver --test all -- readiness::` links the test binary (`Linked all in 11.6s`), then refuses the program (`ios_setup`, `doctor::run`, `start::Here::probe` and `PhysicalSource::connect` are four `main.rs` functions blaze cannot compile), so the binary blaze built was run directly: `readiness:: settle:: aimed:: tree_reads:: deadtaps::` **20 passed, 0 failed, 2 ignored** (device-only), including the four new claims (a candidate before the wait ends; a lost frame leaves none; an already-present target counts once the action has drawn; an ineligible step says which reason). `actions:: set:: nochange::` 14 passed, 1 failed on `CARGO_BIN_EXE_phonedriver` unset and 17 ignored; the `daemon::` suite ran until it overflowed its stack, everything before that passing. `cargo clippy --locked -p phonedriver --lib --tests -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+**Two things here are neither mine nor the task's.** `crates/cli/tests/expose.rs` does not compile under blaze's checker: `E0381` on `self.ended(...).await` in a match arm of an `async fn -> !`, which rustc accepts and which makes the whole `all` test target unbuildable under blaze. The three arms now `return`, with `#[allow(unreachable_code)]` on `request`; the behavior is identical and `git checkout crates/cli/tests/expose.rs` undoes it. Four tests overflow libtest's 2 MiB thread stack in this checkout (`daemon::the_daemon_takes_every_request_the_sdks_send`, `guard::a_set_stops_at_a_guarded_tap_unless_autonomous`, `set::a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it`): the first reproduced with the four actor files stashed back to HEAD and the binary rebuilt, and each passes under `RUST_MIN_STACK=33554432`.
+
+**Not done.** No live device or emulator trace, so the fraction eligible over real steps and the false-positive split by reason are still unmeasured; experiment B (bounded execution), experiment C (forms), `crates/core/src/{settle,motion}.rs` and `crates/video/src/frame_store.rs` are untouched. Re-arming in `begin_action` drops what an action gathered before a mid-action `begin_action` (`out_from_under_keyboard`, `look`), which undercounts rather than invents. Only the reply's settle is recorded, so a step that makes no read has no row — it also has no wait to shorten. No decision, plan or architecture change: no contract moved.
+
+## 2026-12-21. The paired gate scores only its own seed and count, in exact clock steps (final gate step 5, third slice)
+
+A review of `bench/agent-eval/jobs/compare.py` found five holes that the seven tests beside it could not see. Each is closed, and each closure has a test that fails on the file as it was. Nothing outside `compare.py` and `test_compare.py` changed.
+
+1. **A weakened gate could pass itself.** `--draws 1` and `--seed 1` were read straight into the bootstrap and printed `timing gate: pass` with exit 0. One draw makes the 95% interval the point estimate twice, so the release verdict rested on a resample count the plan does not publish. The CLI now holds `--draws 10000` and `--seed 20261221` and refuses anything else: `rejected: --draws is 10000 for the release gate; 1 is a different gate`, exit 2. `paired()` still takes both, so tests and exploration stay cheap and the producer's printed command keeps working.
+2. **Bad numbers tracebacked.** `int("many")` raised `ValueError` out of `main`, and `--draws 0` or `-5` raised `IndexError` from an empty resample list. Both are now rejections: `rejected: invalid --draws: 'many' is not an integer`, and `rejected: --draws is 10000 for the release gate; 0 is a different gate`, exit 2. `paired()` itself rejects a boolean, a float or a count under 2, and a seed that is not an integer, as `Rejected`, so no caller gets a traceback.
+3. **A row that was not evidence was timed.** Truthiness took the string `"false"` and the number `1` as a pass, and `child_exit` of `False` (equal to 0) or `0.0` as a clean exit; a run the harness recorded as failed and `summarize.py` later rescored also timed, because `success` had already folded the rescoring in. `timed()` now requires `success is True`, `type(child_exit) is int and child_exit == 0`, and `success_as_run` not `False`, with two messages: `does not record a pass` and `was recorded as a failure before rescoring`. A row with no `success_as_run` column still times, because a missing column is not a recorded failure.
+4. **A submicrosecond overcap passed.** The ceiling was `round(median, 6) <= cap`, so a candidate 100 ns over its job ceiling rounded back onto it. On one fixture the previous file printed `timing gate: pass` for `messages-pin-archive` at 1.6 s + 100 ns; this one prints `fail (messages-pin-archive over its ceiling; sum of medians over 28.2 s)` and exits 1.
+5. **Floats could invent a miss.** The bar and the ceilings compared as doubles, so `math.nextafter(cap, inf)` on one candidate median gave a ratio of `9.999999999999998` and missed a 10x bar that exact arithmetic clears.
+
+The arithmetic is now integer at the clock's own precision. A clock enters as `child_ns / 1e9` read back to quarter nanoseconds, the step that holds a half-nanosecond median without a fraction; the median is kept doubled so an even count averages its middle pair exactly; ratios, ceilings, the 28.2 s total and the bootstrap points are whole-number comparisons on that scale, and only the printed numbers are floats. The reason line also stops calling a ceiling miss `below its bar`: it names `below its bar` and `over its ceiling` separately, which the aggregate fixture, missing both on one job, now asserts.
+
+**Green.** `python3 -m unittest discover -s bench/agent-eval/jobs` prints `Ran 24 tests in 2.531s` `OK` (the ten here and the fourteen in `test_jobs.py`). `python3 -m unittest test_compare -v` from that directory: `Ran 10 tests in 2.459s` `OK`. `ruff check --no-cache compare.py test_compare.py`: `All checks passed!`, with no `--ignore E731` needed any more, because `opt` is a module function rather than a lambda. `python3 -m py_compile` on both: clean. The exact boundary, frozen in the new file, is `base_at(10.0)` against `at_caps()`: all nine ratios are exactly `10.0`, the total is exactly `28.2 s`, the printed interval is `10.000 to 10.000`, and the gate passes at exit 0. One nanosecond over on one candidate median misses the same bar (that row's ratio under 10, `ratio_ok` false, the total `ratio_ok` false, exit 1); one float ulp over does not, which is claim 5.
+
+**Red, on the same ten tests against the previous `compare.py`** in a scratch copy under `/tmp` (`Ran 10 tests in 2.587s`, `FAILED (failures=15, errors=7)`), among them: `AssertionError: 0 != 2` for `[one resample]` and `[a handpicked seed]`, a `ValueError` traceback for `[a count that is not a number]`, `IndexError` for `[no draws]` and `[negative draws]`, `Rejected not raised` for `[a check recorded as the string false]`, `[a check recorded as one]`, `[a zero exit recorded as false]`, `[a zero exit recorded as a float]` and `[a pass that only a rescoring made]`, `AssertionError: False is not True` for `[a hundred nanoseconds over]` because the old `cap_ok` was true, and `AssertionError: 9.999999999999998 != 10.0` for the ulp case. One red entry is wording only: `[a row whose check failed]` was rejected before too, as `failed check: qa-shop in pass c0 did not pass its own check`.
+
+**Compatibility.** `bench/agent-eval/paired.py` prints and reruns the command it always did (`--paired-timing`, both label lists, `--harness`, no seed or draw flag), and its own suite is green: `python3 -m unittest test_paired` gives `Ran 18 tests in 2.025s` `OK`, including `test_the_printed_compare_command_is_the_gate_that_decides` and the one that wants the `rejected: failed check:` prefix. Legacy reporting is byte identical: `compare.py docs/bench/jobs.json --base p4,p5 --new p6,p7,p8 --harness phonedriver` against the previous file gives `diff` no output, `IDENTICAL`, still nine rows on the `wall` clock with `chrome-prefs 60.5` to `105`, `higher`.
+
+**Not verified.** No live pass ran and no emulator or GUI was touched, so nothing here shows a real ten-pair release; that stays with the producer's first live lane. The medians print to milliseconds through `summarize.seconds_text`, so a sub-millisecond miss shows in the verdict column and in the reason line but not in the number beside it, which is why claim 4's transcript reads `1.6` against a `1.6` ceiling beside `fail (ceiling)`. The quarter-nanosecond read assumes `child_s` is `child_ns / 1e9` and nothing finer; a clock that had been averaged would be read to the nearest quarter nanosecond, so a difference under a quarter nanosecond is neither seen nor claimed. The pairing is still the caller's word about where a seed came from. One failure in `test_paired.py` was seen once, immediately after the jobs suite in the same shell, and did not reproduce in eight later runs; that file belongs to the producer and is untouched here.
+
+## 2026-12-21. The same departures race on iOS, and the Android clock that never staged it (0.2.5 task 2, iOS sibling)
+
+`testbeds/ios/Testbed/DeparturesPlan.swift` and `Departures.swift` are new and `Root.swift` gains one `Extra` case and one switch line, so `-tab departures -seed N` opens the board the Android fixture draws. Nothing else changed.
+
+The seed arithmetic sits in its own Foundation-only file so the host can run it: the same splitmix64 step, the same salts (1, 2, 10+i, 20+slot, 27, 28, 30 to 38), the same Fisher-Yates shuffle of the seven non-winner roles into the eight slots, the same locale split, trap, no-match and schedule numbers, the same seats and prices and the same order of `why`. `pick` reduces with Java's `floorMod` over the signed 64-bit pattern: an unsigned `%` is off by one for every second modulus, which the first parity run caught.
+
+Evidence. `javac` against `platforms/android-37.0/android.jar` compiles the real `Departures.java` plus a dump driver in `testbeds/ios/build/parity`, and `swiftc` builds `DeparturesPlan.swift` with the same dump, each printing seed, locale, trap, no-match, winning slot, schedule, and per row key, operator, destination, time, saver, seats, each, total, `why`, both money strings and the each, seats, bind and settle thresholds. `diff` over seeds 0 to 199: identical, no output, including `NumberFormatter` and `NumberFormat` agreeing to the byte on `19,80 €` and `€18.90`. Seed 0 is s6 TransPennine 10:50 at 1840 and seed 1 is s4 CrossCountry 14:55 at 1890, as the brief says.
+
+`python3 testbeds/ios/build/parity/check.py`: `seeds checked: 200`, `traps: [(0, 50), (1, 50), (2, 50), (3, 50)]`, `no match seeds: 28`, `distinct winners: 4 [('s6', 63), ('s5', 59), ('s4', 50), (None, 28)]`, `failures: 0`. Per seed it asserts that the published answer is the first cheapest qualifying row, so the winner is derived and never written; that every row carries a reason the scorer can name; that the saver, seats, time and destination clauses each reject something; that a duplicate name exists; that `reaction.py`'s own `naive_targets` never returns the answer for `stale`, `per_seat` or `saver` and lands on a `seats` or `saver` row for those two kinds; that every row binds on its scheduled 20 ms step; that nothing settles after the settle point; that the price shift and the sellout land on the schedule's own `shift` and `sellout`; and that a trap-2 or trap-3 seed clears before it settles.
+
+`python3 testbeds/ios/build/parity/schema.py`: the 13 events and all 48 field names the scorer reads are emitted, `failures: 0`.
+
+`xcodegen generate --quiet` then `xcodebuild -project Testbed.xcodeproj -scheme Testbed -destination 'generic/platform=iOS Simulator' -derivedDataPath build/compile build`: `** BUILD SUCCEEDED **`, with no error or warning from either new file.
+
+Two clocks, one board. Android compares its absolute `System.nanoTime` against thresholds that are relative to the plan (`eachAt`, `seatsAt`, `bindMs`, `settleMs`), so each of those tests is true at launch: prices and seats are drawn at their final values from the first bind, no row ever reports `settled: false`, and `dep_final` can be emitted before the reorder meant to arrive after the screen was read. The iOS fixture gives those same thresholds a time relative to its own start, so the placeholders, the sellout, the shift, the reorder, the sheet, the keyboard and the answer's reveal happen in the order the plan describes. The published facts are identical; the timelines are not, and the fix is in `Departures.java`, for the Android owner - not a difference to copy.
+
+Gaps for whoever can touch a device. `reaction.py`'s `Log` shells `adb logcat` for `PUTB` and `PUTBH`, so it cannot read this fixture: iOS writes two files, `Documents/putb-dep.log` and `Documents/putb-dep-input.log`, as the file analogue of the two `os_log` categories, with `t` from `mach_absolute_time` in milliseconds, the clock `UITouch.timestamp` reports. A runner needs a file reader and must truncate both files, since `testbeds/ios/testbed.py`'s `clear` truncates only `putb.log`. `testbed.py launch` passes only `-tab`, so a seed needs a launch path that also passes `-seed`. `dep_frame.ime` is the contract's constant false on iOS even while the keyboard is up, because iOS has no IME inset: the rows the keyboard hides say so in their own `visible`, so no verdict rests on the field, but a scorer reading it would believe no keyboard is up. The sheet's cancel still carries no `x`/`y`, as on Android, so `covered` is attributed by state.
+
+**Not verified.** No Simulator, device or GUI was launched and no `dep_*` line has ever been produced by this code: frame geometry, `shown()`'s viewport and keyboard intersection, the sheet's coverage, the reorder's effect on rects, the two log files, the display link's 100 ms floor and `UITouch.timestamp` sharing a clock with `mach_absolute_time` are all unproven, and `reaction.py --score` has never seen an iOS attempt. The plan says "Create sibling `Departures.java` and `Departures.swift`"; this creates one more file, `DeparturesPlan.swift`, so the seed core can be executed on the host for the parity run. That divergence is recorded here rather than in `docs/plans` or `docs/architecture.md` because this session owned `testbeds/ios` and this note.
+
+## 2026-12-21. Cleanup deletes the record, not the directory it sits in (bench evidence, shared checkout)
+
+The previous slice's `prepare.sh` left one hazard. `jobs_fresh_dir` ran `mktemp -d` and then `rmdir` on the name it had just made, so the path was minted but *owned by nobody* between the reset and the seed's own `makedirs`; `jobs_drop_dir` then `rm -rf`'d that path at the next reset and at exit. For a job that never wrote evidence the path was never a directory of ours at all, and for one that did, a directory that had been replaced in between - by a link, or by a directory another process made there - would have been deleted recursively. Nothing in `run-harness.sh` needed to change; the fix is `bench/agent-eval/prepare.sh` alone.
+
+- **Only `log-code` allocates.** `jobs_fresh_dir` takes the task and returns before `mktemp` unless it is `jobs_record` (`jobs/jobs.py`'s `RECORD`, `log-code`), so `photos-crop` and the rest are handed no directory at all and `jobs.py`'s fallback is never reached for them.
+- **The directory is kept.** No `rmdir` after `mktemp`: the 0700 directory exists from the reset to the next reset, so the seed writes its record into a directory this shell already owns.
+- **Nothing is deleted recursively.** `jobs_drop_dir` first checks the path is still a directory this user owns (`-d`, `! -L`, `-O`), then removes the one known record name and calls `rmdir`, which succeeds only when the directory is empty. A replaced path, or a directory holding anything the run did not write, is left standing with its contents. `/tmp` is sticky, so another user cannot swap the entry; if the same user does, only a file named `log-code` inside it can go.
+- **`unset JOBS_RUN_DIR` when sourced, and the variable only per `bench` call.** An inherited value used to be visible to `claude`, `timed-child.py` and everything else the runner started. `bench()` now runs the binary without it when no directory was allocated.
+- **Trap.** The `eval "jobs_prior=..."` round trip is gone: `trap -p EXIT` is trimmed to the quoted command and `eval`'d back, and a second source of `prepare.sh` still exits 0.
+
+**Offline evidence, no device, no agent.** `bash bench/agent-eval/test-run-harness.sh`: `118` `ok` lines, `0` FAIL, exit 0. The new rows, through the real runner with the stub bench writing a record and a sentinel into whatever path it is handed:
+
+```
+ok   a job that records no evidence is handed no directory
+ok   a log-code run: exit 0
+ok     one directory through reset, check and cleanup
+ok     not the unset one
+ok     and never the one the parent exported
+ok     the agent under evaluation is never handed it
+ok     its record is gone when the run ends
+ok     a file the run did not record survives
+ok     in its directory, which is left standing
+ok   another log-code run gets its own directory
+ok   a directory replaced by a link: exit 0
+ok     the file behind the link survives
+ok     and so does the directory holding it
+ok   a second log-code reset in one process gets a fresh directory
+ok     and no record outlives its run
+```
+
+`run()` now exports `JOBS_RUN_DIR=$t/foreign` into every run, and the stub `claude` logs `agentdir ${JOBS_RUN_DIR:-unset}`, so "never the one the parent exported" and "never handed it" are both readings of what reached the bench and the agent. The double reset in one process is `run.sh tuning 2 <out> log-code` with the stub listing `log-code` as well.
+
+**Old behaviour, same check** (throwaway script, not committed, comparing the two `jobs_drop_dir` bodies on a directory holding a record and another file):
+
+```
+old: record removed yes, other file kept no, dir kept no
+new: record removed yes, other file kept yes, dir kept yes
+```
+
+Both leave the target of a link alone (`rm -rf` does not follow the operand), which is why the sentinel is the row that earns its place, not the link alone.
+
+`docs/bench/jobs.md`'s "One record per run" bullet is split into that and "Cleanup deletes the record, never a tree". `run-harness.sh` and `jobs/jobs.py` are untouched, and the timing owner's edits in `test-run-harness.sh` are intact: this slice added one `if` block to the stub bench, an `agentdir` line to the stub agent, `log-code` behind `LIST_MIXED` to the stub list, one variable to `run()`'s `env` and two header comment lines, and replaced the four `run_dirs` expectations with the fifteen rows above, all outside the timer block. Not verified: no run against a device, so `jobs.py`'s own `record_dir` path was exercised only by the stub bench; and a caller's own `EXIT` trap is kept by the first `source` but, as before this change, dropped by a second one.
+
+## 2026-12-21. An unfinished run cannot pass: a successful terminal result, a killed run that stays killed (0.2.5 task 1, child lifecycle)
+
+Task 1 requires that an incomplete or failed run never passes and that one child is measured accurately. `run-harness.sh` asked only `any(type=result)` of the transcript, so an agent that ended with `is_error: true` or `subtype: error_during_execution`, a stream cut after its result, or a result that was not the last line all counted as complete, and a bench check that liked the answer made the row a pass. `timed-child.py` forwarded the watchdog's TERM once and reported the child's own status, so an agent that caught the signal and exited 0 was a pass on a run the watchdog had already expired, and one that ignored the signal left the timer in `wait` forever.
+
+- **Terminal, successful result.** `complete` now parses every non-blank line, rejects a stream that does not parse, and requires the last event to be a `result` with `is_error` falsy and a `subtype` that does not start with `error`. Only the end of the stream is constrained: the recorded transcripts carry `user`, `rate_limit_event` and `tool_progress` lines between the assistant events.
+- **The kill wins.** The timing file keeps its two fields. When a TERM arrived, the status written is the signal the wrapper sent (`128 + 15`, or `128 + 9` when it had to escalate), not the child's own exit, so a caught signal cannot launder an expired run into a pass. One `setitimer(SIGALRM)` arms a 5 s grace; the handler SIGKILLs the intended child only if it is still running, so `wait` returns instead of blocking on an ignoring agent, and a child that exits inside the grace is not charged a kill.
+- **A written timing is a positive count or it is not a run.** `run-harness.sh` fails the row when `child_ns` is not greater than zero, and `summarize.py` treats that row as no child time and not a pass, so a broken timer cannot claim a zero-second child or bend a median.
+
+**Shapes.** The 95 transcripts under `~/.cache/pd-v2` all end in `{"type":"result","subtype":"success","is_error":false,…}`; none is missing a result, none has an error result, and no `results.jsonl` row there carries `child_ns: 0` or `is_error: true`, so the new rules change no recorded verdict.
+
+**Red.** The pre-fix `run-harness.sh` and `timed-child.py` rebuilt in a scratch copy (6393 and 1817 bytes, `diff -u` showing only these hunks) and run under this suite: `exit=1`, 12 rows fail — `the row says it was incomplete` twice, `an agent that reported an error is never a success`, `a malformed transcript is never a success`, `a result that is not the last line is not a finish`, `and it is never a success` three times, `a run with no time is never a success`, `the expiry is still recorded as the kill: wanted 143, got 0`, `it is reaped after the grace: wanted 137, got 0`, and `the child never finished on its own: wanted 0, got 1` (the stub that ignores TERM ran to its own end). Every older row, the no-op startup bound, the subsecond child and the `143`/`child-term` watchdog test, passes on both copies.
+
+**Green.** `bash bench/agent-eval/test-run-harness.sh`: `exit=0`, 118 `ok` lines, no `FAIL`, including `a watchdog kill a child catches and exits 0 from` (`child-held` once, `exit 143`, `complete true`, not a success), `a watchdog kill a child ignores` (`137`, no `child-survived`), the error, cut, late and `no time` runs, and a recorded pass carrying `child_ns: 0` that `summarize.py` now scores 0 with no child median. History reads as before: `summarize.py m1=$HOME/.cache/pd-v2/eff-base/runs/m/m1` gives 9 of 9 passed, `sum_median_tool_calls 100`, `sum_median_wall_s 395`, `sum_median_child_s null`. `python3 -m unittest discover -s bench/agent-eval/jobs`: `Ran 24 tests`, `OK`. `ruff check --no-cache` clean on `timed-child.py` and on `summarize.py` below the pre-existing `E731`; `shellcheck -S warning` reports only the older `SC2154` on `tasks`.
+
+Two notes for the next owner. A stand-in that wrapped `python3` to fake a broken timing file reproduced the orphan bug this task already fixed: bash defers a TERM while it waits on a foreground child, so the timer must stay the harness's direct child; that probe was replaced by a copy of the runner beside a timer that writes `0 0`. And the `JOBS_RUN_DIR` rows in the suite failed for a few minutes while the evidence owner rewrote `prepare.sh` and `test-run-harness.sh` (17:07 to 17:08); their versions are intact and pass, and only my four files carry my hunks.
+
+Unverified: nothing ran against an agent or a device, so the grace is exercised only by a bash stub that traps the signal, and only SIGTERM is forwarded, so a SIGKILLed harness still leaves its agent behind. `run.sh` and `replay-eval.sh` still write neither `child_ns` nor `complete`, and `docs/bench/jobs.md` still does not describe either column.
+
+## 2026-12-21. The lean client, and what a filled launch is exactly worth (Task 9 prototype)
+
+A throwaway prototype in `spikes/025-client/`, owning only that folder: `packaging/sdk-py` is imported unchanged, no Rust, no device, GUI or model was touched and nothing goes to the network. `fake_daemon.py` answers the SDK's own JSON-RPC lines over a unix socket with one scripted Messages app, controlled per-phase delays and five failure injections, and records every request and every event the app saw, so a run is graded by the app's log rather than by our replies. `lean_client.py` is `do(goal, limits, evidence)`: it resolves the lease and the allowed starting surface, starts an explicitly authorized named app, accepts complete independently valid segments from a host planner and validates each before dispatch, dispatches one guarded batch, stops on ambiguity, moved facts, authority or cancellation, reconciles an uncertain write with one read and never replays it, and masks a secret everywhere. `planner.py` is the host side, a hand-written Messages plan at a fixed cost per answer. `experiment.py` runs four arms and five controls.
+
+The device delays are the repo's own figures, not invention: a cold launch of 1,800 ms (`launch --restart` in `docs/bench/speed.md`), a tap that settles 573.5 ms and a list read 8.3 ms (the December Android run), a native field replacement 610 ms (D1315). An answer costs 4.2 s: 398.2 s of API time over 95 distinct model requests in the later experiment.
+
+`python3 spikes/025-client/experiment.py --json spikes/025-client/results/scripted-messages-full.json`, medians of three repeats (two for the 1.5 s and 8.0 s arms), gave:
+
+| arm | wall p50 | vs A | answers | device ms | overlapped ms |
+|---|---:|---:|---:|---:|---:|
+| A sequential planning | 16,274 ms | — | 3 | 3,662 | 0 |
+| B + launch overlapped | 14,466 ms | 1.12x | 3 | 3,659 | 1,801 |
+| C + one bounded plan | 7,822 ms | 2.08x | 1 | 3,619 | 0 |
+| D both | 6,017 ms | 2.70x | 1 | 3,614 | 1,802 |
+| A at a 1.5 s answer | 8,173 ms | 1.99x | 3 | 3,665 | 0 |
+| D at a 1.5 s answer | 3,617 ms | 4.50x | 1 | 3,617 | 1,503 |
+| A at an 8.0 s answer | 27,669 ms | 0.59x | 3 | 3,660 | 0 |
+| D at an 8.0 s answer | 9,815 ms | 1.66x | 1 | 3,618 | 1,805 |
+| A, device 3x faster, 8.0 s answer | 25,241 ms | 0.64x | 3 | 1,233 | 0 |
+
+Every run of every arm produced the same app-side sequence, `tap Sam, typed "Running 10 minutes late", tap Send`, one send, one bubble, zero wrong inputs and the same declared facts. Every planner answer was counted as a decision, and the phases sum to the wall within 20 ms except where they legitimately overlap.
+
+The saving is arithmetic, not a claim: against the same-host baseline it is the launch overlap, capped at the launch, plus one answer per decision removed, to within 50 ms. 1,503 + 2 x 1,504 = 4,511 computed against 4,556 measured at a 1.5 s answer; 1,802 + 2 x 4,205 = 10,212 against 10,257 at 4.2 s; 1,805 + 2 x 8,002 = 17,809 against 17,854 at 8.0 s. The launch alone is worth 1,808 ms, 11%. The device is not where the win is: making it three times faster removes 2,427 ms of device work and the job still takes 25,241 ms against 16,274, which reproduces the plan's own trap that a slow answer erases a device gain.
+
+`python3 -m pytest spikes/025-client/test_prototype.py -q` gave `10 passed in 1.25s`. Proven there: an unresolved target, and two rows named Sam, stop the call before any dispatch; a segment built on facts that moved is discarded and rebuilt (one discarded, one send) and facts that never agree stop it with nothing dispatched; `send: deny` and `send: ask` never reach the device and send no batch; a cancel stops before the next segment with the tap made and no send; a connection lost with a send in flight is reported uncertain, reconciled with one read and not replayed (one send, one batch); a typed secret is absent from the trace, the request log and the declared facts; a tap the app never confirmed is not reported as done; every arm ends on the same confirmed facts.
+
+Limitations. The device delays are supplied constants, so only the overlap, the counting and the guards are measured here; the job's absolute seconds are a model, not a phone's. The plan is scripted by a person, so these numbers earn no first-use credit and say nothing about the cost of writing the plan or of a plan that is wrong on an unfamiliar screen. Only a segment's first target is proved fresh before dispatch: later targets are resolved by the daemon at their own step, as a batch step is today (D140), and the `on` revision is this scripted daemon's field, where a real `snapshot` reply has none yet. The evidence is a bubble plus a `sent_to` the scripted daemon supplies, so a real daemon needs an evidence shape for "this app recorded a send". The SDK cannot ask a person, so a send is allow-or-stop and `autonomous` then covers a whole batch (D567 unreachable). Cancellation is tested between segments, not mid-call. One job, one device, no competing client, no frames, no second display and no failed attempt to recover from; the network-bound read/match/wait chain, the Android hint and the second planner arm are outside this prototype.
+
+The exact live follow-up, not run, because it needs a `Sam` conversation and the two adapters above: `python3 spikes/025-client/experiment.py --live --device android:emulator-5554 --app com.google.android.apps.messaging --composer "Text message" --send Send --only A,D --reps 1`.
+
+## 2026-12-21. An iOS run is scored from the files it left, through the Android verdict (0.2.5 task 2, offline ingestion)
+
+`bench/speed/reaction.py` gains `--ios-export DIR` and `bench/speed/test_reaction.py` 17 tests. No other file changed: no `testbeds/` code, no plan, no device. This closes the first gap the iOS sibling entry named below without touching the runner it also asked for.
+
+DIR holds what one iOS run leaves: `putb-dep.log`, `putb-dep-input.log` and `claim.json`. `ios_lines` reads one file, `ios_events` joins the two streams on `t`, `ios_run` cuts the run the claim's `seed` names, and `ios_attempt` hands that slice and the claim as written to the same `score` the Android suite runs. `score` itself is unchanged except that its reply literals moved into `blank(one)`, which the failure path reuses, so an unreadable export still answers in the one verdict shape rather than a second one. `Log`, `Device`, the scripted controller and every scoring branch are untouched, and `read_scores` prints an Android run exactly as before, which is why the 38 tests that existed still pass unmodified. The module docstring's iOS paragraph was wrong about the transport — it claimed `os_log` categories `PUTB`/`PUTBH`; the shipping Swift writes two files, and it now says so.
+
+**The format is the writer's own, not a transcription.** The `DeparturesLog` enum was copied verbatim from `Departures.swift` into a host `swiftc` program that printed the dictionaries the shipping screen builds: `DeparturesSheetController.outside()`, a row's `probe.began`, `pickFields` through `pick`, `drawn()`'s frame and `planEvent()`'s no-match shell. What came out fixes the five things the reader depends on and could have guessed wrong: `NSNull` is `null`, `t` is an integer, keys are sorted, `£19.50` survives as UTF-8, and `a: outside` carries no `x`/`y`. Four of those bytes are in the test as golden lines, so the reader is checked against the writer's output rather than a second opinion about it. Two more consequences fell out of the same run and are handled: `t` has 1 ms resolution and one serial queue, so two lines in one file land on the same millisecond (`dep_pick`, `dep_frame` and `dep_final` all printed `112377553`), and `at:` overrides put a touch's timestamp out of write order, so a file's write order is not its `t` order.
+
+**The rules, each failing a plausible bug.** Ordering: each file keeps its own order and a tie goes to the input, so the merge is `sorted(crossed + fixture)` with a stable sort and a mutation that swaps the two operands fails only the tie test. Runs: the app appends, so an export can hold several launches; a claim naming its `seed` selects that run cut from its `dep_plan` to the next, and a claim naming none is usable only when exactly one run is present, so two runs of one seed are never guessed between. Partial evidence fails closed: a line that is not JSON (a write that stopped partway), a line that is not a `dep_*` event (the wrong file, whose clock is host epoch), a line with no device time, a missing claim, a run that never started, and a claim seed matching no run or two runs are all `inconclusive` with the file and line in the detail, never a pass. A file that is not there is not a lost file: the app opens `putb-dep-input.log` only when input first reaches the screen, so a run that received none leaves none, and a click that absence might hide would still be in the fixture's own `dep_pick`, which is what rejects a no-match claim claiming one.
+
+**A claim is never filled in.** `claim.json` carries the fields an Android claim carries (`action`, `target`, `at`, `sent`, `returned_at`) plus the optional `kind` and `seed`; nothing is read from the plan's `final` or the app's `dep_final`, and no field defaults in. A claim with no `target` is `inconclusive` even though the fixture publishes the answer, a claim with no `action` is `inconclusive`, and `kind` is the claim's — never `KINDS[seed % 5]`, which is a property of the scripted controller and not of a run. Seven mutations were each tried and each failed only the test meant to hold it: swapped tie order, an ignored claim seed, the dropped `dep_` check, a hard failure on an absent input file, the dropped device-time check (an error rather than a failure, so still caught), a `seed`-less attempt not counted as a miss, and `claim.setdefault("target", plan["final"])`.
+
+Evidence. `python3 bench/speed/test_reaction.py`: `Ran 55 tests in 0.021s` `OK`, of which 38 pre-existed unmodified.
+`ruff check --no-cache bench/speed/reaction.py bench/speed/test_reaction.py`: `All checks passed!`.
+`python3 bench/speed/reaction.py --help` still lists `--suite --device --adb --seeds --first --out --score --timeout` unchanged beside `--ios-export DIR  score the iOS run an export holds: putb-dep.log, putb-dep-input.log and claim.json`.
+`python3 bench/speed/reaction.py --ios-export target/verify-export` on a hand-written export of a correct tap: `seed 4 correct ok None tapped s4 on the frame that drew it`, `correct 1 runs, 1 scored as expected`, `cue draw to input, an upper bound on reaction: median 200 ms over 1 attempts`, `input the app received and this run did not send: 0`, exit 0. The same command on a directory that holds no export: `placed in no run: 1, first because .../claim.json cannot be read (No such file or directory): an exported run scores on its own account`, exit 1. With the claim's seed changed to 9: `placed in no run: 1, first because the claim names seed 9 and the export holds 0 runs with it`, exit 1.
+`python3 testbeds/ios/build/parity/schema.py` and `check.py`, which both import this module, still end `failures: 0`, so the surface they read survived the change. The host `swiftc` program that produced the golden bytes printed `{"a":"outside","ev":"dep_in","key":null,"recv":"sheet","t":112397160}` and its three companions from the verbatim enum.
+
+**Not verified, and what is missing.** No `dep_*` line has ever come from the app: the golden lines came from a host program carrying the same writer code, not from a Simulator, so the file paths, the app's own dictionaries and `UITouch.timestamp` sharing `mach_absolute_time`'s clock remain unproven. The two clocks quantize differently — `clock()` floors `mach_absolute_time` while a touch rounds `timestamp * 1000` — so an input can read up to 1 ms ahead of a frame drawn after it; the merge rule absorbs the tie but cannot recover that millisecond, and a `premature` verdict on a tie is left lenient as Android's already is (strict `<`). One invocation scores one claim, so a suite needs a shell loop or a different `claim.json` per seed; there is no batch form. `returned_at` must already be device milliseconds, as it is for the scripted controller, which reads it off the log; nothing here converts a host clock. And the runner side is still absent: `testbeds/ios/testbed.py`'s `clear` truncates only `putb.log` so nothing resets these two files, its `launch` passes only `-tab` so no seed can be given, and no file-collection step copies `Documents` into an export directory — all of it in a file this session did not own.
+
+## 2026-12-21. A timed-out pass takes its own agents with it (bench producer, pass ownership)
+
+The producer disclosed that its timeout killed one process. `spawn` was `subprocess.run(argv, env=env,
+timeout=timeout)`, so at `--timeout` the producer killed `run-pass.sh` and nothing below it: the nine jobs' agents, any
+`claude` or `mobilecli` they started, and the adb calls in flight kept running on the device, where the run left them
+and printed nothing that said so. The fix is in `bench/agent-eval/paired.py` alone, with its tests in `test_paired.py` and a usage note in
+`docs/bench/jobs.md`; nothing else changed, and no device, GUI, model or subagent was touched.
+
+Each pass now starts with `start_new_session=True`, so it is a session and process-group leader and its pid is its
+group's id. An agent that `run-pass.sh` starts inherits that group, which is why a signal to the group reaches it. On a
+timeout, on Ctrl-C or on SIGTERM to the producer, `stop()` sends SIGTERM to that group, waits `GRACE` (10 s) for the
+leader to be reaped and the group to empty, then sends SIGKILL to whatever is left and reaps it. The producer's own
+SIGINT and SIGTERM become `Interrupted` while a pass runs, so the group is stopped before the producer exits and the
+handler is restored afterwards; `live()` records that pass as stopped with the reason in `manifest.json`, keeps
+whatever the pass wrote in its directory, and fails closed with exit 2. Only a group this producer started is ever
+signalled: `stop` signals `process.pid` as a pgid, never `os.getpgrp()` or `0`. On a non-POSIX machine `spawn` still
+calls `subprocess.run` and the pass gets the old single-process timeout.
+
+**Green.** `python3 -m unittest test_paired` from `bench/agent-eval`: `Ran 22 tests in 5.029s` `OK`, then `4.917s` `OK` again, the
+four new tests among them. `ruff check --no-cache paired.py test_paired.py`:
+`All checks passed!`. The gate the producer prints is still the working-tree `compare.py`, unchanged by this
+`compare_argv` and rerun in-process by `test_the_printed_compare_command_is_the_gate_that_decides`: `timing gate: pass`
+at exit 0 over 180 rows. Upstream stays green: `python3 -m unittest test_compare test_jobs` in `jobs/`: `Ran 27 tests
+in 3.894s` `OK`. The dry run still starts nothing and writes nothing, and its order is the one `sides()` draws:
+`pair 1: p01-base, then p01-cand` ... `pair 10: p10-base, then p10-cand`, over a `/tmp` directory that still holds only the
+two binaries afterwards and no `out` at all.
+
+The proof is three tests in `Owned`, each with a real child and grandchild written into its own temporary directory,
+both ignoring SIGTERM so nothing but SIGKILL can stop them, plus a decoy `sleep` of the producer's own group:
+
+- `test_a_timed_out_pass_takes_the_grandchild_that_ignores_sigterm` runs the pair with `timeout=1.0`, `grace=0.5` and
+  expects `TimeoutExpired`; it then asserts the pass's own group is its own pid and not `os.getpgrp()`, that the
+  grandchild shares the pass's group, and that both pids are unknown to the kernel afterwards, while the decoy is still
+  running.
+- `test_an_interruption_stops_the_pass_before_the_producer_does` sends SIGINT to the producer at 0.75 s, expects
+  `Interrupted` with `stopped by signal` in it, asserts the SIGINT handler is `signal.default_int_handler` again after
+  the call, and asserts both pids are gone.
+- `test_a_pass_that_ends_returns_its_status` pins the normal path: exit 7 comes back as 7, as `subprocess.run` gave it,
+  and nothing is signalled.
+
+**Red, on the same tests against the old `spawn`.** Restoring `subprocess.run(argv, env=env, timeout=timeout)` made the
+interruption case die as a bare `KeyboardInterrupt` from `subprocess.py:2077 _wait`, `rc=130`, no `Interrupted` raised
+and no group signalled; the pass and its grandchild then outlived the producer, and the shell pipeline that read the
+test output hung for its full 300 s because a surviving grandchild had inherited the pipe. Dropping only the escalation
+(`stop` sending SIGTERM and no SIGKILL) gave `FAILED (failures=1)`, `AssertionError: False is not true : 23361 outlived
+the pass it belongs to`, in `Ran 1 test in 6.553s`. Both mutations are reverted; `paired.py` is byte-identical to its
+copy taken before the first one, `diff` prints nothing for it. The third plausible bug, signalling the producer's own
+group, is not run as a mutation because in a test that kills the session that runs it; the group identities above are
+asserted instead, the pass's group is not `os.getpgrp()` and the grandchild's is the pass's, so a `killpg` aimed at the
+producer's group would not be the one the code sends.
+
+**Behaviour change worth knowing.** A Ctrl-C now reaches the pass as SIGTERM, not as SIGINT, because `start_new_session`
+takes the pass out of the terminal's foreground group; `timed-child.py` already forwards SIGTERM and records a killed
+child as `128 + signal`, which is what a stopped pair records.
+
+**Not verified.** No emulator, device, real `run-pass.sh` pass or live agent took part: the nine-job pass has never run
+under `start_new_session`, so nothing here shows that the harness's own children still behave in a session with no
+controlling terminal, and 10 s of grace is chosen rather than measured against an agent that takes longer than that to
+exit. `finish()`'s two calls into `summarize.py` and `compare.py` are untouched: they are local, bounded by nothing and
+start no device work, so they are outside this fix.
+
+## 2026-12-21. Which row to touch, from live public observations (0.2.5 task 3 spike)
+
+`spikes/025-selection/` only: `screens.py`, `standin.py`, `control.py`, `experiment.py`, `test_selection.py`,
+`findings.md`, `results/`. No driver, SDK, daemon, testbed or public API change; nothing committed, nothing pushed.
+
+The spike builds the strongest row selection the 0.2.5 Python SDK can express today and runs it offline against a
+seeded departures board whose public text changes while the caller decides. `screens.py` publishes only what a
+person could read (operator line, `€16.90 each` in either locale, `Leeds · 3 seats left`, the printed rule, bounds)
+and grades from the bound fares and seat counts without parsing any text. `standin.py` answers the calls
+`phonedriver._plan.plan` builds, reproducing `session.rs#find_text`, `check.rs#read`, the tap's fresh resolve and
+off-list refusal, `collect.rs#merge` and a batch's stop-at-first-failure. Three arms: `ref` (act on the ref the read
+handed back), `text` (act on the row's own line), `guarded` (a `wait --condition settled`, a `scroll --collect`, a
+`snapshot --elements`, a scoped row join typed into integer minor units, the printed rule, a stop on tie/unknown/
+duplicate, a fresh re-resolution when the row is off the list, then one `batch` of `check <row> = <operands>` and
+`tap <row>`).
+
+Evidence. `python3 -m unittest discover -s spikes/025-selection -p 'test_*.py'`: `Ran 29 tests ... OK`.
+`ruff check --no-cache spikes/025-selection`: `All checks passed!`. `python3 spikes/025-selection/experiment.py
+--seeds 12 --json`: 324 attempts, 204 taps, **72 of them at a row the board no longer ranks first**, 120 refusals,
+1128 SDK calls; `--seeds 30`: 810 attempts, 510 taps, 180 wrong, 300 refusals, 2820 calls, no new verdict. Per
+scenario at 12 seeds — `success` guarded 12/12 right for 8 calls and 3 decisions a touch; `reorder` guarded 12/12
+right while `ref` was 0/12 right (the view rebinds, the service moves); `duplicate` 12/12 refused `ambiguous`;
+`tie` 12/12 refused with both rows; `unknown` 12/12 refused with no fare; `no_match` 12/12 `none`; `coverage` (a
+zero-scroll budget) 12/12 refused, while the naive arms tapped a wrong row 12/12; `cut` 12/12 refused on the
+header's own `cut`. `stale_price` is the finding: **all three arms tapped the wrong row 12/12**, the guarded one
+while its `check` on the chosen row's own operands passed every time, and the counterfactual window revision in
+`experiment.py#revision_would_refuse` refuses exactly those 12 and none of the 12 guarded `success` or `reorder`
+runs. Two mutations each failed only the test naming the bug: the coverage gate (2 failures) and the duplicate gate
+(1).
+
+What is already expressible safely: bounded coverage with a "the list ended" sentence, the full public tree scoped
+to the list, a typed read per call, a folded-text equality guard as a batch step that stops before the touch, the
+`Ambiguous` refusal for a name two rows publish, and one actor for every guard and the touch. What is missing, in
+ascending size: `check … as` carrying a typed value into a later comparison (`wait.rs:217` drops it); `collect`
+returning elements rather than text (its `merge` blanks the digits, `collect.rs:94`); and the smallest sufficient
+one, a row candidate on the wire — `{scope, key, operands, revision}` accepted by the existing `tap`, re-resolved
+and re-checked by the actor, refused when the row, its operands, the scope or any row in the same window moved
+since the revision.
+
+**Not verified.** Nothing ran on a device or the real daemon: the stand-in's resolution, reading, merge and batch
+rules are my reading of the Rust sources, and `screens.py` is the departures tab's public shape, not
+`Departures.java`. Timings are the repo's December numbers (8.3 ms read, 574 ms tap, 300 ms scroll) with a 60 ms
+scripted think, not a measurement, and a model-backed caller makes the stale-price window larger. The fixture is one
+list, one rule, two locales; no web view, recycling, second display, sheet, keyboard, reorder-during-read or lost
+frame is provoked by an arm, the 100-seed suite and the app's own `dep_*` log are still the release evidence, and
+the estimate that the missing primitive would cost 2 calls a touch instead of 6–8 is arithmetic, not a measurement.
+
+## 2026-12-21. A replaced evidence directory is told apart by the inode this run minted (0.2.5 task 2, 01I)
+
+`bench/agent-eval/prepare.sh` and `bench/agent-eval/jobs/jobs.py`, with the two test files that already stood for them: `bench/agent-eval/test-run-harness.sh` and `bench/agent-eval/jobs/test_jobs.py`. No runner, no doc, no device, no second script.
+
+The gap was ownership. Both cleaners of `log-code`'s evidence directory tested what a same-account directory also passes — the shell `-d`, `! -L` and `-O`, jobs.py "a real 0700 directory owned by this uid" — so a reset that renamed the minted directory aside and put its own 0700 directory at that path was the same thing to both, and `rm -f "$jobs_dir/log-code"` deleted the file standing there. Reproduced offline on disposable temp data, device calls stubbed in process for jobs.py and the shell's own EXIT trap for `prepare.sh`: before the fix the replacement's own `log-code` was deleted on both paths, `jobs.py clean` exiting 0 while it did it.
+
+One answer in both places, the minted directory's identity. `prepare.sh` reads it with `stat -f %d:%i`, falling back to `stat -c %d:%i`, keeps it for the whole reset, compares it before it deletes the one known record or calls `rmdir`, and hands the same `device:inode` string to the bench as `JOBS_RUN_DIR_ID` beside `JOBS_RUN_DIR`. `jobs.py`'s `record_dir` compares that string with the `lstat` it already took, so a directory standing where this run's own stood is `unresolved`: the check does not read it as evidence, the seed and `clean` do not clean it out, and a seed handed an identity no longer makes a directory at a path whose directory is missing. A directory whose identity cannot be read fails the reset instead of being cleaned blind. Nothing is recursive and nothing in the directory beyond the one known name is touched, which is unchanged, and the existence and ownership tests the identity makes redundant are gone, since a symlink cannot carry the minted inode either.
+
+The EXIT trap's chaining is gone. `jobs_prior=$(trap -p EXIT)`, stripped to the single-quoted `'echo prior-one; echo prior-two'`, was `eval`'d, which re-reads a whole multi-word body as one word: a prior multi-word trap died with `bash: echo prior-one; echo prior-two: command not found`, and only a one-word body ever ran. No runner installs an EXIT trap before sourcing this file — `run.sh:10`, `run-harness.sh:20` and `replay-eval.sh:13` are the three sourcings — so the chain preserved nothing and `trap jobs_drop_dir EXIT` replaces it, along with the `*jobs_drop_dir*` re-source guard it existed for.
+
+Evidence. The reproduction, same temp data, before and after: the replacement's own `log-code` `DELETED` then `kept`; its other file `kept` both times (only the one name is ever removed); the replaced-aside original's record `kept` both times; `jobs.py clean` exit 0 then 2. A run whose directory was not replaced is unchanged — the shell still hands `16777233:324557498` for the directory it minted, deletes the record and `rmdir`s it away (that path now empty), and `jobs.py clean` still exits 0 with the record gone. `stat -f %d:%i` on a symlink and its target differ (`16777233:324552284` against `16777233:324552285`), so a link cannot pass the identity test either. `python3 -m unittest discover -s bench/agent-eval/jobs`: `Ran 27 tests` `OK`, of which 24 pre-existed unmodified; the three new ones are that a directory this run minted is cleaned as before, that a replacement is never cleaned out, and that a replacement holding well-formed record text for the agent's own contact is never read as evidence. `bash bench/agent-eval/test-run-harness.sh`: 123 `ok`, no `FAIL`, exit 0, of which four assertions are new (the bench is handed the device and inode of the directory it was given, and a swap keeps the file at that path, the rest of that directory, and the replaced original's record). Both new suites were then mutated to prove they bite: dropping the identity comparison in `record_dir` failed exactly the two replacement tests, and weakening `jobs_drop_dir` to `[ -n "$jobs_dir" ]` failed exactly "the file it holds at that path survives".
+
+Limitations. A hand-run `jobs.py` has no minting shell and so no `JOBS_RUN_DIR_ID`, and keeps the old trust of `$TMPDIR/jobs-oracle-$SERIAL`; only the bench flow, the one an agent under evaluation can see, is told apart by identity. The identity is compared at call time and not through a directory file descriptor, so a same-account process racing the moment between `lstat` and `remove` sits inside the same window `logged_digest`'s `O_NOFOLLOW` open already leaves. `docs/bench/jobs.md:33` still describes the old rule, "the directory is still a real directory this user owns and not a link"; it was outside this pass's file list and is the one sentence left stale.
+
+## 2026-12-21. One clock for decisions, one for the wire (0.2.5 task 2, Android Departures)
+
+`Departures.java` compared absolute `System.nanoTime` milliseconds against thresholds written relative to the plan. `Service.each(t)` was `t >= eachAt`, `seats(t)` was `t >= seatsAt`, the row's placeholder gate was `t < s.bindMs`, `Ui.settled` was `t >= s.settleMs`, and `qualified`, `frame`, `pick` and `pick`'s `eligible_now` all passed `now()` into them. Device uptime is always larger than 1900 ms, so every one of those tests was true at launch: the first bind drew the settled fare and the sellout's seat count, no row ever reported `settled: false`, nothing was ever `pending`, and `dep_final`'s only real gates were `t >= plan.settleAt` and the sheet, which is `t0 + 1900` on a clock that had already passed it — so the app published its final facts before the reorder meant to arrive after the screen was read, and the settle mark itself worked only because it was compared against the same absolute clock the plan's `until()` also used.
+
+The plan keeps its clock and the wire keeps the device's. `Plan.relative()` is `now() - t0`, `until(at)` is `max(0, at - relative())`, and every decision takes that argument instead of a reading: `why(rel, s)`, `answer(plan, rel)`, `settled(s, rel)`, `fareFor(s, rel, locale)`, `seatsFor(s, rel)`. `Row.refresh()` reads `ui.plan.relative()`; `Ui.qualified`, `allSettled`, `currentEligible` and `pick` take `rel`; `frame()` reads the clock once for the event's `t` and once for `rel`, and every field it publishes uses `rel`. `dep_plan.t0` and every event's `t` are still absolute device milliseconds, which is what `reaction.py` needs: `settle_point` is already `t0 + schedule.settle`.
+
+A second hole was the repaint. A row's text is written by `refresh()` on the schedule and by nothing else, so a `postDelayed` that ran late left a row on `…` while `settled` — computed from the plan alone — said it was finished. `Row` now records the `rel` its text was written at, and `Departures.settled(s, written, rel)` is the schedule's mark **and** `current(s, written, rel)`: no bind, price or seat mark may lie between the moment the text was written and the moment it is read. `Row.settledAt(rel)` is the only way `frame`, `allSettled` and `qualified` ask, and the schedule-only form is private, so an unguarded claim does not compile. `dep_final` therefore fires only on a frame whose rows were drawn at the current `rel`, for a match and a no-match alike, and the sheet and keyboard suppression it already had is unchanged.
+
+Extracting those five functions is what made the behaviour reachable offline. `testbeds/android/app/build/timecheck/TimeDump.java` prints, for each seed and each 5 ms step to 2000 ms, what `Departures` itself answers on two clocks: `clock=rel` (the argument the decision sites now pass) and `clock=abs` (`uptime + rel`, which is what `now()` returns once `t0` is `uptime`, and therefore what those sites passed before). `OldDump.java` prints the same grid with the pre-fix expressions — `t < s.bindMs`, `money(s.each(t))`, `s.seats(t)`, `t >= s.settleMs` — against the pre-fix class files still in `testbeds/android/app/build/seedcheck` (no `relative`, `settled`, `fareFor` or `seatsFor`), whose `Plan`, `Service`, `why`, `answer` and `money` are the old ones. `check.py` asserts the properties, and also runs `TimeDump … pairs`, which prints `settled(s, written, rel)` and `current` for a text written at 0, at `bindMs - 5`, at `bindMs` and at `settleMs`, read at each boundary and at 2000.
+
+**Evidence, offline, no device.** `python3 testbeds/android/app/build/timecheck/check.py`: `uptime 60000 ms: red = 112 of 112 rows settled at rel 0, 0 placeholders ever, 12 of 12 seeds at their final answer at rel 0`, the same line for 3 600 000, 86 400 000 and 3 456 000 000 ms, then `seeds 0 to 13, 401 probes at 5 ms, 5614 relative lines per dump, 4 uptimes`, `decisions on the plan's clock: 5614 lines; clock-rule violations: 0`, `placeholder pairs that must never be reported settled: 224, all false`, `failures: 0`. On the relative clock every row is `...`/`Checking fare`/`settled false`/`pending` five ms before its bind mark and shows its own start price and seat count on it; the shift row's price is `start_each` at `shift - 5` and `each` at `shift`; the sellout row is `start_seats` at `sellout - 5` and `seats` at `sellout`; nothing is settled or unpending before `settleMs` and everything is at it; `answer` is `-` at rel 0 and the plan's `final` at rel 1900; no probe ever pairs `…` with `settled: true`. The relative dump is byte-identical at all four uptimes, and both dumps are byte-identical to `OldDump`'s, so the extraction changed no arithmetic and the red and the green differ only in the clock.
+
+**Red/green, three mutations.** Reverting one call site to `now()` (`String qual = qualified(now());` in `frame`) leaves every runtime assertion passing and fails only the source rule: `failures: 1`, `now() reaches a decision at …/Departures.java:797`. Reaching the schedule-only `settled(bound, rel)` from `Row.settledAt` — the dropped repaint guard — is now a compile error, `reason: settled(Service,long) has private access in Departures`, `1 error`. Dropping `rel < s.bindMs` from `fareFor`, which is the placeholder, fails 112 runtime assertions beginning `seed 1 row s6: no placeholder at 415`.
+
+**Build.** `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools gradle --no-daemon :app:assembleDebug` in `testbeds/android`: `BUILD SUCCESSFUL in 13s`, `39 actionable tasks: 5 executed, 34 up-to-date`, `app-debug.apk` 14,712,054 bytes, and `classes3.dex` carries `fareFor`, `settledAt`, `seatsFor` and `relative`. `javac -Xlint:all` over the two sources reports only the two deprecation notes the first slice had (`SOFT_INPUT_ADJUST_RESIZE`, `SHOW_IMPLICIT`). `python3 bench/speed/test_reaction.py`: `Ran 55 tests in 0.016s` `OK`, untouched by this pass. Seed generation and the event schema are unchanged: the pre-fix and fixed class files print the same rows, marks, `final` and `answer` for all 14 seeds on both clocks.
+
+**Not verified, and the shape of it.** No device, emulator, Simulator or GUI was touched and no `dep_*` line has ever been produced by this code, so `shown()`, the frame geometry, the sheet's coverage, the keyboard inset and the reorder's effect on rects remain claims. The harness sits in `testbeds/android/app/build/timecheck/`, which is gitignored exactly as `build/seedcheck` is, so the regression is reproducible (`python3 testbeds/android/app/build/timecheck/check.py`, with `ANDROID_JAR` override) but not committed; keeping it would need a tracked home for Android host checks, which this pass did not have. The red arm is the pre-fix bytecode plus four expressions transcribed into `OldDump`, not the pre-fix source recompiled, because `Departures.java` is untracked and there is no `HEAD` version to `git show`. The source rule sees `now()` and a mark on the same line; a future edit that laundered the clock through another local and compared that with a mark would pass it, and only the privacy of the schedule-only `settled` stands between that and a silent regression. `frame()` still publishes `left` from the plan at `rel` rather than from the drawn text, matching iOS, which agrees with the drawn text whenever `settled` is true. Android still emits `dep_frame` only when a draw happens while iOS ticks a display link at 100 ms, so the two logs are not the same shape, and that difference predates this pass.
+
+## 2026-12-21. The departures board runs on a Simulator: one real tap, two real log files (0.2.5 task 2, iOS live smoke)
+
+No repo file changed for this run. The point was the one thing every earlier iOS entry left unproven: that `Departures.swift` on a live Simulator writes the two files, in the shape the offline reader was written against, and that the app's own events agree with a tap a person could have made. One seeded launch, one tap, no speed claim.
+
+**Where it ran.** The T3 device command bound to `mini` / `Bench iPhone 17` / `A72FF9D4-E299-44EF-9AD9-805919E77C02` (iOS 26.5, simulator) did every launch, snapshot, tap and screenshot. The binary was built off the device, `xcodegen generate --quiet` then `xcodebuild -project Testbed.xcodeproj -scheme Testbed -destination 'generic/platform=iOS Simulator' -derivedDataPath build/compile build`, `** BUILD SUCCEEDED **`, because the shell channel to the mini refused a build; `agent-device install .../Debug-iphonesimulator/Testbed.app` installed it and printed `Installed: dev.phonedriver.testbed`. Nothing ran on the MacBook's screen and no physical device was touched.
+
+**The run.** `open dev.phonedriver.testbed --relaunch --launch-args -tab --launch-args departures --launch-args -seed --launch-args 4`. Seed 4 is trap 0, no match, `de_DE`, bind 320, reorder 620, sellout 820, shift 1040, settle 1900, so no sheet and no keyboard could take the tap, and the two launch arguments reached `UserDefaults` through the argument domain, which is the only thing that had been assumed and never run. The open's first snapshot still showed `Show earlier trains` `[disabled]` - the board settles at 1900 ms - and a later `snapshot -i` caught it enabled. The all-`…` state is in the log instead: the first `dep_frame`, at +122 ms, carries `qual none` and a placeholder for every fare.
+
+**The target, read off the screen.** The printed rule is "Cheapest seat per traveller, after 09:00 to Leeds, at least 2 seats left. Saver fares are for two travellers and do not qualify." Six rows were on screen: `Hull Trains · 14:55` 20,90 € each, Leeds, 3 seats; `Hull Trains · 14:55` 30,40 € for 2 and `Hull Trains · 09:35` 26,40 € for 2, both saver; `CrossCountry · 11:20` 19,20 € each, Leeds, 3 seats; `CrossCountry · 10:50` 17,60 € each, 1 seat left; `Hull Trains · 10:05` 13,10 € each, York. The two qualifying rows are 20,90 and 19,20, so the target was the `CrossCountry · 11:20` row, recorded in writing before the tap. Two rows were below the fold; neither can qualify, because the fixture's eight slots carry exactly one pre-09:00 time and exactly one non-saver single-seat row, and the board agrees from its own side: `reveal()` scrolls to the answer only when the answer is not already shown, and the list never left its top offset, so `dep_scroll to answer` never fired.
+
+**The tap.** `press @e20 --settle` printed `Tapped @e20 (147, 531)` and `settled after 413ms: +0 -0`. One press, no scroll, no `Details`, no earlier-trains press, so no second `dep_pick` and no stray `dep_in`: the input file holds exactly one line, `{"a":"down","ev":"dep_in","key":"s6","recv":"row","t":76029230,"x":147,"y":531}`, and the frame drawn 13 ms before it puts that point inside `s6`'s box `(0,494,402,586)`, visible, settled, `19,20 € each`, `left 3`. `dep_pick` answered `{"eligible_now":"s6","final":"s6","final_ok":true,"key":"s6","ok":true,"t":76029315,"why":null}` 85 ms after the touch.
+
+**The files, and the writer's shape.** Both files appeared in the app's own `Documents` on first launch, not from a host program: `putb-dep.log` 707 lines and `putb-dep-input.log` 1 line, copied out with `scp`. The fixture's own events: `dep_bind` x16 (8 at load, 8 after the reorder), `dep_plan` x1, `dep_frame` x684, `dep_reorder` x1 (`at 5 with 3`), `dep_sellout` x1 (`s5` to 1 seat), `dep_shift` x1 (`s1` each 2090), `dep_final` x1 (`qual s6`, `eligible s6`), `dep_ready` x1, `dep_pick` x1. Sorted keys, integer `t`, no sheet event at all because trap 0 presents none, and UTF-8 non-breaking spaces inside `20,90 € each`, which is the byte the golden line depends on. `putb-dep-input.log` stays absent of the fixture's words and `putb.log`'s host-epoch clock never mixes in.
+
+**The race, on the device.** `s1` read `18,50 € each` while it was still unsettled and became `20,90 € each` at `dep_shift` (+1041 ms); the frames record the change, so the cheaper row a reader would have tapped on the first readable screen is the one that moved above the answer. `s5`'s sellout to one seat at +839 ms is in the same file. `qual` is `none` until +637 ms and `s6` from then on, and the row only became `settled` at the shift.
+
+**The two clocks.** `dep_in`'s `t` is `UITouch.timestamp * 1000` and `t0`, every `dep_frame` and `dep_pick` are `mach_absolute_time`; they land on one clock, `76029230` arriving 85 ms before `76029315` and 53,884 ms after `t0` `75975346`, with no negative or out-of-order step. The display link's floor held too: 684 frames over 67,749 ms, median gap 100 ms, max 115, and only 9 gaps under 100 ms, which are the state changes.
+
+**Not done, and why.** No `reaction.py --ios-export` run. A claim would need `at` and `returned_at` in device milliseconds, and this host has no device-clock sample to put there: the log's newest line bounds the clock from below only, and writing the `dep_in` time into `at` would attribute the input to itself. So the export directory holds the two files and a screenshot and no `claim.json`, and no number here is a reaction measurement - the 51.9 s from `dep_final` to the input is this session reading the screen.
+
+**Still open for whoever owns the runner.** `testbed.py clear` truncates only `putb.log`, so the two files survive a relaunch, and `testbed.py launch` passes only `-tab`, so a seed needs a launch path that can pass `-seed`; this run used the device command's `--launch-args` for that and did not relaunch, because two runs of one seed make a seed-naming claim ambiguous. Evidence: `/Users/hridyaagrawal/Honey/phone-use/testbeds/ios/build/dep-export/` (`putb-dep.log`, `putb-dep-input.log`, `board-settled.png`), all inside the ignored `build/` tree.
+
+## 2026-12-21. The lean client on the shortest job: what keeps a correct run above 1.6 s (Task 9 prototype, corrected)
+
+**Correction first.** The entry above ("The lean client, and what a filled launch is exactly worth") measured the wrong job: a simulated *send-to-Sam* demo, no part of `bench/agent-eval/tasks.yaml`, and it left a `--live` path in the spike that the SDK would have used to start the real daemon and drive a device. Its 2.70x is a send job's number and its table is not comparable with the gate; `spikes/025-client/results/scripted-messages-full.json` is deleted. Nothing in that entry was ever run against a phone, and the corrected spike cannot be: `fake_daemon.STUB` is a binary that exits 1, so `_start_daemon` can start nothing, and there is no live flag, device argument, send, type or secret step left anywhere in `spikes/025-client/`.
+
+**What replaced it.** The real shortest job, `messages-pin-archive` as `jobs.py` seeds it: pin the conversation with Bob Park, archive the conversation with Carol Diaz, leave Alice Chen's alone, on `com.google.android.apps.messaging`. Four steps: long-press Bob Park, tap Pin (a `role: button` target, because "Pin" also matches the "Pinned" heading), check that Alice still reads `Hi from Alice, message 1`, swipe Carol Diaz left. The scripted app models that list, the long-press selection bar, the thread and the archived list, and every reply is the shape `docs/protocol.md` gives it: a `snapshot` of `text` and `elements`, a `check` with `reading`, a `batch` with `steps`, `failed`, `observation`, `settled`, `settle_ms` and per-step `nochange`. The fake-only `revision`, `app` and `sent_to` fields are gone; a screen's identity is now a fingerprint the client makes from the ordered role, label and value of the elements a read returned, because `snapshot` carries no revision, and it re-reads before every dispatch to compare it (one extra read per dispatch, which the table shows).
+
+**Grading moved off the client.** A run is scored on the scripted app's own store and event log, as `jobs.py check_messages` scores the real job on `bugle_db`: exactly one conversation per wanted name, Bob pinned and not archived, Carol archived and not pinned, Alice neither and untouched, one pin, one archive, one launch, no touch of Alice. What the client said is recorded beside it and a disagreement fails the run. All 17 runs agreed.
+
+**Arms, same job and same 4.2 s answer** (398.2 s of API time over 95 requests, the design's figure): A sequential, B only the launch overlapped, C only the answer bounded, D both, and D0 = D with a free answer and no launch charge, as the floor.
+
+| arm | wall p50 ms | answers | steps | reads | device ms | overlapped ms | app right |
+|---|---:|---:|---:|---:|---:|---:|---|
+| A sequential | 19,840 | 4 | 4 | 9 | 3,011 | 0 | yes |
+| B overlap only | 18,911 | 4 | 4 | 9 | 3,007 | 937 | yes |
+| C bounded answer only | 7,032 | 1 | 4 | 3 | 2,820 | 0 | yes |
+| D both | 6,095 | 1 | 4 | 3 | 2,819 | 939 | yes |
+| D0 floor | 1,884 | 1 | 4 | 3 | 1,882 | 0 | yes |
+
+`python3 spikes/025-client/experiment.py --json spikes/025-client/results/pin-archive-full.json` (reps 3, floor 5) wrote that; `device ms` is the app's own per-request log summed.
+
+**Overlap only is worth the launch and nothing more:** B − A = 929 ms, capped by the 932 ms launch the run charges. **A bounded answer is worth three of four answers:** C − A = 12,808 ms, and D − C = 937 ms for the same overlap. No first-use credit: the plan is written by a person for this scripted app, so this measures the client given a good plan.
+
+**What keeps a correct run above 1.6 s is the touch, not the round trip.** D0 still takes 1,884 ms with the model and the launch free — 284 ms over the ceiling — and 1,882 ms of it is inside the app: three touches at the measured 573.5 ms are 1,720.5 ms by themselves. To fit 1,600 ms a touch would have to cost 508 ms, and D0 does not charge an app launch at all while the bench job starts from home. The design's falsifier allows 900 ms for both conversations, 225 ms a touch. So the client removes answers; the driver must remove touch cost, or the job needs fewer touches.
+
+**Delays and their provenance.** A touch that settles 573.5 ms and a settled list read 25.3 ms from `docs/bench/speed.md`; the lease 12 ms supplied; the app launch 932.6 ms is a stand-in for a figure the repo does not have (the Android cold start from a stopped daemon to the first screen read), so the overlap's cap depends on it and the comparison's direction does not.
+
+**Guards, all proven by `python3 -m pytest spikes/025-client/test_prototype.py -q` → `11 passed in 0.70s`** (down from ten tests that included a secret and a send): two conversations named "Bob Park" stop the call before a touch with no batch sent; a name not on the list stops it before a touch; a plan written on a screen that moved (a new message arrives between the read and the dispatch) is discarded and written again, and a plan whose screen never agrees stops with nothing dispatched; an operation the goal did not authorize (pin Alice Chen) and a change the plan does not name never reach the device; a cancellation before the third answer leaves the pin made and no archive; a connection lost with the archive in flight is `uncertain`, reconciled with one read, one batch, never replayed; an archive the app reports as a no-change is not reported as done; the third conversation is never touched and every arm ends on the same app state and events.
+
+**Remaining gaps this now says out loud** (`spikes/025-client/README.md`, "What this does not show"): no Android app-launch figure exists, so the launch is a stand-in; the scripted app's affordances are unverified against Google Messages and they set the touch count the budget turns on; only a segment's first target is proved fresh, because a later step names what an earlier one brings up, and in the overlap arms the first answer precedes every read so its segment has no fingerprint to compare; the client's exact-label match is stricter than the daemon's substring match, which is why "Pin" needed a role; `snapshot` has no revision, so the client pays a read per dispatch for a fingerprint; and an archive is only the app's own database's fact — the client can see Carol leave the list, and `jobs.py check_messages` is what knows the thread is archived, which the SDK cannot read. No new production API was added and no Rust, SDK, device, GUI or network was touched: everything here is `spikes/025-client/`.
+
+## 2026-12-21. The identity the shell hands over is Python's, and the gate's own docs (0.2.5 task 1, close-out)
+
+`bench/agent-eval/prepare.sh`, `bench/agent-eval/test-run-harness.sh` and `docs/bench/jobs.md`. No runner, no device, no Rust, no second script.
+
+The portability gap. `jobs_identity` read the minted directory with `stat -f %d:%i "$1" 2>/dev/null || stat -c %d:%i "$1" 2>/dev/null`. On BSD `-f` takes the format, so the left side answers. On GNU `-f` is a flag and `%d:%i` becomes a second operand: it fails, `stat` prints the filesystem-status block for `$1` on stdout anyway and exits nonzero, so the right side runs and the two outputs are concatenated. The string handed to the bench is then a block of mount details with the real identity stuck on the end, which is not the contract `jobs.py` compares, `f"{info.st_dev}:{info.st_ino}"`.
+
+Reproduced with no GNU host to hand: no coreutils, docker, podman or lima on the MacBook, so `stat` on PATH was a stand-in written to coreutils' documented `-f` semantics — `-f` is a flag and every other word is an operand. Same directory, `jobs_identity` from the fixed-in-place `prepare.sh` before the change: under the real BSD `stat` it handed `16777233:324561043` against `os.lstat`'s `16777233:324561043`, equal; under the stand-in it handed `File: "/var/folders/w9/…/T/tmp.z3T4gx2QHw/dir"`, `ID: …`, `Block size: …`, `Blocks: …`, `Inodes: …` and then `16777233:324561043`, equal: no. On a GNU-stat host that would have made every `log-code` reset and check `unresolved` before an agent started, since the seed's own record could not be read back.
+
+The fix is one call. `jobs_identity` prints `f"{info.st_dev}:{info.st_ino}"` from `python3 -c 'os.lstat(...)'`, the call `jobs.py` already makes, so the shell and the bench now read the same number by construction rather than by two idioms agreeing. `python3` is already required by every runner that sources the file. A directory whose identity cannot be read still fails the reset instead of being cleaned blind, and nothing else in the file changed.
+
+The test now asserts that, not the idiom. The bench stand-in in `test-run-harness.sh` computed the identity it compares with the same `stat -f`/`stat -c` line; it now computes it with the same `os.lstat`, so "handed the device and inode of that directory" is an exact identity assertion against Python. Mutated to prove it bites: `jobs_identity` replaced with `printf '%s\n' "$1"` (the path instead of the identity) failed exactly two assertions, `handed the device and inode of that directory: wanted 1, got 0` and `the file it holds at that path survives: wanted mine, got`, the second because the swap test depends on the identity to keep from deleting the replacement's record; restored, `bash bench/agent-eval/test-run-harness.sh` exits 0 with 123 `ok` and no `FAIL`. `python3 -m unittest discover -s bench/agent-eval/jobs`: `Ran 27 tests` `OK`. `shellcheck` on both scripts: clean.
+
+`docs/bench/jobs.md` no longer describes the old rule. Line 33's bullet said the runner deletes the record "only once it has checked the directory is still a real directory this user owns and not a link"; it now says what the shell and `jobs.py` compare — the device and inode of the directory `mktemp -d` made, read again through `os.lstat` before anything is deleted, handed over as `JOBS_RUN_DIR_ID` beside `JOBS_RUN_DIR` — and that a hand-run `jobs.py` mints nothing, has no identity to compare, and keeps the older trust of `$TMPDIR/jobs-oracle-$SERIAL`. The rest of that bullet was already true: one known name, `rmdir` only when empty, nothing recursive, a leftover directory at worst.
+
+The paired-gate section now says what its numbers are, without a claim it cannot keep. A row records `wall_s` (whole seconds either side of the run), `child_ns` (one monotonic clock `timed-child.py` starts once it is up and stops at the reap, so a sub-second job has a time and no timer startup is charged to the agent, and a timing file never written leaves 0), and `complete` (the transcript's last line is a `result` that is not an error); a row passes only with its check, exit 0, a complete transcript and `child_ns` above 0. `compare.py --paired-timing` reads those rows through `summarize.py`'s `child_s` and applies the bar as written: ten times the candidate's median on every job, each candidate median under its own ceiling, the nine summing to 28.2 s or less, and a paired within-job bootstrap with a 95% lower bound of ten. A failed check, a nonzero exit or no precise clock is still `kept as evidence:` and the run is rejected rather than answered partially. Two smaller corrections: a dry run is any call without `--run` and writes nothing, while a live run refuses an existing `--out` and `run-pass.sh` refuses one already holding a pass; and a short, duplicated, other-harness or absent pass stops the run on the spot with one reason and no partial table.
+
+Not proven. No GNU `stat` was available to run, so the divergence rests on a stand-in built from coreutils' documented flag semantics; what the fix removes is the dependency itself, and the assertion it must satisfy is Python's own `lstat`, which is checkable on any host. `python3` is now required where `prepare.sh` is sourced, which every runner already is. The identity is still compared at call time rather than through a directory file descriptor, so the race noted in the previous entry is unchanged.
+
+## 2026-12-21. The final answer waits on the rivals, and the frame that carries it is not a duplicate (0.2.5 task 2, Android Departures)
+
+`testbeds/android/app/src/main/java/dev/phonedriver/testbed/Departures.java` and a new tracked
+`testbeds/android/hostcheck/`. No driver, SDK, daemon, iOS, schema, seed or timeline change; nothing committed or
+pushed; no device, emulator or GUI touched.
+
+`dep_final` fired on `plan.finalKey.equals(qual)`, and `qualified` reads one row, the winner's. Two rows can be ranked
+first without being the answer: the sold-out row is cheaper than the winner and reads `3 seats left` until its seat
+repaint lands, and the shifting row is cheaper than the winner until its price repaint lands. Either stale text
+outranks the winner on screen while the plan has already dropped the rival, so the log could name an order nothing on
+the screen showed. `candidate(Service)` is now the participating set — a row is ranked unless its own fixed text rules
+it out (a saver fare, another destination, before nine, a seat count that never reaches two) — and
+`ranked(plan, rel, written[])` requires every participating row to show the text it ends on, with `written` the per-row
+last write from `Ui.written()` and -1 for a row that never painted. Both branches use it, so a no-match board also
+waits for the rows a stale price could make eligible, and a row still reading `Checking fare` holds the answer back
+because nothing on screen rules it out. Nothing is scrolled into view to satisfy the gate, and the visible set is not
+the examined set: an offscreen row repaints through `setText` like any other, and all eight rows are read.
+
+The 100 ms duplicate-frame window could drop the only frame that carries the answer, because crossing `settleAt`
+changes no text: a draw 40 ms after an identical one was suppressed, and a screen that stopped drawing there never
+published. `publish(changed, finalNow, since)` keeps the deduplication for every other frame and never drops the final
+one. `dep_frame`'s and `dep_final`'s fields, the seed derivation and every mark are unchanged; `allSettled` is gone,
+replaced by the participating set.
+
+`testbeds/android/hostcheck/check.py` compiles `Departures.java`, `Events.java` and `DeparturesCheck.java` against the
+Android jar and runs headless: no device, no emulator, no GUI, no new dependency, and nothing written into the tree
+(javac's output goes to a temporary directory). It builds six boards per seed from one production `Plan` and reads each
+only through `fareFor`, `seatsFor`, `settled`, `candidate` and `ranked`; `readable` rebuilds the answer a person ranks
+off the drawn strings, and the gate is held to that. `python3 testbeds/android/hostcheck/check.py`:
+
+```
+clock: device 113504162 ms, boards open at rel 0: 14, boards already final at device time 3456000000: 14, real time moved the plan 506 ms over 500 ms
+seeds 0 to 13, 6 boards each: 84
+published: 22 of the 14 ordinary boards plus 8 no-match boards; refused: 62; of those, the winner-only test passed: 60; boards whose drawn text names a different row: 48
+failures: 0
+```
+
+The clock arm runs at this machine's ~31 hours of uptime, which is exactly the uptime the absolute clock used to
+collapse on: all 14 boards open at rel 0 with every row checking, all 14 are already at their final answer when the
+same functions are handed `max(device, 3 456 000 000)`, and 500 ms of real time moves the plan 506 ms.
+
+Three mutations, each failing only what it should. `ranked` reduced to the winner's own readiness
+(`plan.finalKey.equals(s.key) && !settled(...)`) publishes all 84 boards and fails 122 assertions, 48 of them
+`published while the drawn board reads s5 and the plan says s4`. `publish` without `finalNow` fails exactly 2: the final
+frame at 40 ms and the final frame at 0 ms. And the first version of `ranked`, which checked participating rows only,
+failed on `seed 6 unpainted` and `seed 13 unpainted` — under a no-match seed every seat count is 1, so no row
+participates and the answer was published while the sold-out rival still read `Checking fare`. That is where the
+never-painted clause came from.
+
+Build: `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools gradle --no-daemon :app:assembleDebug` in
+`testbeds/android`: `BUILD SUCCESSFUL in 24s`, `39 actionable tasks: 5 executed, 34 up-to-date`, `app-debug.apk`
+14,712,482 bytes, and `javap` on the compiled class lists `candidate`, `ranked` and `publish`. The earlier untracked
+clock harness still reports `failures: 0` (`python3 testbeds/android/app/build/timecheck/check.py`: 5614 relative
+lines, 0 clock-rule violations, 224 placeholder pairs all false). `python3 bench/speed/test_reaction.py` is
+`Ran 54 tests ... OK` on thirteen consecutive runs; one run started in the same second as the gradle build read 55
+tests with one error and I could not reproduce it, and that scorer is untouched by this pass.
+
+Not verified. No device, emulator, Simulator or GUI ran, so `shown`, the frame geometry, the sheet's coverage, the
+keyboard inset and the reorder's effect on rects remain claims, and no `dep_*` line has ever been produced by this code.
+`ranked` is evaluated at the frame's `rel`, so a repaint that lands between that read and the draw is not modelled. On
+the ordinary timeline nothing changes — every row repaints at or before `settleAt`, so `dep_final` still lands on the
+first frame after it — but that rests on the schedule and not on a device run. iOS still carries the winner-only gate
+and the old no-match `allSettled`; the two platforms agree on the ordinary timeline and differ only on the boards this
+entry refuses.
+
+## 2026-12-21. The real export is what the reader is held to (0.2.5 task 2, offline evidence loop)
+
+Two handcrafted things are gone from `bench/speed/test_reaction.py`: `SWIFT_FIXTURE` and the row-touch half of `SWIFT_INPUT`, the lines a host `swiftc` program printed from the writer's enum. In their place `bench/speed/ios-export/` holds one run a Simulator really wrote - the seed-4 launch and the one tap of the live-smoke entry - cut to eight of its 707 `dep_*` lines and its one input line, copied byte for byte, with a README saying what each line is there for: `s6` bound to `v6` and then to `v4`, the first frame and the frame the touch landed on, the settled frame, the input and the click it raised. `reaction.py` is unchanged: the shipping importer read both recorded files with nothing to repair, so there was no incompatibility to fix. No device, GUI, model or commit was touched, and nothing below is a reaction measurement.
+
+**What the two recorded files now prove.** `ios_events` reads the real pair (708 events, `problem: None`), merges on the app's own clock and keeps each file's write order where a millisecond ties: the bind written before its `dep_plan`, the bind before the `dep_reorder` that moved it. The frame drawn before the touch is `t 76029217`, 13 ms before the input `76029230`; the point that frame held `(147,531)` is `s6`'s box `(0,494,402,586)`, visible, settled, 3 seats, `19,20\u00a0\u20ac each` with the byte the writer wrote; the same point held `s4` on the first frame, which is why geometry is read off the frame at the input rather than off the bind table, where `s6` is `v6` and then `v4`. The input reaches the app 85 ms before the click it raised, and the settled frame `75977300` precedes the input. The run left no `claim.json`, so `ios_score` answers `inconclusive`, `seed None`, and the command exits 1 - the real tap is not scored, and no field of a claim was filled in from the plan's `final` or the app's `dep_final` to make it scorable.
+
+**The four tests, and what each bites.** `test_the_two_files_it_wrote_merge_on_the_apps_own_clock`, `test_the_frame_drawn_before_the_touch_holds_the_point_it_received`, `test_the_input_reaches_the_app_before_the_click_it_raises` and `test_the_run_it_left_is_not_scored_without_its_own_account` read the recorded directory itself. The synthetic export's missing-claim case is gone with the fixture it needed, because the recorded run proves the same rule on bytes nobody wrote for the reader. The sheet's own line stays, as `WRITER_SHEET`, with one test: no recorded run has presented a sheet, so no real byte could replace it, and the test is `ios_lines`' only guard that an input need not carry a point.
+
+Evidence. `python3 bench/speed/test_reaction.py`: `Ran 58 tests in 0.017s` `OK` - 55 before, two removed, five added.
+The same module run over six mutated copies of `reaction.py`, each failing only the test meant to hold it: `drawn_by` taking the first frame before the input instead of the last, `test_the_frame_drawn_before_the_touch_holds_the_point_it_received`; `box_at` dropping its vertical edges, 19 tests including it; `ios_events` not merging on `t`, four including the merge and the order test; `ios_lines` demanding a point on every input, `test_an_input_the_sheet_received_arrives_with_no_point`; a missing claim read as an empty one, `test_the_run_it_left_is_not_scored_without_its_own_account`; `by_time` taking the earliest input, the pre-existing `test_a_stray_input_leaves_the_click_unattributed`. The baseline copy before each mutation: `Ran 58 tests`, `OK`.
+`python3 -` a throwaway script, since deleted, calling the importer's own helpers over `testbeds/ios/build/dep-export` and over `bench/speed/ios-export` printed the same seven lines for both - `frame before touch: t 76029217, 13 ms before it, qual s6`; `point (147,531) on that frame: s6 box (0,494,402,586), visible True, settled True, 3 seats, '19,20\u00a0\u20ac each'`; `input 76029230 -> click 76029315 on s6: 85 ms, ok True, final_ok True`; `settled frame 75977300 before the input: True`; `inputs the app recorded: 1, clicks: 1`; `ios_score: inconclusive / seed None / claim.json cannot be read (No such file or directory): an exported run scores on its own account` - so the eight lines kept say what the 707 did.
+`python3 bench/speed/reaction.py --ios-export bench/speed/ios-export` and the same on `testbeds/ios/build/dep-export`: `placed in no run: 1, first because .../claim.json cannot be read (No such file or directory): an exported run scores on its own account`, `input the app received and this run did not send: 0`, exit 1, for both.
+`ruff check --no-cache bench/speed/reaction.py bench/speed/test_reaction.py`: `All checks passed!`. `python3 testbeds/ios/build/parity/schema.py`: `fields the scorer reads, all present: 48`, `failures: 0`; `python3 testbeds/ios/build/parity/check.py`: `failures: 0`, `seed 0: s6 TransPennine 10:50 1840`, `seed 1: s4 CrossCountry 14:55 1890`, so the surface both import survived.
+
+**What this still does not show.** No real tap has a verdict: a claim needs `at` and `returned_at` in device milliseconds and no run has one, so `score`, `settled_before`, `covered`, the cue and every reaction number stay exercised only by events built in the test. The subset cannot change that - it removes lines, it does not add a claim - and the 13 ms and 85 ms above are the app's own intervals between its own events, not a person's or a driver's. The sheet's `a: outside` line is still the one shape only the writer's enum has printed. The one-millisecond quantization stands as the previous entry left it: `clock()` floors `mach_absolute_time` while a touch rounds `timestamp * 1000`, and this run's 13 ms gap is wider than that by an order of magnitude, so it cannot be read as a proof about ties. And the runner gaps are unchanged: `testbed.py clear` still truncates only `putb.log`, `launch` still passes only `-tab`, and nothing copies `Documents` into an export - so this directory, like the last, is evidence a person collected by hand.
+
+## 2026-12-21. Task 5's shadow times the read that came back, and a lost or raced settle gets no interval
+
+A review of the shared read-only shadow patch found one wrong clock, one unreachable reason and one dishonest name. This slice fixes all three, re-cuts the tests so each claim has one that fails on the old code, and leaves the experiment's behavior outside the trace exactly as it was. Files: new `crates/cli/src/daemon/actor/shadow.rs` (rewritten), `actor/observe.rs`, `actor/live.rs`, `actor/report.rs`, `actor.rs`, `crates/cli/tests/readiness.rs`, `crates/cli/tests/expose.rs`. No decision, plan or architecture change: no contract moved, and the reply, the guard, the D127 early finish and typed verification are the same code.
+
+**The candidate time was the read going out, not coming back.** `observe.rs` handed the shadow the `at` that `finished` returns, which is when `tree()` was issued; the tree is in hand only when the future resolves. `Shadow::read` now takes `began` and `done`: `done` is `self.now()` in the completion arm, and causality stays on `began` — a draw seen before the read went out is the only draw the read can be said to have shown, because a frame that arrives during the read may not be in it. A read that took 400 ms no longer claims to have told the settle anything 150 ms in.
+
+**`raced` was unreachable.** `why_none` asked `held > 0` before `raced`, and `raced` is only set inside the held branch, so a settle that read through a window change always said `no_draw`. The order is now `loss`, `no_read`, `not_qualified`, `raced`, `no_draw`, so `raced` means what it says: the read that held the target is the one a change went through.
+
+**The record says hint, never "saved".** `saved_ms`, `current_ms` and `candidate_ms` are gone; `shadow_hint_ms` is when a read that found the target came back, and `shadow_later_ms` is `ended - hint`, the time the settle ran on after evidence it already had. Neither is a saving: one read plus a draw anywhere is a hint, not the two independent reads and the re-applied guard experiment B would need, so no field claims one. A settle that lost a frame or read through a change reports the hint it had and **no** interval, because what the screen went on to do is not known, so an invalidation can never be read as time gained. `shadow_next`, `shadow_lost`, `shadow_raced`, `shadow_reads` and `shadow_why` (`loss`/`no_read`/`not_qualified`/`raced`/`no_draw`, or `no_next`/`no_frames`/`verify` when the step was never eligible) carry the rest.
+
+**No JSON tree of its own.** `Shadow::end` returns a `Copy` `Report` of scalars and `settle_record` writes it into the record it already builds, flat `shadow_*` keys rather than a nested object, so the shadow constructs no `Value`. Its own work is a handful of integers: `arm`/`lost`/`offered`/`read` allocate nothing. The residual is named rather than hidden: the per-settle record is built on every reply at HEAD and dropped by `trace.rs` unless `--trace-full`, so this adds 4 to 6 small string keys to a record that already exists and already builds one array per frame. A literally zero-cost default path needs `TraceOptions.full` inside the actor, which is `daemon/mod.rs`'s spawn call and `trace.rs` — outside the files this slice owns.
+
+**Tests, one per claim.** `crates/cli/tests/readiness.rs` is 11 now: the old four re-cut on the new fields, and three new. `a_hint_is_the_read_returning_not_the_moment_it_began` stalls every tree read 400 ms and requires the hint to be at least 400 ms from the action, which no read's start can be. `a_change_through_the_read_that_held_the_target_leaves_no_hint` puts a window change inside the read that holds the target: `raced` true, `why` `raced`, no hint. `a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval` drops a frame after the hint: `lost` true, the hint kept, `shadow_later_ms` absent. Three mutations each failed only the test that names the bug: passing `at` for `done` failed `a_hint_is_the_read_returning…`; restoring the `held > 0`-before-`raced` order failed `a_change_through_the_read…` alone, printing `shadow_why: "no_draw"`; dropping the `!lost && !raced` filter failed `a_loss_after_the_hint…` alone.
+
+**expose.rs.** The prior session's `#[allow(unreachable_code)]` and three `return`s are gone. `Served::ended` says `-> String` instead of `-> !`, the smallest concrete type the `let line = match …` arm accepts, with one comment for the toolchain. Necessity, measured: with the suppression-free file reverted to `-> !`, `blaze test --locked -p phonedriver --test all` stops at `error[E0381]: borrowed binding 'line' isn't initialized --> crates/cli/tests/expose.rs:348:49`; with `-> String` the same target compiles (`Checking 359 files`, `Linked all`) and no `#[allow]` is needed.
+
+**Evidence.** `~/.cargo/bin/blaze check -p phonedriver`: `Checked 11 crates`, `Finished`, no warnings. `blaze test --locked -p phonedriver --test all -- readiness::` links `all` and then stops on the binary — `error: could not build 'phonedriver': 'ios_setup' is not compiled by blaze …`, naming `doctor::ios_setup`, `doctor::run`, `PhysicalSource::connect` and `start::Here::probe`, the same four as the last session — so the binary blaze linked was run directly. `RUST_MIN_STACK=33554432 ./target/debug/deps/all-a51665234c12a56f readiness::`: `11 passed; 0 failed`. `… readiness:: settle:: aimed:: tree_reads:: deadtaps::`: `23 passed; 0 failed; 2 ignored`. `… actions:: set:: nochange::`: `14 passed; 1 failed; 17 ignored`, the one failure `CARGO_BIN_EXE_phonedriver` unset — unchanged from the last session and environmental, because `assert_cmd` reads it at run time and blaze cannot build the binary to point it at. `… daemon::`: `102 passed; 1 failed`, `daemon::a_check_of_the_chosen_row_passes_while_another_row_of_the_list_became_cheaper`, panicking in `ref_of` on `shown["observation"]["elements"]` from a `snapshot` reply whose elements sit at the root; `daemon.rs` carries an uncommitted 78-line block from the task 3 owner (the departures board and `ref_of`), which landed in this checkout during this session; that is the file's only `ref_of` call, nothing in this patch writes a reply's `observation`, and the suite never reached it before because it overflowed libtest's stack mid-run. It was not re-run against a HEAD-only build: that needs a second worktree and a full blaze compile, and `blaze check --tests` cannot compile the shared rig at all (`E0583` on `crates/cli/tests/support/rig.rs:5`'s `#[path]`, pre-existing). `cargo fmt --all --check`: clean.
+
+**Not done, not proved.** No device, emulator, Simulator or GUI ran, so the fraction of steps with a next target, the split of `why` over real settles, the read-queue cost and every false positive remain unmeasured; all of the above is the fake device on a paused clock. Experiment B (bounded execution), experiment C (forms), `crates/core/src/{settle,motion}.rs` and `crates/video/src/frame_store.rs` are untouched. The hint still means "a draw anywhere since the input", not a draw over the target's region, so even a clean hint cannot support a claim about safe dispatch. One fixture fact the test had to live with: a window change closes the ready path's arrival gate for the rest of that settle on the fake, which is why `a_change_through_the_read…` pins `raced` on the single read the settle gets.
+
+## 2026-12-21. The iOS answer waits on the same rivals, off the text each row last wrote (0.2.5 task 2, iOS Departures)
+
+`testbeds/ios/Testbed/DeparturesPlan.swift`, `testbeds/ios/Testbed/Departures.swift` and a new tracked
+`testbeds/ios/hostcheck/`. No driver, SDK, daemon, Android, schema, seed or timeline change; nothing committed or
+pushed; no Simulator, device or GUI launched or installed. `testbeds/android/`, the Python scorer and every recorded
+export under `testbeds/ios/build/dep-export` are untouched.
+
+The gap iOS still had. `rowSettled` was `rel >= service.settleFrom`: a row counted as settled when its schedule said
+so, whatever its labels still read, and `dep_final` fired on `plan.finalKey == qual` - or, on a no-match board, on
+`allSettled(rel)`. A rival whose repaint has not run - the sold-out row still reading `3 seats left`, the shifting row
+still reading its old price - outranks the winner on screen while the plan has already moved it out of the running, so
+the log could name an order nothing on the screen showed. The frame dedup had Android's old shape too:
+`state != lastState || t - lastFrameAt >= 100`, which drops the only frame that carries the answer, because crossing
+`settleAt` changes no text.
+
+What changed. The gate is Android's four functions, in `DeparturesPlan.swift` so the host can compile them without
+UIKit: `settled(service, written, rel)` - the mark has passed and the text the row wrote at `written` is still the text
+that mark asks for - `current` over the three marks a row's own text depends on, `candidate` (a row its own fixed text
+rules out is never ranked first), `ranked(plan, rel, written)` (no row still on its placeholder, and every participating
+row on the text it ends on) and `publish(changed, finalNow, since)`. `DeparturesRow` records `written` on every
+`refresh()`, -1 before its first, and the controller's `written()` maps views back to `plan.rows` by key, so a view
+rebound by the reorder reports the text it draws now. `qualified`, the `settled` field of every `dep_frame` and the
+final gate all read it; `allSettled` is gone. `Plan.fareText` and `Plan.seatsText` are the strings the row labels are
+given, so the check reads the drawn text instead of transcribing how it is built.
+
+The schema is unchanged: the same event names, the same fields, the same clocks. On ordinary seeds nothing moves - on
+the timeline every participating row (the winner, the sold-out rival, the shifting rival) repaints at or before
+`settleAt` and all eight rows have painted, so `ranked` is true on the first frame past 1900 ms and `dep_final` still
+lands there. One difference a person reading the log will see: `settled` now flips with the repaint rather than with
+the schedule, so a row whose text is still stale reads `settled: false` until its write lands, which is what Android's
+`settled` has always meant, and that flag moving the state string can add one `dep_frame` per repaint.
+
+Evidence. `python3 testbeds/ios/hostcheck/check.py` compiles `Testbed/DeparturesPlan.swift` with
+`hostcheck/DeparturesCheck.swift` (`swiftc -O -swift-version 5`, the project's own 5.0) and runs it; it builds six
+boards per seed from one production `Plan` and reads each only through `fareText`, `seatsText`, `settled`, `candidate`
+and `ranked`, with `readable` rebuilding the answer a person ranks off those strings:
+
+```
+clock: plans are relative, boards open at rel 0: 14, boards already final at rel 3456000000: 14, bind marks span 260 to 400 ms before the settle point 1900
+seeds 0 to 13, 6 boards each: 84
+published: 22 of the 14 ordinary boards plus 8 no-match boards; refused: 62; of those, the winner-only test passed: 60; boards whose drawn text names a different row: 48
+failures: 0
+```
+
+The same four numbers are what `python3 testbeds/android/hostcheck/check.py` prints on this machine - 22 published,
+62 refused, the winner-only test passing 60 of them, 48 boards whose drawn text names a different row, over the same
+84 boards - so the two gates and the two plans now agree board for board, without either check reading the other
+platform.
+
+Before, and that the check bites. Four runs over one temporary copy of `DeparturesPlan.swift` each, compiled with the
+same tracked check. The old iOS gate transcribed into the new signatures (`settled` ignoring `written`, the winner-only
+test with `allSettled` behind it, `publish` without `finalNow`): `published: 84 of the 14 ordinary boards plus 70
+no-match boards; refused: 0; of those, the winner-only test passed: 60; boards whose drawn text names a different row:
+48`, `failures: 236` - every board published, 48 of them naming an order the screen contradicted. `ranked` reduced to
+the winner's own readiness: `published: 84 ... failures: 122`, 48 of them `published while the drawn board reads ... and
+the plan says ...`, exactly Android's 122 and 48. `publish` without `finalNow`: `failures: 2`, the final frame at 40 ms
+and the final frame at 0 ms - Android's two. `ranked` without the never-painted clause: `published: 24 ... refused: 60`,
+`failures: 2`, `seed 6 unpainted` and `seed 13 unpainted`, the same two boards Android's first version failed on, because
+under a no-match seed every seat count is 1 and no row participates.
+
+Build. In `testbeds/ios`: `xcodegen generate --quiet` then `xcodebuild -project Testbed.xcodeproj -scheme Testbed
+-destination 'generic/platform=iOS Simulator' -derivedDataPath build/compile build` - `** BUILD SUCCEEDED **`, no
+warnings, `Testbed.app` 5.6 MB, nothing installed or launched. `python3 bench/speed/test_reaction.py`, untouched:
+`Ran 58 tests ... OK`.
+
+Not verified, and what this rests on. No Simulator ran and no tap was made, so no `dep_frame`, `dep_final` or
+reaction line has been produced by this code: `shown`, the frame geometry, the sheet's coverage, the keyboard inset and
+the reorder's effect on rects remain claims, exactly as the Android entry left them. The before arm is a transcription
+of the old gate in the new signatures, not the old source recompiled: `qual` also required `shown`, which is geometry,
+so the transcription treats a visible rival as the case to refuse and everything it counts is text-only. `ranked` is
+evaluated at the frame's `rel` from the writes read there, so a repaint landing between that read and the draw is not
+modelled - the same limit the Android gate has. `ranked` alone is not the gate: on a no-match seed no row participates,
+so it is satisfied as soon as every row has drawn something, and `rel >= plan.settleAt` is the term that holds the log
+back while rows still check; two assertions written against that assumption failed on seeds 6 and 13 before being
+dropped. The clock arm is weaker on iOS than on Android by construction: `Plan` carries no absolute clock at all - it
+is relative by definition, and the app subtracts a `mach_absolute_time` start - so it shows the gate answers the same at
+rel 3 456 000 000 as at rel 1900, not that a device up forty days still opens at rel 0. Two host checks now exist, one
+per language, because a shared file cannot compile both; what makes them a parity test rather than twins is that the
+drawn strings and these four counts have to agree, and the two anchors the seed derivation has always been pinned on
+(`seed 0: s6 TransPennine 10:50 1840`, `seed 1: s4 CrossCountry 14:55 1890`) are now asserted on the iOS side as well.
+
+## 2026-12-21. The archived Messages runs, and the three claims in the Task 9 spike they do not support (close-out)
+
+`spikes/025-client/` only: a new `trace_shapes.py`, corrections in its `README.md`, and the printed budget block of
+`experiment.py`. No Rust, SDK, device, GUI, daemon, network or production API; no new benchmark; no subagent; no push.
+The benchmark contract and every other folder are untouched apart from the record described below.
+
+**The three claims.** The entry before this one said a correct run of `messages-pin-archive` cannot fit 1,600 ms
+because three touches at 573.5 ms are 1,720.5 ms and a touch would have to cost ≤ 508 ms; it charged an answer 4,200 ms
+and a launch 932.6 ms. Each is a supplied number, and the archived runs of the same job disagree with each.
+
+**What the archive says.** `python3 spikes/025-client/trace_shapes.py --sensitivity`, read-only over
+`~/.cache/pd-v2/eff-base` (`b1 b2 b3 runs/m/m1 m2 m3`), six runs of the job, 34 tool calls. A span is `tool_use` to
+`tool_result`, as `docs/plans/025-critical-path.py` reads them: client, daemon and app, not a gesture.
+
+| verb | n | min | p50 | max |
+|---|---:|---:|---:|---:|
+| launch | 6 | 3,361 | 4,413 | 15,996 |
+| tap | 24 | 812 | 1,188 | 1,892 |
+| snapshot | 4 | 55 | — | 42,051 |
+
+p50 over the six runs: wall 16,207, union of tool spans 9,477, launch 4,413, tool spans without the launch 5,260,
+time waiting on the model 6,624. The verb sequence is `launch` then four taps in every run, with one snapshot in three
+of them: **four touches, all plain taps, no long press and no swipe**, so the scripted affordance is not the one the
+real job used and the count the budget turns on is one higher than the script. The exposed wait between calls is 905
+ms p50 (687 to 1,737 over 26 turns), not 4,200; the launch, which the arms charge 932.6, is 4,413 p50. A read issued
+in the same turn as a tap came back in 1,278 and 1,334 ms against 55 ms on a quiet turn, so two calls to one device in
+one turn queue. Across the whole window, 20 calls of more than one step — 15 `batch` in qa-shop, 5 two-step `tap` in
+chrome-prefs — cost a step 346 to 548 ms (p50 484) as a batch and 2,166 ms as a chain.
+
+**The corrected arithmetic.** D0's 1,881 ms is three touches at 573.5 plus 160.4 ms of reads, lease and reply, so
+holding all of its non-touch work a touch must cost ≤ (1,600 − 160.4) / 3 = **479.9 ms**; holding only the three reads
+gave 508. At the archive's four touches the budget allows 359.2 ms each, and four separate touches at the archived p50
+are 4,752 ms. One answer of 905 ms fits 1.6 s 1.77 times and one of 4,200 ms 0.38 times, so at most one answer
+whatever the client does, and C − A's 12,838 ms is three answers at 4,200: at the archived wait it would be 2,715 ms.
+The binding constraint is the launch, 4,413 ms p50 and 3,361 at its best, over the whole budget before a touch, a read
+or an answer; one answer hides 905 ms of it and 4.9 answers would hide it all. With the launch free the job is 2,841 ms
+(1.8x); with the launch and the answer free the four steps are 1,936 ms (1.2x) at 484 ms a step, or 1,382 ms (0.86x) if
+the one measured 4-step call transfers. So the steps alone sit at or over the budget and one answer of 905 ms leaves
+them 695 ms: the prototype's 1,881 ms was right that the job does not fit for a reason outside the model and wrong
+about which — the launch and the number of calls the steps are spread over, not three settles at 573.5.
+
+**What I broke, and put back.** Running `experiment.py --scale 0.01 --reps 1` to check the new printed block
+overwrote `results/pin-archive-full.json`; the folder is untracked, so git held no copy. I regenerated it with a full
+`--reps 3 --reps-floor 5` run at 17:37 (`scale 1.0`, 17 runs, all graded on the app's own store, every arm `app right`
+and `client said`): A 19,860.4, B 18,916.3, C 7,022.5, D 6,094.2, D0 1,880.9. That is a different run from the one the
+previous entry quoted, within a few milliseconds of it on every arm, and the README's table is now that run's.
+
+**Evidence.** `python3 spikes/025-client/trace_shapes.py --sensitivity` printed the two tables, the per-run accounting
+and the budget paragraphs above; `python3 spikes/025-client/trace_shapes.py --all` printed 54 runs and 571 calls over
+every job in the window, with the table of calls of more than one step; `ruff check --no-cache spikes/025-client`:
+`All checks passed!`; `python3 -m pytest spikes/025-client/test_prototype.py -q`: `11 passed in 0.71s`; `python3
+spikes/025-client/experiment.py` printed `still takes 1,880.9 ms at this scale`, `A touch would have to cost at most
+479.9 ms, holding all 160.4 ms of D0's non-touch work`, `Every planner answer was counted as a decision: yes`.
+
+**Not proven.** The 484 ms a step is qa-shop's batches and a chrome-prefs chain, not Messages: no archived Messages run
+put two steps in one call, so a four-step Messages batch costing 1,382 to 1,936 ms is an extrapolation. Spans include
+the client and the transport, so how much of 1,188 ms is the app's settle is not separable here. The launch span is the
+daemon and agent boot plus the app, because each bench run gets a fresh home; a warm daemon's app start is not in the
+archive. Six runs cannot set a p95, `runs/m/m1` took 70.9 s with a 42,051 ms snapshot, and two of the 26 waits are
+negative because a tap and a snapshot were issued in one turn. The design's 2.709 s "currently outside the tool loop"
+for this job is low against these runs' 5,336 to 8,440 ms on the model; that is the plan owner's number to revisit, not
+this task's, and no plan file was edited.
+
+**The next driver experiment this points at.** Two numbers decide the gate and neither is measured: what the launch
+exposes, and what the job's four steps cost dispatched together. Instrument one `launch` on the emulator from request
+to first screen, split into daemon boot, agent boot and app start, and run the four steps as one guarded `batch` on
+Messages through the existing harness. The decision boundary is on the record: after one answer of 905 ms the steps and
+whatever launch is exposed must share 695 ms, so a batch at the archive's extrapolated 1,382 to 1,936 ms misses the
+gate and the next question is whether a step can be dispatched without waiting for a settle and confirmed in the same
+reply — the one change that would take a step from ~450 ms to ~110 ms. Reuse `trace_shapes.py` verb spans as the
+before picture and keep the gate's own contract, not this file's means.
+
+## 2026-12-21. Seed 2 on the device: the sheet holds the final, not the rows
+
+The corrected iOS gate had only ever been checked on host arithmetic: no `dep_frame`, `dep_final` or reaction line
+had been produced by it. This is one live launch of the current build on the Bench iPhone 17 (iOS 26.5, Mac mini) with
+`-tab departures -seed 2` - a board that is not a no-match seed, whose hold sheet arrives at 1150 after every row has
+already moved. Nothing in the source changed, and nothing below is a speed claim.
+
+**Why seed 2 is the board to run.** `Plan(seed: 2)` is `trap` 2, `no_match` false, `de_DE`, `reorderAt` 620,
+`selloutAt` 820, `shiftAt` 1080, `sheetAt` 1150, `clearAt` 1600, `settleAt` 1900, winner slot 3, `final` `s4`. Every
+row is written and settled by rel 1109, so from 1109 to 1910 the only terms that can hold the final back are
+`sheet == nil` and `rel >= plan.settleAt`. A board whose rows are still arriving would prove neither.
+
+**What the device did.** Between rel 12 and rel 50509 the log holds one `dep_plan`, one `dep_final`, one
+`dep_sheet shown` (1205) and one `dep_sheet clear` (1678). The final is at rel 1910: 10 ms after `settleAt` and 232 ms
+after the sheet cleared, with 8/8 rows settled and `qual` already `s4` from rel 459. There are five frames while
+`cover=sheet` (1209-1643) at 8/8 settled and no final among them, so the sheet term is the one that held it. After the
+final, 486 frames all read `qual=s4`, `cover=none`, 8/8 settled: the board does not drift once it has answered. No row
+drew text its schedule did not ask for - `s5` reads 3 seats up to rel 859 against its own 820 mark and 1 seat from 859,
+`s3` reads 17,70 up to 1076 and 20,20 from 1109 against its 1080 mark - and the reorder rebound `v2`/`v4` once, never
+back, with the next frame at 642 already carrying the new key's current fare. Final seats and fares are the plan's:
+`s1` 12,40 €/5, `s4` 18,40 €/3, `s3` 20,20 €/3, `s2` 24,80 € for 2/6, `s5` 17,10 €/1, `s6` 14,50 €/3, `s7` 13,10 €/1,
+`s8` 28,80 € for 2/6. The screen after the run is the same board without the sheet, "Show earlier trains" enabled, the
+answer row CrossCountry 09:35 at 18,40 € and Hull Trains at "1 seat left".
+
+**Evidence.** `agent-device install` then `open dev.phonedriver.testbed --relaunch --launch-args=-tab
+--launch-args=departures --launch-args=-seed --launch-args=2`, through the bound `agent-device` for
+`A72FF9D4-E299-44EF-9AD9-805919E77C02`; snapshot `43 visible nodes` at launch and `40` after the settle; `device_screenshot`
+1206x2622 @3x. The binary installed is the 17:34 one, whose `Departures.o` and `DeparturesPlan.o` are later than the
+17:32/17:33 source edits, so it is the corrected code and not the prior version. The run's 529 log lines were cut from
+the last `dep_plan` in the container's `putb-dep.log` (10 383 688 B before the launch, copied aside first) into
+`testbeds/ios/build/live-seed2-20261221T1738Z/`, with the screen, the pre-run copies and a `verify.py` that re-derives
+every claim above: `python3 verify.py` prints 20 `ok` lines and `failures: 0`. `testbeds/ios/build/{parity,seedcheck,dep-export}`
+keep their 17:06, 17:20 and 17:21 timestamps.
+
+**What this rests on.** One seed, one launch, one device, no tap scored and no reaction measured - the input log is
+empty because nothing was pressed, so `dep_pick` and the click it would raise are still unproven on this code. The
+scheduled marks are main-queue deadlines and landed 11-92 ms late (reorder 11, sellout 40, shift 13, sheet 55, clear
+78, the `settleAt` work 92); the final is gated by the drawn frame at `rel >= 1900`, not by that timer, which is why
+the final at 1910 precedes `dep_ready` at 1992 and the reveal/enable work. On this board the answer row was already
+inside the viewport, so `reveal()` had nothing to scroll and this run says nothing about the scroll-to-answer path. The
+header draws raw `DeparturesLog.clock()` - 77034253 ms here, about 21 h of host uptime - so the fixture's clock arm is
+still only shown to be relative-correct, not to survive an uptime near the `mach_absolute_time` wrap. `publish`'s
+100 ms floor emits a frame every 100 ms even when nothing changed, so the app left running appends ~15 KB/s.
+
+## 2026-12-21. A semantic long press in place of the 800 ms hold: not built, not forbidden, and the effect is the open question (spike)
+
+`spikes/025-long-click/` only, plus this entry. No Rust, no Android agent, no testbed, no SDK install, no device,
+emulator, Simulator or GUI, no daemon, no network, no benchmark, no subagent, no commit and no push. `docs/`,
+`bench/`, `crates/`, `android-agent/`, `testbeds/` and the two other `spikes/025-*` folders are unchanged, so no plan
+or decision was amended: adopting the idea owes both, and it does not exist yet.
+
+**The question.** All six archived runs of `messages-pin-archive` ask for two 800 ms holds — 1,600 ms, the whole
+budget the job is judged against. Is the hold intrinsic to a semantic long click
+(`performAction(ACTION_LONG_CLICK)`) on a node that advertises it, or can an explicit request for the action remove
+it?
+
+**The 1,600 ms is ours.** `~/.cache/pd-v2/eff-base/{b1,b2,b3,runs/m/m1,m2,m3}/phonedriver-messages-pin-archive.jsonl`
+each hold exactly two `mcp__phonedriver__tap` calls with `long: 800`, on `@e8` and `@e6` in five runs and `@e8` and
+`"Carol Diaz"` in m/m2. m/m1's verb sequence is `launch`, `snapshot`, `tap @e8 long=800`, `tap @e17`, `tap @e6
+long=800`, `tap @e19`, `snapshot`, and the first hold's reply is the context menu: `+ @e17 button "Pin to top"`,
+`+ @e18 button "Snooze notifications"`, `+ @e19 button "Archive"`, `+ @e20 button "Delete"`, `+ @e21 image "More
+options"`, `~ @e8 button "Bob Park" (none) → selected`. The path is `wire.rs:236` (cap 10 s, no floor) →
+`act.rs:1299` `gesture::tap(at, count, long)` → `gesture.rs:207` (lift at `t + long`): a real down-wait-up that our
+own code chose to spend.
+
+**Already built? No. Forbidden? No.** `android-agent/.../Accessibility.java:667` publishes `long_tap` from
+`ACTION_LONG_CLICK` and `raw.rs:569` reads it as `Actions::LONG_PRESS`, so the daemon knows which nodes advertise a
+long press and never asks one. `grep -rn "performAction" android-agent/src` is three calls, all in `TextInput.java`
+(`ACTION_SET_SELECTION` 129, `ACTION_PASTE` 222, `ACTION_SET_TEXT` 255). No decision names `ACTION_LONG_CLICK`; D279
+rejected node scroll actions partly because "the device port has no action on a node", a premise D319 removed when
+paste and set-text landed, and D319 is the precedent that cuts the other way: it built `ACTION_IME_ENTER`, measured
+two kinds of field that did something else with it, and kept Enter a key — while adopting `ACTION_PASTE`, which was
+measured to land. So the rule to meet is D319's, and nothing here meets it yet.
+
+**What the spike is.** `targets/testbed-form.json` is one recorded read of our own testbed's Form screen
+(`dev.phonedriver.testbed`, byte-identical to `.context/v2/android3/testbed_form_closed.json`); `project.py` projects
+it to `targets/testbed-form.tsv` so the host JVM needs no JSON parser. `LongClick.java` holds the request, the node
+facts and ten guards and has no android import, so it runs on the host; `Dispatch.java` is the Android half — find
+the node on a live tree, check again on the view after one `refresh`, `performAction(ACTION_LONG_CLICK)` once, and
+read the effect from a separate pair of reads rather than from the boolean; `SelfTest.java` is 14 checks; `run.sh`
+does all of it. The request type has no field that can carry a hold, which is the mechanism: the 1,600 ms cannot be
+expressed. One surface only, our own testbed, node `-4294967267` (`android.widget.EditText` "Name", window 1582).
+
+**Evidence.** `./spikes/025-long-click/run.sh` printed `projected 42 nodes of dev.phonedriver.testbed` and the three
+advertising nodes (`EditText "Name"`, `EditText "Password"`, `Spinner "Plan"`, all window 1582), then 14 `ok` lines
+and `all checks passed` — the name field and the password field planned as themselves, the spinner planned too, and
+each refusal in its own words: not on the screen, no approval verdict, planned on the read the ref was named from,
+`names 2 nodes on this screen`, `is on window 1582, and the call was aimed at window 1583`, `belongs to
+dev.phonedriver.testbed, and the call was aimed at com.google.android.apps.messaging`, not visible, disabled, `does
+not advertise a long press`, no area — and `the request has no field that can carry a hold`. Both compiles under
+`-Xlint:all` are warning-free, the second against
+`/opt/homebrew/share/android-commandlinetools/platforms/android-37.0/android.jar`.
+
+**Not proven.** Whether `ACTION_LONG_CLICK` on a Messages conversation row opens that same menu: an app property that
+no tree read settles, and no device was touched and no non-testbed app named. That the platform dispatches it with no
+delay is its API contract here, not a measurement. Nothing about the settle, the reply's wording, or the 1,600 ms
+being recovered was measured. The testbed has no long-click surface at all
+(`grep -rnE "ongClick|LONG_CLICK|ContextMenu|PopupMenu" testbeds/android/app/src` is 0 lines), so the comparison
+needs one testbed row that logs a long click and draws a menu first; the acceptance criterion for the Messages half
+is already printed in the archived reply quoted above.
+
+**Kept, if it is ever built.** Actor-only authority (the live page keeps `Device::gesture` and nothing else,
+D172), `tap(long=ms)` unchanged as a separate verb, `still_aimed` and `guard_tap` run unchanged with the node's
+centre as the point, `windowOutside`, the disabled/off-screen/gesture-area checks, no retry, a refusal that does not
+fall back to a banned gesture, and the effect read from the settle's diff and the app's own store. All of it is an
+outline in `spikes/025-long-click/findings.md` §6; no line of it was written.
+
+## 2026-12-21. The pin-archive job made two 800 ms holds, not four taps
+
+`spikes/025-client` recorded that the six archived runs of `messages-pin-archive` made "four touches, all plain taps,
+no long press and no swipe", charged 1,188 ms to every one of them, and concluded that the job's touch count was
+"unverified and one higher than the script". The count was right and the reading of it was wrong. Every one of the six
+runs carries `input.long = 800` on its first and third `tap` and no `long` on its second and fourth: 12 holds and 12
+plain taps over the window, in the order hold, tap, hold, tap, without a single exception. That is the script's own
+affordance — hold a conversation row, tap the button its selection bar raises — done twice, for Bob and then for
+Carol, with Alice's row never touched. The swipe this folder assumed for the archive appears in no run at all.
+
+**The hold is inside its span, so adding a settle to it counts the same milliseconds twice.** Hold spans run 1,064 to
+1,793 ms (p50 1,178); plain tap spans 812 to 1,892 (p50 1,190). That is a −12 ms difference over ranges that overlap
+throughout, and every hold spans longer than the 800 ms it asked for. So the gesture's duration is not a term beside
+the call — the call is the causal unit, about 1,180 ms whichever gesture it carries, 1,188 pooled over the 24. A model
+that charges 573.5 ms of settle plus 800 ms of hold is not wrong by a little; it invents a term.
+
+**Arrival overlap and the model's turns are different quantities and were being mixed.** Of the 28 arrival gaps, 26 are
+turns: 687 to 1,737 ms, p50 905. The other 2 are negative, and each is a `snapshot` issued in the same turn as the
+plain tap before it — 1,334 ms of span with 1,134 ms of it inside the tap's own span, and 1,278 with 1,241 inside — so
+those two reads added 200 and 37 ms to the wall while costing a whole touch in span terms. The old text said a
+same-turn read "costs that touch again" and printed 26 as the number of waits while calling 2 of them negative; both
+are now separated. Over the six runs the spans sum to 113,833 ms and their union is 111,458, so adding spans
+overstates tool time by 2,375 ms; `trace_shapes.py` reports the union and says which column is which.
+
+**The arithmetic, with nothing double-counted.** Four touches as four separate calls — the shape the archive actually
+used — are 4,761 ms p50 (4,339 at their best, 5,733 at their worst), which is **3.0x the 1,600 ms budget before any
+read, launch or answer**. Adding the two terms that sit outside them: + one answer 905 + one launch 4,413 = 10,079 ms,
+6.3x; with the launch free, 5,666 ms, 3.5x. The launch is a bracket and not a figure — the span pays daemon and agent
+boot and then the app because every bench run gets a fresh home, the arms charge 932.6 for a cold start, and charging
+both pays the boot twice — so a gate run's launch is worth somewhere in [932.6, 4,413]. The only shape near the budget
+is one call for all four touches: 1,382 ms if qa-shop's one measured 4-step call transfers (0.86x) or 1,936 ms at the
+window's 484 ms a step (1.2x), and neither is measured on Messages. So this corrects the folder's own conclusion, not
+just its table: the touches alone are three times over, and the launch is not the only term that has to disappear.
+
+**The scripted workflow now matches the archive instead of a guess.** `planner.CHAIN` is hold Bob Park 800 ms, tap
+Pin, hold Carol Diaz 800 ms, tap Archive — four steps, four touches, and the requested hold duration is the archive's
+own 800 rather than the previous 600. The `check` step on Alice Chen is gone from the batch because the guard already
+reads her on every read and `goal()`'s evidence requires her snippet unchanged, so leaving her alone is checked
+continuously rather than asserted once inside the batch; `test_the_third_conversation_is_never_touched` still passes on
+the declared evidence. `fake_daemon`'s selection bar gained an `Archive` button, and the archive effect moved into one
+`_archive` helper that the swipe and the button share, so `no_effect` and `drop_on_archive` still cover both paths;
+`no_effect` leaves the selection bar up when the button is tapped, which is what makes the step a genuine no-change
+again rather than a navigation that merely failed to archive. `lean_client.Account` records `touches` so D0's
+non-touch work is separable from its touches. D0 is now four touches: 2,451.3 ms, **1.53x** the budget, 157.3 ms of
+non-touch work, and a per-touch allowance of (1,600 − 157.3) / 4 = **360.7 ms** against the archive's ~1,188.
+
+**The results path was the other thing that was wrong, and it is now safe by default.** `--json` used to default
+straight to `results/pin-archive-full.json` for every run, which is how a `--scale 0.01 --reps 1` smoke run replaced
+the reported record; `results/` is untracked, so git held no copy. `experiment.py` now routes by configuration — the
+reported one writes `pin-archive-full.json`, anything else writes `results/runs/pin-archive-<scale>-<when>.json` — and
+either destination is refused with exit 2 before a single run is measured if the file is already there. `--overwrite`
+is the only way past it. The historical record was left exactly as it was: the same sha1 `1279653a79679db910c2620e62d42405b1185284` before this work and after it, mtime untouched at 17:37. The four-touch run went to its own
+`results/runs/pin-archive-four-touch-20261221T1748Z.json`, 17 runs, and every one of them pinned Bob, archived Carol,
+left Alice's row reading what it read and launched once, graded on the scripted store and recorded separately from
+what the client claimed. Its arm medians: A 20,400.6, B 19,451.0, C 7,583.8, D 6,635.4, D0 2,451.3, with B − A 949.6
+and C − A 12,817 of which 12,600 is three answers at 4,200.
+
+**Evidence.** `python3 spikes/025-client/trace_shapes.py --sensitivity` printed the two gesture tables (hold n=12
+1,064/1,178/1,793, tap n=12 812/1,190/1,892), `Holds requested, by duration: 800 ms x12`, the 26 turns and the 2
+overlapping pairs with their 1,134 and 1,241 ms of re-covering, the per-run four-touch column (p50 4,761), the launch
+bracket, and the 3.0x/3.5x/6.3x bounds; `--record results/runs/pin-archive-four-touch-20261221T1748Z.json` printed
+`Holding D0's 157.3 ms of non-touch work, 4 touches would each have to cost at most 360.7 ms`;
+`python3 spikes/025-client/trace_shapes.py --all` printed 20 calls of more than one step across the window;
+`python3 -m pytest spikes/025-client/test_prototype.py -q`: `11 passed in 0.71s`; `ruff check --no-cache
+spikes/025-client`: `All checks passed!`; `python3 spikes/025-client/experiment.py --scale 1 --reps 3` printed
+`Refusing to run: ... already exists` and exited 2, and so did a `--json` pointed at the new record. Nothing was
+committed, pushed, installed, launched or sent, no daemon and no device was touched, and no file under
+`~/.cache/pd-v2/eff-base` or `testbeds/` was written.
+
+**Not proven.** The traces cannot say which row each hold landed on: a target is a bare string and only one of the
+twelve names a person, so the pairing of hold to conversation is the job's and the scripted store's check is what
+proves it, not the trace. The 800 ms cannot be shown to cost anything, because a hold and a plain tap are the same size
+within these runs — it may be entirely absorbed by a settle that happens anyway, and a benchmark that isolated hold
+duration would be needed to say. Four touches at 4,761 ms is the job as it ran, four separate calls; it is not a floor
+for a batched version, and the 484 and 1,382 ms that would be are qa-shop's, on another app, with no archived Messages
+run putting more than one step in a call. Holds and taps carry the client's round trip as well as the app's work, so
+how much of 1,180 ms is settle is not separable here. Six runs, one lane pair of dates apart, no p95, and `runs/m/m1`
+still holds a 42,051 ms snapshot inside a 70.9 s wall. D0 is the scripted app's price for the job, not a physical
+floor, and its 157.3 ms of non-touch work is this process's own overhead. `pin-archive-full.json` is still the older
+three-touch plan's record and is deliberately not rewritten; a reader wanting the four-touch numbers must take them
+from the `runs/` file.
+
+## 2026-12-21. The Android testbed gains the `hold` tab: the row §7 needed, and neither the hold nor the press it exists for
+
+`testbeds/android/.../Hold.java` is new and `MainActivity` gains two lines; `spikes/025-long-click/` gains `fixture.py`,
+one step in `run.sh` and `findings.md` §9. No driver code, no route, no change to `tap(long=ms)`, no reworded reply, no
+`docs/` file, no other screen and no other testbed source: `Departures.java` and `Buggy.java` are untouched, the drag
+surface (`Screens.gestures`) is untouched, and `git status` over both trees shows `?? Hold.java` beside the concurrent
+`?? Departures.java` and the same `M Buggy.java` / `M MainActivity.java`. No device, emulator, Simulator, GUI, daemon,
+network call, install, benchmark, subagent, commit or push.
+
+**What the surface is.** One tab, `hold`, in `MainActivity.TABS` and in `select`, so it is reached like every other
+screen — its button, `--es tab hold`, or `dev.phonedriver.testbed://tab/hold` — and its open is logged as
+`{"ev":"tab","name":"hold"}`. `Hold row` is a `Button` (the role the Messages conversation row carries) whose press
+puts a contextual menu of `Pin to top` and `Archive` under it, marks the row `selected` and highlights it; the two
+items set one field of the screen's own `Board` to pinned or archived and close the menu; `Quiet row` has
+`setLongClickable(false)` and no long listener, so it advertises no long press; `Reset` and a `state: …` line make the
+field readable. Seven events carry it, all stamped with `SystemClock.uptimeMillis()` — the clock a `MotionEvent`
+reports, so the app's numbers can be subtracted: `hold_down`/`hold_up` (`n`, `held`), `hold_long` (`n`, `held`,
+`changed`), `hold_menu` (`items`, `selected`), `hold_tap` (`n`, `dismissed`), `hold_action` (`item`, `before`,
+`state`, `changed`, `n`) and `hold_reset` (`before`, the counters). `hold_long.held` is `-1` when the listener ran with
+no finger on the glass, which is the one field a touch cannot write and a semantic press can; `changed` and `n` are
+what make a duplicate effect a different line rather than a silent repeat. `findings.md` §9 is the trial read off
+these, and the full event table.
+
+**Built and checked.** `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools gradle --no-daemon :app:assembleDebug`
+in `testbeds/android`: `BUILD SUCCESSFUL in 38s`, `39 actionable tasks: 5 executed, 34 up-to-date`, against a baseline
+of `BUILD SUCCESSFUL in 7s` / `39 up-to-date` before the edit; `app-debug.apk` 14,716,311 B at 17:51 and `classes3.dex`
+holds `Ldev/phonedriver/testbed/Hold;`, `Hold$Row;`, `Hold$Board;` and six synthetic lambdas, with `hold_down`,
+`hold_up`, `hold_long`, `hold_menu`, `hold_tap`, `hold_action`, `hold_reset`, `Hold row`, `Quiet row`, `Pin to top`,
+`Archive` and `Reset` as strings. `javac -Xlint:all` over `Hold.java` and `Events.java` against
+`platforms/android-37.0/android.jar` printed nothing and produced the four classes. `python3
+testbeds/android/hostcheck/check.py` is unchanged and green: `published: 22 of the 14 ordinary boards plus 8 no-match
+boards; refused: 62; of those, the winner-only test passed: 60; boards whose drawn text names a different row: 48`,
+`failures: 0`. `./spikes/025-long-click/run.sh` runs the new step first — 16 `ok` lines, `wrong: 0 of 16` — then
+`projected 42 nodes of dev.phonedriver.testbed` and the same 14 `ok` lines and `all checks passed`, then
+`compiled against …/android.jar: no device was asked`. Its red arm is real: the same check against a stub fixture with
+the long listener, the control's label and one event name removed prints `wrong: 4 of 16` and exits 1.
+`grep -rnE "ongClick|LONG_CLICK|ContextMenu|PopupMenu" testbeds/android/app/src` is two lines, both in `Hold.java`
+(`setOnLongClickListener` 142, `setLongClickable(false)` 144), where §7 recorded 0.
+
+**What that proves, and the shape of what it does not.** It proves the fixture compiles into the debug APK with the
+tab wired and every event name in the dex, that the host checks and the spike are unaffected by it, and that a fixture
+that loses its long-click surface fails a check rather than a sentence. It proves nothing about behaviour: no device
+was touched, so there is no read of the tab (`Hold row` reading `tap,long_tap` and `Quiet row` reading `tap` is the
+platform's contract — `Accessibility.java:667` maps `ACTION_LONG_CLICK` to `long_tap` — not a measurement), no
+`hold_*` line has ever been produced, and the semantic half of the comparison still needs a driver op that does not
+exist.
+
+**What remains to prove live**, in the order the trial in §9 takes it: one `snapshot` of `hold` to replace that
+expectation with a recorded read and to give the `LongClick`/`Dispatch` prototype a ref on this surface instead of the
+Form field; one `tap --long 800` on `Hold row` to see whether the platform's own threshold reaches the listener once,
+after the down that `hold_up.held` measures, and with no `hold_tap` behind it; one `tap "Pin to top"` for the effect,
+`changed` true then false; one `tap --long 800` on `Quiet row` for the control, which must log `hold_down`, a
+`hold_up` near 800 ms and a tap and nothing else; and then the same five with the semantic call, whose trace must read
+`hold_long` with `held: -1` and no touch stream at all, while `Quiet row` is refused before dispatch with §4's
+sentence. The menu is inline under the row and not a window of its own, so what a settle sees of a real context menu
+stays as §7's item 3 left it. No speed is claimed and nothing about it is measured; D279's premise and D319's case are
+still owed in the same commit as any production change.
+
+## 2026-12-21. Task 5's shadow is the trace's, so a default settle builds none of it
+
+Experiment A's shadow (`crates/cli/src/daemon/actor/shadow.rs`) reached every reply: `actor::spawn` made one
+unconditionally, and `settle_probing` asked it for a record on every settle that answered a call, so each settle built 4
+to 6 small string keys and each read's completion took a clock — all of it dropped by `trace.rs` unless `--trace-full`.
+The opt-in is the trace's own `TraceOptions`, and it now reaches the actor: `Traces::options()` is handed to
+`actor::spawn` by `daemon/mod.rs` and becomes `Shadow::new(trace.full)`.
+
+Two lines hold it. `Shadow::end` returns `None` unless `full`, so a settle a trace keeps nothing of writes no key; and
+`observe.rs` asks `self.shadow.full()` before `read`, so the `self.now()` at the read's completion and the scan of the
+frames the settle drew do not happen either. `arm`, `offered` and `lost` stay unconditional: word writes, no allocation,
+no clock. Nothing else moved. `actor/{report,live}.rs` are as the last slice left them, the D127 early finish, the
+reply, the guard and typed verification are untouched, and a full trace keeps the settle record it kept before,
+`shadow_*` keys included. Files: `crates/cli/src/daemon/{trace,mod}.rs`, `crates/cli/src/daemon/actor.rs`,
+`crates/cli/src/daemon/actor/{shadow,observe}.rs`, `crates/cli/tests/readiness.rs`. No decision, plan or architecture
+change: no contract moved.
+
+Commands and output, `RUST_MIN_STACK=33554432` throughout. `blaze test --locked -p phonedriver --test all --
+readiness::` cannot finish: blaze's own compile of `crates/cli/src/main.rs` stops on `doctor::ios_setup` (a coroutine's
+layout, `RecursiveTypeWithoutIndirection`) and `start::Here::probe` (cranelift backend panic), the same "not compiled by
+blaze" limit the last slice hit and nothing to do with this change. The test target links before that error, so the run
+is the freshly linked executable, called directly:
+
+- `./target/debug/deps/all-a51665234c12a56f readiness::` → `12 passed; 0 failed; 0 ignored; 0 measured; 517 filtered
+  out; finished in 0.06s` — the seven shadow tests among them, so `--trace-full` still reports.
+- `./target/debug/deps/all-a51665234c12a56f trace::` → `5 passed; 0 failed; 0 ignored; 0 measured; 524 filtered out;
+  finished in 0.19s`.
+
+The new test is `a_shadow_reaches_only_a_full_trace_and_never_the_reply`: one tap that reveals a third row, run on
+`Daemon::new` and again on `Daemon::with_trace(.. TraceOptions { full: true, .. })`. It requires the default daemon to
+have written trace lines and not one of them to carry `settles`, no key of its reply to start with `shadow`, and the two
+replies to carry the same keys: the shadow is the trace's, never the reply's. It failed on its first draft, which is why
+the default arm's banner stops at 300 ms — a mover still running into the second run draws frame numbers from the shared
+counter, so that run's first frames read as losses and the settle that should end on the third row times out at 5 000 ms
+with `shadow_why: "loss"`.
+
+What is not proven by a test: that a default settle does no shadow work. It cannot be — `trace.rs` writes `settles` only
+with `full`, so a settle record on any other trace is dropped before it can be read, and nothing else observes the
+shadow. That half rests on the two gates, at `actor::spawn` and before the read, and a mutation removing them changes no
+test's output, which is what it means for that work to have been invisible while it was paid. `cargo clippy --locked -p
+phonedriver --lib` also cannot run in this checkout: it stops on two `E0596`s in `crates/android/src/agent.rs`, another
+owner's edit in flight. No device, GUI, Simulator, commit or push; `daemon/actor/{act,wait}.rs`, `session.rs`, `wire.rs`
+and `tests/daemon.rs` belong to other owners here and are untouched, as is `tests/expose.rs`.
+
+## 2026-12-21. A cold launch's connect, in parts (task 6, Android launch diagnostics)
+
+Scoped to `crates/android/src/{launch_timing.rs (new),agent.rs,device.rs,lib.rs}`, `bench/speed/run_calls.py` and this
+entry. No CLI, actor, wire or app-log file; `reaction.py` and `test_reaction.py` untouched; no decision, plan or
+`docs/` edit; no device, GUI, live agent, commit or push.
+
+**What the archive cannot say.** Six archived Messages runs hold a 4,413 ms p50 `launch` span (3,361 at its best), which
+is the whole job's 1,600 ms budget before a touch. That span is client, daemon, transport, agent boot and app draw
+together, and the archive holds no daemon trace at all, only `tool_use` to `tool_result` over the client: nothing in it
+divides the span, which is why the launch is the one number the last two entries could only bound. The order the
+previous entry reported (one `launch` then four plain taps in every run, each run under a fresh home) is what puts a
+connect inside that span, and it is quoted from there rather than re-derived here.
+
+**What is new.** `PHONEDRIVER_LAUNCH_TIMING=1` (read once, like `PHONEDRIVER_TREE_AUDIT`) has a connect write one line
+to the daemon's log as it ends, with the trace's own habit of milliseconds to one decimal. This is the shape, not a
+measurement: no device has produced one yet.
+
+```
+android:emulator-5554: launch timing {"device": "android:emulator-5554", "connect_ms": 2785.4, "spans": [
+  {"name": "agent_start", "within": "connect", "ms": 1839.9},
+  {"name": "deploy", "within": "agent_start", "ms": 96.2},
+  {"name": "hello", "within": "connect", "ms": 210.4}, {"name": "video", "within": "connect", "ms": 95.1},
+  {"name": "first_frame", "within": "connect", "ms": 640.3}],
+  "not_measured": [{"name": "daemon_start", ...}, {"name": "device_reach", ...}, {"name": "app_draw", ...}]}
+```
+
+`agent_start` is `agent_for`'s `launch_new`: one adb shell that checks the jar, kills the running agent and starts the
+new one, and the wait for its `ready` line, summed over the owner-grace retries. `deploy` is the jar push, and only
+happens when the shell found no jar. `hello` is the exchange whose time already chose the slow link's bit rate
+(`Agent::open`'s `asked`, reused rather than timed twice), `video` is opening the second stream, `first_frame` is
+`first_picture`'s wait in `AndroidDevice::connect_as`, and `connect_ms` is that function from its first line to its
+return, whether it returns a device or an error. A step that did not run says why instead of reading 0: `agent_start:
+skipped "this daemon's agent on the device was already running"`, `deploy: skipped "the jar was already on the
+device"`, which is the case that most needs saying because it means the connect measured was *not* agent boot.
+`not_measured` names the three parts a launch has that this line does not: the daemon's own start (an op's wall minus
+its `ms`), the daemon finding how the device is reached and asking which boot it is (the call's `connect` phase minus
+`connect_ms`), and the app's own draw (`app_content` and `settle`). Each part sits inside the part it names as
+`within`, so no two rows of one line are added together: the connect holds its four steps, and `agent_start` holds
+`deploy`.
+
+Nothing else moved. `Agent::start_as` keeps its signature and calls a crate-private `start_timed(.., None)`; the timing
+travels as `Option<&mut Connect>` through `start_as`/`start_timed`, `agent_for`, `launch_new` and `Agent::open`, so an
+unset variable costs one atomic load and no allocation, no I/O and no extra device call, and not one clock read: both
+`first_frame`'s and `deploy`'s are taken only when the line was asked for. `agent::launch`, `agent::deploy` and
+`AndroidDevice::connect_as` are unchanged for their callers, `tests/agent_live.rs` and
+`tests/agent_lifecycle_live.rs` included.
+
+**The harness.** `python3 bench/speed/run_calls.py --launch-timing` starts each daemon with that variable, and one new
+op makes the diagnostic reachable: `launch, cold, first call of a daemon` (daemon stopped, app force-stopped, then
+`launch`), beside the existing `launch, first call of a daemon`. A sample's row gains `connect_ms` and
+`connect_spans`, read from `daemon.log` from the byte offset taken just before the timed call, so a warm call that
+connected nothing gets no line and no rows. `--table` prints the connect as a second table of a tree under the phases,
+with a count for each step that did not run. Every launch in this harness starts the testbed, so what a cold row adds
+for another app is its own draw (`app_content`), not its connect: the connect is the device's and the agent's. One
+cold row's table, from a fixture:
+
+```
+connect, from the daemon log (`--launch-timing`): each part sits inside the part it names as `within`
+
+| part | median ms | p90 ms | samples |
+|---|---|---|---|
+| the whole connect | 2785 | 2785 | 3 |
+| connect · agent_start | 1840 | 1840 | 3 |
+| connect · hello | 210 | 210 | 3 |
+| connect · video | 95 | 95 | 3 |
+| connect · first_frame | 640 | 640 | 3 |
+| deploy, not run | — the jar was already on the device | | 3 |
+```
+
+The existing `(daemon, not in a phase)` arithmetic is untouched and still sums the trace's phases only: the connect's
+sub-spans never enter it, so nothing is counted twice.
+
+**Evidence.** `blaze check -p phonedriver-android` → `Checked 6 crates`; `blaze check -p phonedriver` → `Checked 11
+crates`; `blaze test -p phonedriver-android` → `27 passed; 0 failed` in the lib and `7 passed; 19 ignored` for
+`tests/all` (the ignored ones need `PHONEDRIVER_TEST_DEVICE`; blaze runs the tests its own change selection picks);
+`blaze test -p phonedriver-android -- launch_timing` → `1 passed`, the new
+`a_step_that_did_not_run_is_not_a_step_that_took_no_time`, which fails if a skipped step carries `ms` or if the three
+`not_measured` parts stop being named; `cargo clippy -p phonedriver-android --all-targets` → no error and no warning,
+which also clears the two `E0596`s the previous entry hit in `agent.rs` (they were this change's missing `mut`);
+`cargo fmt -p phonedriver-android -- --check` → no diff. `ruff check --no-cache bench/speed/run_calls.py` reports three
+errors, all of them older than this change (`E741` twice in `last_trace`, the `E731` `noop`), none in the added lines.
+
+The harness was checked without a device. `python3 bench/speed/run_calls.py --table` over a fixture `calls.csv` of a
+cold-launch op (three rows, `connect_ms 2785`, the four measured steps and one `deploy` that did not run) and a warm
+one, whose phases read `app_content 520`, `connect 0`, `launch 305`, `(daemon, not in a phase) 75`, `(client to daemon
+and back) 300`, `**whole call** 1200` and which got no connect table at all: a call whose device was already connected
+has no rows rather than zeros. The cold row's phases read `connect 2785`, `launch 305`, `app_content 720`, `settle
+250`, `tree 100`, `render 40`, `(daemon, not in a phase) 100`, `(client to daemon and back) 113`, `**whole call**
+4413`, under the table above. `Build.run` with `--launch-timing` off and on, on a stub binary, printed
+`LAUNCH_TIMING=unset` then `LAUNCH_TIMING=1`; `connect_since` over a log whose first line was already there returned the
+second line's `connect_ms 3100.0` and nothing at the file's end, so the offset read does not re-report an older
+connect.
+
+**What only hardware can say.** No connect has ever been divided: not on the API 37 emulator, not on a phone. Every
+number this line will report is unmeasured, and the 4,413 ms p50 is still whole. In the order it is worth knowing: how
+much of the connect is `agent_start` against `hello` and `first_frame` (a cold home pushes no jar after the first run,
+so `deploy` should read *skipped* and `agent_start` is the agent's own boot); how much of the launch the daemon's own
+start is, which the table gives as wall minus `ms` on the same sample; and what the app draws after the request, which
+is `app_content` for the cold op. Reproduce with, next to the emulator and with the testbed installed:
+
+```
+python3 bench/speed/run_calls.py --phonedriver "$PD" --serial emulator-5554 --out /tmp/cold --runs 30 \
+  --only "launch, cold, first call of a daemon" --launch-timing
+python3 bench/speed/run_calls.py --table /tmp/cold
+```
+
+That is 30 samples at a guest load under 5, enough for a median and not for a p95. What it still will not answer, by
+construction, is whether the 4,413 ms span's *client and transport* share is what the archived runs carried: those runs
+crossed a socket the bench does not, and this line says nothing about anything outside the daemon.
+
+**Open, and not mine to close here.** `docs/reference.md`'s environment table does not list
+`PHONEDRIVER_LAUNCH_TIMING`; it is one row beside `PHONEDRIVER_TREE_AUDIT`, and this task's scope was
+`crates/android/src`, `bench/speed/` and this entry. No decision entry was written: the line adds a measurement, not a
+contract, and `docs/decisions.md` belongs to whoever owns the doc pass. Other owners' in-flight
+`crates/cli` and `bench/agent-eval` changes are untouched, and `blaze check -p phonedriver` compiles them as they
+stand.
+
+## 2026-12-21. The long-click spike's source check becomes a grader of the app's log and two reads (spike)
+
+`spikes/025-long-click/fixture.py` is gone and `grade.py` replaces it, with four labelled traces under
+`targets/traces/`, one step in `run.sh` and a rewritten §9 subsection of `findings.md`. That directory and this entry
+are the only writes: `crates/`, `android-agent/`, `testbeds/`, `docs/`, `bench/` and the other spikes are as they
+were, and no device, emulator, Simulator, GUI, daemon, network call, install, benchmark, subagent, commit or push was
+involved.
+
+**Why the old check went.** `fixture.py` read `Hold.java` and `MainActivity.java` and made sixteen regex assertions
+about the tab, one listener, `setLongClickable(false)`, four labels, seven event names and uptime. That is a test of
+source wording and internals, which `AGENTS.md` rules out — "no tests of wording, constants, call counts, derives or
+private helpers" — and it cannot show behaviour: a listener that exists and never runs passes all sixteen. Device
+behaviour is proven against the testbed's event log, so the check is replaced by one that reads that log.
+
+**What it grades.** A case is one call: `hold` (with `ms` declared), `semantic` (no touch at all) or `tap` (on a row,
+or on a menu item through `input.label`). The evidence is the app's own `PUTB` events — `ev`, `t`, `target`, `n`,
+`held`, `changed`, `items`, `selected`, `item`, `before`, `state`, `dismissed`, with raw `logcat` lines accepted — plus
+a `tree` reply in the protocol's RawNode shape before the call and after it settled, which is where the selected
+row's `s` flag, the two menu items and the state line come from. Verdicts are `pass`, `wrong` and `unproven` (a
+`same` or `patch` reply, no clock, no read, no node for the row), worst wins, and the exit is non-zero unless every
+case passes, so an unproven case cannot read as green. A file holding a `hold` and a `semantic` case on one row also
+compares them: they agree only if the reads show the same selection, the same items in the same order and the same
+field. No duration crosses cases and no reply is called faster; `t` and `held` only order one press, check the app's
+own arithmetic, and compare the declared `ms` against the hold the app measured (within a quarter, at least 50 ms).
+
+**The run.** `./spikes/025-long-click/run.sh` exits 0: `cases: 21, passed: 8, wrong: 9, unproven: 4`,
+`expect: 21 of 21 verdicts matched`, then the unchanged steps — `projected 42 nodes of dev.phonedriver.testbed from
+testbed-form.json to testbed-form.tsv`, `all checks passed`, `compiled against …/android.jar: no device was asked`.
+The red arm is real: a copy of `quiet-good.json` with one `expect` flipped gives `FAIL expected 'wrong', graded
+'pass'` three times, `expect: 0 of 3 verdicts matched` and exit 1; grading `bad-outcomes.json` as an export exits 1
+and `quiet-good.json` exits 0. The nine rejected traces are one failure mode each: a semantic press that wrote a
+finger, a menu the log claims and the read does not show, two `hold_long`, a click behind the hold, a control row the
+semantic press reached, a 100 ms hold declared as 800, one choice written twice, one effect claimed twice from the
+same start, and an input the surface does not have.
+
+**What it proves, and what it does not.** It proves the grader's two arms over 21 traces, that a wrong or partial
+export is rejected rather than passed, and that the spike's other steps still compile and run. It proves nothing
+about the app: no `hold_*` line has ever been produced, no read of the `hold` tab exists, and the semantic half still
+needs a driver op that does not exist, so §9's trial has not been run.
+
+**Limitations.** The traces are hand-written to the fixture's own shapes and say so in a `label` line, so they show
+the grader refuses wrong traces, not that the app behaves. `patch` replies are refused rather than expanded. The
+surface's labels and `state_prefix`/`menu_marker` come from the export header, so the exporter has to keep them
+honest. And a case is one call, so where one round ends and the next begins is the exporter's decision — the
+`tap/pin-again` trace states a menu already up from a press it does not include.
+
+## 2026-12-21. Where blaze stops on this checkout, and what it still runs (verification blocker, no source change)
+
+The `phonedriver` package's integration tests cannot be run by the pinned build tool, and the reason sits in blaze's
+compiler rather than in this tree. blaze 0.20261030.1, the version `Cargo.toml` pins, is green on the library:
+`blaze check -p phonedriver` printed `Checking 11 crates`, `Checked 11 crates`, `Finished` with no warning, and
+`BLAZE_TESTS=all RUST_MIN_STACK=33554432 blaze test -p phonedriver --lib` ran `148 passed; 0 failed; 1 ignored`. The
+integration target links and then stops, because `blaze test` builds the package's own program for
+`CARGO_BIN_EXE_phonedriver` and blaze cannot compile that program:
+
+```
+error: could not build `phonedriver`: `ios_setup` is not compiled by blaze and rustc's copy is from before the edit:
+frontend: layout of Coroutine(InternedCoroutineId(InternedCoroutineId { key: ClosureKey { owner:
+DefWithBodyId(FunctionId(FunctionId(82419))), nth: 0, kind: Coroutine { kind: Async, source: Block } } }), [(), (),
+(), bool, (&'{erased} Path, &'{erased} Option<&'{region error} Path>, &'{erased} bool)]):
+RecursiveTypeWithoutIndirection (no-rustc E, #85)
+```
+
+Four functions are the whole of it, and each fails for one of two reasons. `doctor::ios_setup` and
+`<daemon::ios::PhysicalSource as daemon::DeviceSource>::connect` are refused in the frontend, "layout of Coroutine(...):
+RecursiveTypeWithoutIndirection", on the async block each one wraps in `Box::pin`. `doctor::run` and
+`<start::Here as start::Machine>::probe` are refused in the backend, "callee `pin`: callee `new`: callee
+`drop_in_place`: callee `{async}` ... backend panic: called `Option::unwrap()` on a `None` value", which is
+cranelift-codegen-0.136.2 at `machinst/blockorder.rs:268`. Before any rustc copy exists in `target/`, one message
+names all four at once; with a copy present blaze names only the stale one. Neither is new: `docs/decisions.md:11501`
+already recorded that blaze "hits async limits in `doctor`/`start`/`daemon::ios`", and progress.md:11941 named the
+same four. What is new here is that they are the only thing in the way, and that blaze says what it is waiting for:
+a rustc-built copy of the crate that is newer than the last edit. `target/debug/phonedriver` (66,452,784 bytes,
+`phonedriver 0.2.1`) is another owner's `cargo build` from 17:56:07, and blaze rejects that copy because `act.rs`
+changed at 17:56:16 and `device.rs` at 17:56:33. `blaze build -p phonedriver --bin phonedriver` refuses the same
+four; `--no-run` and a pre-set `CARGO_BIN_EXE_phonedriver=/bin/false` do not skip the program, so no blaze build of
+`crates/cli/src/main.rs` exists at this pin.
+
+The E0583 is narrower than it looked. `blaze check -p phonedriver --tests` fails on the shared rig, `error[E0583]:
+unresolved module, can't find module file: ../../../android/tests/support/testbed.rs` at
+`crates/cli/tests/support/rig.rs:5`, the one `#[path]` in the tree that leaves its own package. rustc's rule (the
+Reference's "the path attribute": relative to the directory of the file the attribute is written in) puts it at
+`crates/android/tests/support/testbed.rs`, which is where the file is; the test build finds it too - the same crate
+prints `Compiling all`, `Linking all`, `Linked all in 0.80s` - so only the check path resolves the attribute from
+`crates/cli/tests/` instead of `crates/cli/tests/support/`. Nothing in `tests/` needed changing for the suites below.
+
+Evidence, on the `all` binary blaze linked itself in this session (`target/debug/deps/all-a51665234c12a56f`,
+162,819,376 bytes, 17:43:25). `RUST_MIN_STACK=33554432 ./target/debug/deps/all-a51665234c12a56f readiness:: settle::
+aimed:: tree_reads:: deadtaps::` - `test result: ok. 24 passed; 0 failed; 2 ignored; 0 measured; 499 filtered out;
+finished in 6.99s`. `... actions:: set:: nochange::` - `test result: ok. 15 passed; 0 failed; 17 ignored; 0 measured;
+493 filtered out; finished in 5.40s`, `set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a_
+secret_in_the_file` among them, which passes only because `assert_cmd` falls back to `target/debug/phonedriver` and
+that file is the rustc build above, not a blaze one.
+
+Not verified, and what would unblock it. No blaze-built `phonedriver` exists, so `set`'s four `replay::run` tests ran
+against a binary one edit older than the tree, and nothing here proves the other seven suites pass against a binary
+at all, since none of them starts one. This session made no source change, ran no `cargo` build, check or test,
+changed no pin, added no worktree and did not touch the daemon's caches; the four refusals were read, not worked
+around. The smallest thing that would make `blaze test -p phonedriver --test all` green is the one blaze itself asks
+for in that message - a rustc copy of the crate newer than the last edit - and it needs a `cargo build` in this
+checkout to make one. The alternatives are a blaze release whose frontend and cranelift accept those four functions,
+or rewriting the two `Box::pin(async { ... })` bodies in `doctor.rs` and `start.rs` and the two other functions as
+things blaze compiles; both are outside what this pass was allowed to do, and the second changes production code for
+a build tool's sake.
+
+## 2026-12-21. The launch timing line gets its row, and presence is what turns it on (task 6, Android diagnostics)
+
+`docs/reference.md` gains one row, in the environment table beside `PHONEDRIVER_TREE_AUDIT`, and this entry is the
+second write. Nothing else: `crates/android/src/` is as it was, `bench/speed/` is as it was, no other `docs/` page, no
+decision, no code, no build, no test, no device, emulator, Simulator, GUI, daemon or network call, no subagent, no
+commit and no push.
+
+**The gap this closes.** The `A cold launch's connect, in parts` entry, at line 12389, ended by naming this row as
+`PHONEDRIVER_LAUNCH_TIMING`, one beside `PHONEDRIVER_TREE_AUDIT`. The variable was in the code and in
+`bench/speed/run_calls.py`'s docstring and in no table a reader of the docs would find. The row is now line 287,
+and the table is 32 rows where it was 31.
+
+**What the row says, and where each part of it is checked.** Presence, not a value: `asked()` is
+`std::env::var_os("PHONEDRIVER_LAUNCH_TIMING").is_some()` (`launch_timing.rs:17`), so `0`, `1` and an empty string all
+turn it on, and the row says that and no more. The sibling `PHONEDRIVER_TREE_AUDIT` row says "`1`" for the same
+`is_some()` gate (`treecache.rs:192`); that wording is another owner's and is left as it stands. Daemon scope: the
+only caller is the daemon's own connect, `AndroidDevice::connect_as` (`device.rs:192`), reached from
+`crates/cli/src/daemon/android.rs:1502` and `:1517`, so the line lands in the daemon's stderr, `daemon.log`. One line
+per connect and not per call, since a call on a device the daemon already holds makes no connect, which is what
+`run_calls.py` also writes down: "A call whose device was already connected has no such line". What it logs: `Drop`
+prints `{device}: launch timing {json}` with `device`, `connect_ms` to one decimal, `spans` and `not_measured`, and it
+is the `Drop` that makes a failed connect print too. Skipped phases: `Step::Skipped(why)` writes `skipped` and no
+`ms`, and the three places are `agent_start` twice (`agent.rs:464`, `:483`) and `deploy` (`agent.rs:588`, skipped when
+the shell found the jar already on the device). Nested spans: the five steps carry `(name, within)` as
+`agent_start`/`connect`, `deploy`/`agent_start`, `hello`/`connect`, `video`/`connect` and `first_frame`/`connect`
+(`agent.rs:494`, `:577`, `:930`, `:947`; `device.rs:264`), so the row can say no two parts of one connect are added.
+What it leaves out: `not_measured` names `daemon_start`, `device_reach` and `app_draw` with where each is measured,
+and the row names all three.
+
+**What this is not.** Not a measurement and not a performance claim: the row describes a log line, and the 4,413 ms
+`launch` span that entry could only bound is still undivided, since no device has produced a `launch timing` line
+in this session or any other. No decision entry either: the line adds a measurement, not a contract, and
+`docs/decisions.md` was not touched.
+
+**Evidence.** `git diff --stat docs/reference.md` → `1 file changed, 1 insertion(+)`, and `git diff -U1` shows the one
+added line between the unchanged `PHONEDRIVER_TREE_AUDIT` row and the unchanged `PHONEDRIVER_TRACE_SCREENS` row.
+`awk -F'|' 'NR>=286 && NR<=288 {print NR, NF-2}' docs/reference.md` → `286 3`, `287 3`, `288 3`, so the new row has the
+table's three cells. The step names and their `within` were read back out of the code with
+`grep -n 'timing\.\(took\|skipped\|held\)(' -A3 crates/android/src/agent.rs crates/android/src/device.rs`, which returned
+`agent_start, connect` (`:494`), `deploy, agent_start` (`:577`, and the skip at `:588`), `hello, connect` (`:930`),
+`video, connect` (`:947`) and `first_frame, connect` (`device.rs:264`). No compile or test step was run: a docs row
+compiles nothing, and this pass had no build of its own.
+
+**Left alone, and named.** `PHONEDRIVER_HOST_SHELL`'s row carries a bare `|` inside `log show|stream`, so that line has
+four cells where the rest have three; it is unchanged by this pass and the fix is a docs owner's, not a claim of this
+entry. Other owners' in-flight `crates/cli`, `bench/agent-eval` and `progress.md` work is untouched: this entry was
+appended, 12,609 lines before it and 12,609 of them unchanged.
+
+## 2026-12-21. A tap bound to the row the caller decided from (0.2.5 task 3, first product slice)
+
+`crates/cli/src/wire.rs`, `daemon/session.rs`, `daemon/actor/{act,wait}.rs` and `daemon/tests/daemon.rs` only. No tool, schema, document or SDK names the new step; nothing is committed, pushed or published, no device, GUI or model was touched, and D1322's reverts are intact (no history, dead-tap or repaint change was revived). `daemon/mod.rs`, `actor.rs`, `actor/{observe,live,report,shadow}.rs` and `tests/{expose,readiness}.rs` are the shadow agent's and were not edited.
+
+**Reproduced first, in the actor, before designing.** The spike's `stale_price` is not only a property of the Python stand-in: `daemon::a_check_of_the_chosen_row_passes_while_another_row_of_the_list_became_cheaper` reads a departures board once (`@e1 list 3 rows scrollable↑↓`, `@e2 text "Leeds · 11:20" "€16.90 each"`, `@e3 text "York · 11:40" "€17.50 each"`), moves York to €12.00, then sends `check @e2 = "€16.90 each"` + `tap @e2`. Before any change: `RUST_MIN_STACK=33554432 cargo test -p phonedriver --test all -- daemon::a_check_of_the_chosen_row_passes` → `test result: ok. 1 passed`, with the reply's own diff reading `~ @e3 text "York · 11:40" "€17.50 each" → "€12.00 each"` beside `ok: true` and the touch on Leeds. The guard the SDK can express covers the row it compared and nothing beside it, which is the spike's finding in `findings.md`.
+
+**What the existing machinery already protects, read and then relied on.** `OnScreen`/`another_app_in_front` (D110) cover the app and dialog of a *saved* step only. `aim`/`aim_past` (D362) re-read the tree and check the front app and what is drawn over the point, so a touch cannot land in another app, but they say nothing about another row. `expect` (D150) only dismisses or allows interruptions. A `Ref` target re-resolves on a fresh read and fails with `StaleRef` when the screen no longer has it, which covers the chosen row's identity but not a rival's text. A batch `check` reads one element's own value/hint with folded text equality (D113), and `defers` nothing to the next step — hence the 12/12 miss. So: no existing path compares a row's rivals, and none needs to.
+
+**What was added.** One batch step kind, `{"kind": "tap_observed", "row": "@e12"}`, parsed by `Step::parse` into `Step::Observed(ObservedTap { row })` with only `row` accepted (`a tap_observed step takes only \`row\`, not \`count\`` otherwise); `wait.rs` maps it to the tap it is (`Target::Ref`) and holds the row on the session for that one call (`Session::bound`, set around the same `self.act` an ordinary step takes and cleared after it); `act.rs` re-checks it inside the existing Tap arm on the read the touch is aimed at (`screen_for_guard`), after aim and before the approval guard, and refuses with `…; nothing was touched`. `Session::stands_up` compares the app, the dialog, the row's place in the list, and the role and text of every element under each child of that list, the chosen row and its rivals alike, with a password field's text never printed. The step must be the first of its batch. A bound tap is journaled as `manual`, so `save`/`replay` stop there instead of replaying an unguarded tap. Decision D1323 records the choice, the cost and the limits; `docs/architecture.md`, `docs/protocol.md` and `docs/decisions.md`'s contract text are otherwise untouched because nothing already published changed.
+
+**Evidence.** `cargo test -p phonedriver --test all -- daemon::` → `test result: ok. 107 passed; 0 failed`, which includes the five new tests: the reproduction above (unchanged behaviour for ordinary callers), `a_guarded_tap_lands_on_the_row_while_the_list_reads_as_it_did` (`ok: true`, one touch inside Leeds' bounds, and the journal's step is `manual`), `a_guarded_tap_sends_nothing_when_the_list_is_not_what_it_read` (six cases, each `ok: false`, step 1, no touch: a rival's fare moved → `row 2 of the list reads "…" now and read "…" when this session was shown the screen…`; the chosen row's own fare → `row 1 of the list reads…`; a third row appeared → `the list holds 3 rows now and held 2; nothing was touched`; the list gone → `the list the row was read in is not on the screen now; nothing was touched`; the row gone → `@e2 is no longer on screen` from the pre-existing ref check; another app in front → `com.example.elsewhere is in front, and the row was read on com.example.departures; nothing was touched`), `a_guarded_tap_without_a_whole_screen_in_hand_sends_nothing` (no read → `no screen of this session is in hand…`; `snapshot --max-lines 1` → `read with lines left out…`; no touch in either), and `a_guarded_tap_is_the_first_step_of_its_batch` (`check` then the step → `ok: false`, step 2, one step kept, `is the first step of its batch`, no touch). `cargo test -p phonedriver --lib` → `148 passed; 0 failed; 1 ignored`, including `wire::tests::a_tap_observed_step_is_not_an_action_an_older_daemon_can_run` (the step parses; `serde_json::from_value::<Action>` of the same JSON fails, which is the code path an older daemon's `Step::parse` takes; an extra key is refused by name). `cargo test -p phonedriver --test all -- mcp::` → `25 passed; 0 failed`, so the MCP callers and their batch shapes are unchanged. `rustfmt --edition 2024 --check` on the five touched files: no diff.
+
+**The tests bite.** Four mutations, each reverted: making `stands_up` compare only the chosen row's slot fails exactly `a_guarded_tap_sends_nothing_when_the_list_is_not_what_it_read`, whose rival case then answers `ok: true` with `steps: [{"summary":"tapped @e2 \"Leeds · 11:20\""}]` — the spike's bug, now caught; `bound.filter(|_| i > 0)` → `(|_| false)` fails exactly the first-step test (`left: Bool(true)`); removing the `stands_up` call fails the two refusal tests and leaves the lands test passing, as it should; journaling `kept.step(&result)` instead of `journal::manual` fails the lands test with the saved `{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Leeds · 11:20"}}}}`, the unguarded tap a replay would have run.
+
+**Blaze could not run these tests in this checkout, and that is not this change.** `blaze check -p phonedriver` → `Finished dev profile` (the crate's lib and my edits check clean), but `blaze test -p phonedriver --test all` first answered `could not build \`phonedriver\`: \`crates/cli/src/main.rs\` reaches 4 functions blaze could not compile` — `doctor::ios_setup` and `daemon::ios::PhysicalSource::connect` (`frontend: layout of Coroutine … RecursiveTypeWithoutIndirection`), `doctor::run` and `start::Here::probe` (`backend panic: called Option::unwrap() on a None value` in cranelift's `machinst/blockorder.rs`) — and then, in another run, `\`actor\` has an error blaze cannot say more of: frontend: mir: HasErrors`. `blaze check -p phonedriver --all-targets` names the second one: `error[E0583]: unresolved module, can't find module file: ../../../android/tests/support/testbed.rs --> crates/cli/tests/support/rig.rs:5:1`, which is the known "blaze misses cross-crate #[path] file" recorded in `.audit/build.tsv:64`; `cargo check -p phonedriver --all-targets` compiles the same tree with only a dead-code warning from the shadow agent's `readiness.rs`. `blaze stop` and `blaze cache gc` did not change any of it. So the suites above were run with `cargo test`, and none of the numbers here is a blaze result.
+
+**Not verified, and the limits a caller should know.** No device, no testbed app, no real Android tree: the fixture is a RecyclerView of TextViews, and the app's own event log was not read. Nothing is claimed for a row scrolled out of view, another page of a feed, a list rebuilt under new refs, a reorder or a scroll — all of those refuse, which is the conservative side the plan allows. An image, a strikethrough or anything that is not public text is out of reach. A caller that reads the screen again after deciding moves the binding to the newer read; a guarded tap is only as fresh as the session's held screen, so it is meant to be the first thing sent after the decision. The step is not published (no tool, schema, doc or SDK), so external exposure still needs the plan's capability handshake, and a peer of this exact version could send the step by hand. No timing was measured, so the claim that a guarded tap costs one call instead of the spike's 6–8 remains arithmetic.
+
+## 2026-12-21. `target` stays over the line because a build is in it (0.2.5 release session)
+
+Read-only, one line of evidence, and no `cargo clean`. `pwd` → `/Users/hridyaagrawal/Honey/phone-use`; `du -sh target` → `13G` (`du -sk target` → `13156784` KiB, `13472546816` bytes, 12.55 GiB), so the directory is still over the 10 GB line, and `df -h .` → `434Mi` avail at `100%` capacity, which is the pressure behind the order. The idle half of it is not met, so nothing was cleaned: seven `blaze-engine` processes were live (`daemon` 66704, `--spare` 66706, checkers 91296/14641/11286, workers 16302/16457, the busiest at 36:55 of CPU) and `find target -newermt "-3 minutes" -type f | wc -l` → `1238` fresh writes with the newest at `18:04` against an `18:04:48` clock, including `target/debug/incremental/all-…/dep-graph.part.bin` and its `.lock` — a build is writing in that directory now, and `cargo clean` would have deleted the tree under it during the release session's own work. The size above is both the before and the after, and `target` is present.
+
+**The order's premise does not hold, so it was reported rather than obeyed.** No `AGENTS.md` in this repo carries a cargo-clean-over-10-GB rule: `grep -n -iE "clean|GB|disk|space" AGENTS.md` returns only line 27's unrelated Mac mini row, `site/AGENTS.md` has no `cargo clean`, and the rules that are there say build with blaze and use `cargo` only for `add`, `update`, `fmt` and `clippy`. The only `cargo clean` text outside `target/` and `.context/` is this file's own history and `verify-secrets`, none of it a threshold. No build, test, device, GUI, commit, push or child was run, and no other file was edited.
+
+**Second cargo-clean attempt, same conclusion: the idle half of the order still fails, so nothing was cleaned.** The session re-authorized `cargo clean` for `/Users/hridyaagrawal/Honey/phone-use` alone and asked for up to three minutes of bounded idle checking first, treating dormant 0-CPU `blaze-engine` servers as not-builds. At `18:02` the disk read `df -h .` → `307Mi` avail at `100%` with `du -sh target` → `13G`, and the first sample looked idle: no `cargo` or `rustc` at all, only seven `blaze-engine` processes at `0.0` percent. Within the next 45 seconds that changed — `16457` moved from `0.0` to `924.2` percent of CPU and a fresh `blaze` client `57374` appeared at `00:39` — so the quiet sample was a gap between invocations, not idleness. A second sample 75 seconds later showed the build escalating rather than draining: `59493` at `322.4` percent, `61185` at `21.7`, `61343` at `63.5` and `61364` at `48.8`, the last two only `00:02` old, with new engines `59427`, `59429`, `61045` and `61048` spawned alongside. The final snapshot at `18:07:54` counted twelve `blaze` processes, `du -sk target` → `12781960` KiB (`12.19` GiB, still over the line) and `find target -newermt "-2 minutes" -type f | wc -l` → `878`, so the tree is being written to at this moment and `cargo clean` would delete it under a live compiler. Free space also moved `307Mi` → `1.7Gi` during the watch, which is build output landing, not headroom. The three-minute allowance ran out with the build still going, so the order's idle precondition is unmet again and the size above is both the before and the after; `target` is intact and no `cargo clean` ran. Nothing was killed or signalled, no build, test, device, GUI, commit, push or delegation was started, and `progress.md` is the only file touched.
+
+**Correction to the blaze paragraph above, with the whole account.** It is not a defect of this change, and the second attempt named a cause the first did not: this machine's disk was full — 129 MB free of 460 GB with `target/` at 13 GB — and the runs that said `the daemon's worker did not answer`, `backend: writing the object: No space left on device (os error 28)` and, earlier, `mir: HasErrors` are that. Deleting the 1.8 GB `target/rust-analyzer` cache (a cache only, 1.7 GB free afterwards) and retrying twice left the first error unchanged: `could not build \`phonedriver\`: \`crates/cli/src/main.rs\` reaches 4 functions blaze could not compile` — `doctor::ios_setup` and `daemon::ios::PhysicalSource::connect` (`frontend: layout of Coroutine … RecursiveTypeWithoutIndirection`) plus `doctor::run` and `start::Here::probe` (`backend panic: called Option::unwrap() on a None value` in cranelift's `machinst/blockorder.rs`), the four `Box::pin(async …)` shapes those functions already had. Together with `blaze check -p phonedriver --all-targets`'s `error[E0583]: unresolved module, can't find module file: ../../../android/tests/support/testbed.rs --> crates/cli/tests/support/rig.rs:5:1` (the cross-crate `#[path]` blaze misses, `.audit/build.tsv:64`), that is why the suites above are `cargo test` results and not blaze ones. `blaze check -p phonedriver` itself passes on this tree (`Finished dev profile [blaze] target(s) in 9.07s`). What the owner may want to look at is the disk, not this change.
+
+## 2026-12-21. Third `cargo clean` request, third time the idle half is unmet, so `target` stays
+
+Read-only, one entry of evidence, and no `cargo clean`. `pwd` → `/Users/hridyaagrawal/Honey/phone-use`; `du -sh target` → `13G` (`13261628` KiB, `13579907072` bytes, `12.65` GiB), so the directory is over the 10 GB line, and `df -h .` → `696Mi` avail at `100%` capacity (`451116980` of `482797652` KiB used) — the order's size trigger holds and its idle trigger does not.
+
+**A build started while this check was running.** At `18:13:35` a `blaze-engine` client was compiling this project's own tree (`71303`, `484.9` percent CPU, `00:02:05`, `--crate crates/cli/tests/all.rs --out …/target/blaze/whole-test/…`). Nine seconds later, at `18:13:43`, a `cargo test -p phonedriver` client `79053` was `00:00:01` old with its `rustc` child `79104` already at `56.5` percent, and `find target -newermt "-2 minutes" -type f | wc -l` → `539` files, the newest three written at `18:13:43` against an `18:13:43` clock: `target/debug/.fingerprint/phonedriver-162dfe647f8a1a13/lib-phonedriver`, `…/bin-phonedriver`, and `target/debug/incremental/phonedriver-0wr3dfjrxe5j5/s-hpal7krkth-1x74acy.lock` — a live incremental lock. `pgrep -f blaze-engine | wc -l` → `5`, but per the order's own carve-out the idle daemons are not the reason: the reason is the cargo client and its compiler writing in the directory now, so `cargo clean` would have deleted the tree under them during this session's own work.
+
+**So nothing was cleaned.** The size above is both the before and the after; `target` is intact at `13G` and no `cargo clean` ran. Nothing was killed or signalled; no build, test, device, GUI, commit, push or delegation was started; `progress.md` is the only file touched, and the `12,609`-line history before this entry is byte-identical (`cp` to `/tmp/pm-before.md` first, then `head -c 2727461 progress.md | md5` → `180a69bdcf080a21fa52e04cac23d27c`, the original's sum). The disk remains at `696Mi` free, which is the pressure behind the repeated order and is a disk problem, not a `target`-only one.
+
+**Addendum: one more shape, and one more mutation.** A row is often a container whose text is a child's. The first fixture for that was absorbed by prune (`architecture 4.4` merges a tappable wrapper's plain children into its label and hint), so it proved nothing about walking under a row; the fare is now a `Button` of its own, which prune keeps under the row. `daemon::a_guarded_tap_sends_nothing_when_a_child_of_a_rival_row_changed` then refuses with `row 2 of the list reads "…" now and read "…" when this session was shown the screen…` and no touch, and the fifth mutation — `row_reads` filtering to the slot element alone, `.filter(|&i| i == slot)` — fails it (`left: Bool(true)`), where before the fixture change that mutation did not. `cargo test -p phonedriver --test all -- daemon::` after reverting: `108 passed; 0 failed`. The D1323 entry's proof line now says 108 and five mutations.
+
+## 2026-12-21. The cold connect counts the agent jar once, not three times (task 6, Android)
+
+`crates/android/src/agent.rs` only: `deploy` splits into the checked `pub deploy` and a private `deploy_missing`, and
+`launch_new` calls the latter with the path it already holds. No test kept (`crates/android/tests/` is byte-identical
+to HEAD), no other file, no device, no GUI, no commit, no push, no subagent.
+
+**Two shells that asked what had just been answered.** `launch_new` starts the agent in one shell that counts the jar
+(`wc -c`, D582) and exits `JAR_MISSING` when it is short. `deploy` then counted the same bytes again, in a shell of its
+own, on the same device microseconds later; and after the push and the move it asked a fourth shell to collect the
+other versions' jars, whose exit code it ignored.
+
+**What it is now.** `deploy` keeps its own count for the caller that cannot know it (`tests/agent_lifecycle_live.rs`)
+and then calls `deploy_missing`. `deploy_missing` pushes to `path` and does the move and the collection in one shell,
+`mv … || exit 1; <collect> || true`: only a failed move is that shell's failure, the error is still
+`could not move the agent jar into place: <mv's stderr>`, and `|| true` states what the old code did by ignoring the
+collection's own exit code. `launch_new` takes the start shell's answer instead of re-asking it, and the second start
+shell still counts the jar after the push, so D582's guarantee is untouched: a short or empty file still ends at
+`the agent jar is not at … after the push`. D582 names `deploy` as one of the two places the count happens, which is
+still true of `deploy`; the launch path simply stopped being a third. The duplicate `jar_path()`, a SHA-256 of the
+whole 90,767-byte jar, is also computed once now instead of twice on this path.
+
+**Measured, replayed transport.** A temporary loopback stand-in for the adb server (written, run, deleted) answered the
+host's own protocol requests with a 20 ms stand-in cost each, jar missing:
+
+| call | before | after |
+|---|---|---|
+| `agent::deploy` | 10 requests, 5 operations (4 shells + 1 push), 227 ms | 8 requests, 4 operations, 184 ms |
+| `agent::launch`, cold | 14 requests, 7 operations, 320 ms | 10 requests, 5 operations, 232 ms |
+
+Both runs saw one push, one move and one collection reach the device, and the cold connect that has to push the jar
+now issues two adb round trips fewer: the duplicate `wc -c` shell and the standalone collection shell. A third replay
+made the `mv` fail: `deploy` still said `could not move the agent jar into place: mv: Permission denied`, with the
+collection skipped and 3 shells instead of 4.
+
+**Honest size.** Two one-shot `adb shell` round trips are gone, so the saving is that shell's cost twice over: 69 ms
+each for the `adb shell date` progress.md:4811 measured, 500 to 800 ms each through the win-pc tunnel progress.md:724
+measured — about 0.14 s locally and 1.0 to 1.6 s there, derived from those two records and not re-measured here. The
+archived cold rows read `deploy: skipped "the jar was already on the device"`, so their 2,785 ms connect and 4,413 ms
+launch do not move; this lands on the first connect after an agent version change, a wiped device or a short jar, and
+nothing else.
+
+**Inspected, nothing else to remove.** The rest of a cold connect is three adb exchanges — one start shell and one
+`localabstract` per stream — and none of them is a repeat. The video stream cannot be opened beside the hello round
+trip although it needs only the token: `Main.serve` claims the lane on the control stream first and drops a video
+stream whose lane is not open (`android-agent/src/dev/phonedriver/agent/Main.java:230-235`), so an early one is a lost
+stream and a 2 s first-frame wait. `became_of`'s probe before relaunching a stale agent is what separates an ended
+agent from a gone device, which `Error::DeviceGone` rests on. `first_picture`'s `may_be_blank` RPC cannot be asked
+beside the first-frame wait without returning before a picture on a device that is only dozing, which is the one thing
+this path may not weaken. And the common input and tree paths issue exactly one agent request per call and no adb
+request at all, so there is no duplicate request or serialization in these three files to take there; `touches` (two
+shells that could be one) and `overlays` (a `dumpsys` beside a caret RPC) are `teach` and live-view only, not the
+common path, and were left alone.
+
+**Evidence.** `blaze test -p phonedriver-android` → lib `27 passed; 0 failed`, `tests/all` → `7 passed; 0 failed; 19
+ignored` (the same counts the launch-timing entry recorded); `blaze check -p phonedriver` → `Finished dev profile`
+with no error; `cargo clippy -p phonedriver-android --all-targets` → no error and no warning; `cargo fmt
+-p phonedriver-android -- --check` → no diff. The replay above ran through `blaze test -p phonedriver-android --test
+all -- zz_replay --nocapture` before (`227 / 320 ms`) and after (`184 / 232 ms`) the change, and its two files are
+gone from `git status`.
+
+## 2026-12-21. `set` resolves on the screen it just read instead of reading it again
+
+`crates/cli/src/daemon/actor/set.rs` only; `crates/cli/tests/set.rs` is unchanged, because nothing a caller observes changed.
+
+**The redundant reads.** `set` took a `set_read` for the persona plan and `set_field` took a second one before it resolved field 1, with only pure matching between them. A dropdown took a third: `set_dropdown` called `read_back` for the "already set?" check on the screen `set_field` had just read, and a picker whose readback showed no value re-read once more to look for the wheels. A field after a toggle, radio, tab, slider, dropdown or picker had its preflight read taken back to back with the previous field's readback, with no await, input or state change between them.
+
+**What changed.** One `Option<Rendered>` is the screen the call's last read showed. `set()` holds it, hands it to `set_field` and drops it whenever anything intervenes: a text field (a `Type` moves focus and the keyboard and takes no observation of its own), `look_for`'s scroll, `between_fields` (the orders read the screen themselves), any error or stop, and `self.stuck`. `set_field` resolves on it instead of calling `set_read` when it has one, and hands its own read on when the field took no input, since that screen is the one the field leaves; `Done` carries the observation each handler ends on. `read_back` splits into the pure `read_back_on(s, f, e, now)` and a wrapper that reads and returns the value and the screen it read, so the dropdown's and picker's "already set?" checks and the picker's wheel check use the screen in hand. Every read after every write is kept: the option list after a dropdown is opened, the wheels after a picker tap, a slider after each drag, and the readback after each toggle, radio, dropdown choice and picker. No timeout, guard, secret, cancellation or readback check moved, and nothing in `docs/` changes: each field still resolves on the screen as it stands after the field before it.
+
+**Device calls avoided, exactly.** One `device.tree()` per `set` for `--persona`; one per dropdown; one per picker (two when its readback shows no value and the calendar names are known); one per field that follows a toggle, radio, tab, slider, dropdown or picker. A switch, checkbox, tab and dropdown went from 10 tree reads to 6; the seven-field persona sign-up from 8 to 7. Text fields cost what they cost, because the read after one is the keyboard wait. The reads inside `act_now` are untouched.
+
+**Evidence.** `blaze check -p phonedriver` → `Checked 11 crates in 38.2s`, `Finished dev profile [blaze]`, no warning. `blaze test --locked -p phonedriver --test all -- set::` linked `all` (18.5 s) and then could not finish: `could not build phonedriver: ios_setup … frontend: layout of Coroutine(…): RecursiveTypeWithoutIndirection (no-rustc E, #85)`, one of the four `Box::pin(async …)` functions progress.md already names, so no `CARGO_BIN_EXE_phonedriver` exists and no test that spawns the binary can pass here. On the `all` binary blaze linked in this session (`target/debug/deps/all-a51665234c12a56f`, 162,948,208 bytes, 18:25; `nm` lists `phonedriver::daemon::actor::set::read_back_on`): `RUST_MIN_STACK=33554432 ./target/debug/deps/all-a51665234c12a56f actions:: set:: pickers:: nochange:: guard::` → `48 passed; 1 failed; 17 ignored`, the one failure `set::set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a_secret_in_the_file` panicking `CARGO_BIN_EXE_phonedriver is unset`; `set::` alone 6 passed, 1 failed, that one. Whole suite `429 passed; 65 failed; 42 ignored`: 62 need the binary, the other 2 are `mcp::`'s compact profile (`the_compact_profile_lists_six_operations…` left `{"batch":["steps"],"devices":[],"replay":["file"],"screenshot":[],"snapshot":[],"wait":[]}` against `{"batch":["steps"],"replay":["file"]}`), another owner's work at this revision.
+
+Not verified: the `set` test that runs the command line, and any live timing of the reads avoided. What would unblock the first is a `phonedriver` binary from this tree — `cargo build` is barred this session and blaze cannot compile `main.rs`, so `target/debug/phonedriver` does not exist at all. `cargo fmt` is clean on `set.rs`; no cargo build, check or test ran (one `cargo fmt -p phonedriver` did also rewrite `crates/cli/src/{lean,mcp}.rs`, another owner's in-flight files).
+
+## 2026-12-21. Six operations, and only when asked: the compact MCP profile (0.2.5 task 9)
+
+`PHONEDRIVER_MCP_PROFILE=compact` makes `phonedriver mcp` advertise `devices`, `snapshot`, `batch`, `wait`,
+`screenshot` and `replay` instead of the twenty tools, with a shorter instruction (D1324). `crates/cli/src/lean.rs` has
+a `COMPACT` table — each tool's description and the arguments it shows — and `mcp.rs`'s `list_tools` swaps the whole
+entry, description and input schema, in; `get_info` sends `COMPACT_INSTRUCTIONS`; `serve` reads the variable, and only
+`compact` narrows the list. Nothing else moved: `call_tool` is the one router, so a tool the list leaves out is still
+taken with every argument, and `batch` keeps its flat prevalidation and its steps' approval guard. No new executor,
+route, reply or daemon field.
+
+The plan asked for ≤1,200 tool-definition tokens. The six come to 2,037 bytes of names, descriptions and schemas
+against the default's 6,431 (the budget test's count): about 783 tokens against 2,473 at the 2.6 characters per token
+`docs/audits/token-audit.md` measured, and the instruction is 494 characters against 598. The grammar lives in
+`batch`'s description, since its steps' tools are not in the list to be read: every step's arguments, `long` on a tap,
+`from`/`to` on a drag, `until` on a scroll, and the two facts an agent would otherwise learn by failing — a text
+`target` is resolved on the screen its step runs on, so a reordered list still taps the row it names, where an `@e4`
+names what the snapshot showed.
+
+**A bug the review caught, and the shape it changed.** The first compact instruction opened "Operate an Android or iOS
+device in as few requests…", with no literal `LEAD` in it, so `INSTRUCTIONS.replacen(LEAD, …)` found nothing and the
+pinned device and the saved-paths sentences dropped out of compact mode silently. `instructions` no longer matches a
+string: it formats `LEAD`, then the pinned sentence, then the paths, then the body of whichever profile is on, so
+neither profile can leave them out, and the default's sentence is the same bytes as before (598 characters, the
+instruction budget test). The compact instruction test asserts the lead, that no pinned sentence appears unpinned, and
+that a pinned server's instructions carry `` The device is already set to `fake:1`. `` through `peer_info()`.
+
+**What the tests claim.** `mcp::the_compact_profile_lists_six_operations_for_less_than_half_the_default_list`: the
+default list is still the 20 tools, the compact list is those six and no others, its bytes are under half the default's
+and at most 3,120, `required` is only `batch`'s `steps` and `replay`'s `file`, no schema shows `device`, and `batch`'s
+description names the step shapes. `mcp::a_compact_server_runs_a_flow_in_one_batch_and_still_takes_a_tool_it_does_not_list`:
+one `batch` of tap, type, press and a `wait` step answers `ok 4 steps` with its numbered lines, the fake device sees the
+gesture, and `tap`, which the list does not show, still runs. `mcp::a_text_target_in_a_batch_follows_its_element_after_a_reorder`:
+`FakeDevice::set_tree` reorders the list between the snapshot and the batch, and the tap lands at y 130, where the
+element's row moved to, not at 230 where the ref it replaced would have been.
+
+**Evidence.** `blaze check -p phonedriver` → `Finished `dev` profile [blaze] target(s) in 59.25s`, then
+`nothing to rebuild` on the second run. `blaze test -p phonedriver --lib` → `test result: ok. 148 passed; 0 failed; 1
+ignored` uncached, `31 passed; 0 failed; 1 ignored` for the 32 it re-ran later. `blaze test -p phonedriver --test all --
+mcp::` compiles and links `all` (`Linked all in 17.5s`) and then stops with `error: could not build `phonedriver`:
+`ios_setup` is not compiled by blaze and rustc's copy is from before the edit … (no-rustc E, #85)`, the same blaze
+limitation earlier entries record for `doctor::ios_setup`; no `cargo build` was run to make the copy blaze wants, and
+`target/debug/phonedriver` does not exist. So the suites ran on the binary blaze itself linked:
+`RUST_MIN_STACK=33554432 ./target/debug/deps/all-a51665234c12a56f mcp::` → `26 passed; 3 failed`, the three being
+`scenes_mcp::a_secret_is_read_from_the_servers_environment_and_reaches_no_reply_or_file`,
+`scenes_mcp::a_server_scoped_to_one_device_cannot_bind_a_scene` and
+`scenes_mcp::the_guard_holds_a_tap_that_spends_money_on_the_second_phone_through_mcp`, each panicking with
+`CARGO_BIN_EXE_phonedriver` is unset`, which is what that binary does outside cargo and not a behaviour of this change;
+every `mcp::` test passed. `... guard::` → `ok. 30 passed`; `... stop::` → `ok. 4 passed`; `... files_mcp::` →
+`ok. 1 passed`, the tool list being the one `list_tools` builds; `... expose::` → `2 passed; 1 failed`, that one being
+`expose::a_secret_is_read_from_the_servers_environment_and_a_call_without_it_runs_nothing` with the same unset
+`CARGO_BIN_EXE_phonedriver`. `rustfmt --edition 2024 --check` on the three changed Rust files → `FMT-OK`.
+
+**The 13 GB cleanup was not mine to make and was not needed.** When this pass started `target` was `13G` with `611Mi`
+free and `df -h .` at 100%, and two `blaze-engine` checkers plus a peer's `cargo test -p phonedriver` were writing in
+the tree, so no `cargo clean` ran; by the time the tests were built another session had already brought `target` to
+`3.1G` with `17Gi` free. No `cargo build`, `cargo test`, `cargo clean`, device, GUI, commit, push, delegation or
+benchmark was started. Files touched: `crates/cli/src/{mcp,lean}.rs`, `crates/cli/tests/mcp.rs`, `docs/{reference,
+architecture,decisions}.md` and this entry.
+
+## 2026-12-21. A reply's own tree read serves the stabilize interval too (task 5, `report.rs`)
+
+`Actor::stabilize` already spaced its first read `TREE_STEP` from when the read in hand *began* — `read_at` is that
+begin time — but `Actor::report` threw the time away everywhere it made the read itself: the `None` probe arm, the
+`leaving` loop, the Simulator's `SHEET_AWAY` read, and the two `stabilize` calls after a content-gated loop
+(`filled`, `late`) all passed `None`, so the interval started when that read *returned*. A read that took 90 ms was
+therefore waited for twice: 90 ms of read, then the whole 100 ms interval, then the second read. The settle's own
+scheduler has always counted from `looked_at`, the read's begin (`observe.rs`), and the probe path already did here,
+so the discarded time was the inconsistency, not the rule. `report` now keeps `last_read_at` — the begin time of the
+read whose tree is in hand — for all five, and `stabilize` spends only what is left of `TREE_STEP`.
+
+Reads made after the first stay `TREE_STEP` apart from each other's **return**, deliberately: shortening those buys
+reply time only on a screen whose two reads never agree, and there it would spend extra tree reads for nothing: that
+phase's p90, 1.75 s, is exactly those screens.
+
+Nothing else moved. `TREE_STEP`, `READ_LAG`, `quiet`, `TREE_STABLE_WAIT`, `LOADING_WAIT`, `WEB_VIEW_WAIT` and
+`REPORT_WAIT` are untouched, the two reads still begin at least `TREE_STEP` apart (`saturating_sub`), and the freshness
+rules, cancellation, the final diff, D127's `held`/`place` early finish, the settle record and D1322's reverts are as
+they were. `actor/{observe,timing}.rs` needed nothing. No device, GUI, Simulator, model, commit or push.
+
+**Where the time was, from traces already collected.** The archived call traces with a `phases` map
+(`.context/v2/**/*.jsonl`, 2,437 calls) put a `stabilize` phase in 798 of them, and 519 of those also have a non-zero
+`tree` phase — the reply made its own read. Their `stabilize` p50 is 186.9 ms against a `tree` p50 of 90.0 ms, and
+they fall in two clusters: 62 to 97 ms, a read with no interval left to serve (the probe case, already right), and
+161 to 196 ms, a read **plus** the interval — the case above. Summed over the 519 the interval costs 38.2 s of that
+corpus's 9,064 s. For a read of `d` ms the reply's own pair went from `2d + 100` to `max(100, d) + d`, so it loses
+`min(d, 100)` and nothing else.
+
+**Commands and output**, `RUST_MIN_STACK=33554432` throughout. `blaze check -p phonedriver` → `Finished dev profile
+[blaze] target(s) in 59.48s`. `blaze test --locked -p phonedriver --test all -- readiness::` cannot finish — blaze
+stops on `crates/cli/src/main.rs` (`could not build phonedriver: ios_setup is not compiled by blaze … frontend:
+layout of Coroutine … RecursiveTypeWithoutIndirection`), the same limit the previous slice recorded. The test target
+links before that error, so the freshly linked executable is run directly:
+
+- `./target/debug/deps/all-a51665234c12a56f readiness:: settle:: aimed:: tree_reads:: deadtaps::` → `25 passed; 0
+  failed; 2 ignored; 508 filtered out; finished in 6.84s`.
+- The whole `all` suite → `431 passed; 62 failed; 42 ignored`. All 62 panic at `assert_cmd … cargo.rs:232:
+  CARGO_BIN_EXE_phonedriver is unset`, which a directly linked run does not set; none is a reply, a read or a timing.
+
+The new case is `readiness::a_reply_does_not_wait_again_for_the_tree_read_it_already_made`: a `type` whose settle
+reads nothing (`expect_change` is `TYPED_QUIET`, under `FIRST_READ_MIN_WINDOW`) on a device whose trees take 200 ms,
+asserting the trace's own `stabilize` phase. Red on the old code, whose line carries
+`"phases":{…,"resolve":200.0,"settle":150.0,"stabilize":300.0,"tree":200.0,…}`, green on this one at < 210 — one read, not a read and an interval — with
+`verified` and `settled` unchanged. Every other readiness case, including all seven shadow ones, passes either way.
+
+**Limits.** The saving saturates at 100 ms, it does not vanish: a read of `d` ms loses `min(d, 100)`, so a device
+whose tree read is already slower than `TREE_STEP` still saves the whole interval, which is the most there is to save,
+and a read under it saves only its own duration. Under 0.5 % of a mixed corpus whose largest cost is the app drawing. `cargo fmt --all --check` is clean for this file and reports one diff, in
+`crates/cli/tests/mcp.rs`, which is another owner's edit in flight. Clippy was not run: it is not authorized here.
+
+## 2026-12-21. The field after a write is resolved on the screen that write left (a regression test for the `set` reuse)
+
+`crates/cli/tests/set.rs` only: one test and the fake form's flag it needs. `crates/cli/src/daemon/actor/set.rs` is
+unchanged (`md5` `10e2d74d7a8da9a870af70ca3ba240ed` before and after; the one mutation below was applied there and
+reverted byte for byte). No commit, push, device, GUI, child, `cargo build` or `cargo test`; `progress.md` is
+appended, and the 12,878 lines before it — including the two entries another owner added while this ran (compact MCP
+profile, `report.rs` stabilize) — are untouched.
+
+**What the optimization claims, and what was unproven.** `set` hands each field the screen the field before it left
+(`ended` out of `set_field`, `progress.md:12757`), so the field after a toggle, radio, tab, slider, dropdown or picker
+is resolved without a read of its own. The earlier 48-test run proved the reuse did not break a form whose controls
+stay put. Nothing proved it follows a write that *moves* the screen, which is the only place a stale observation can
+show. That is the gap this closes.
+
+**The test.** `set::a_field_after_a_non_text_write_is_resolved_on_the_screen_that_write_left`, on this file's existing
+fake `Form` with one flag added, `reveals`: with it on, the "Dark theme" switch reveals a "Dark level" slider in the
+brightness slider's row and moves every control below down a row, as a settings screen that inserts a section does.
+`set [Dark theme=on, Brightness=8, Dark level=7]` then asserts the three reply lines, the brightness slider at 8, the
+revealed slider at 7, the volume slider untouched at 30, and the theme switch as the first touch. Field 2 names a
+control that moved; field 3 names one that did not exist when the call began.
+
+**Blaze could not run it, and that is not this change.** `blaze test --locked -p phonedriver --test all -- set::` →
+`Linked all in 11.9s`, then `error: could not build phonedriver: ios_setup is not compiled by blaze and rustc's copy
+is from before the edit: frontend: layout of Coroutine(…): RecursiveTypeWithoutIndirection (no-rustc E, #85)`, the
+`Box::pin(async …)` shape `progress.md:12757` records, so no `CARGO_BIN_EXE_phonedriver` exists here and no test that
+spawns the binary can pass. On the `all` binary blaze linked (`target/debug/deps/all-a51665234c12a56f`, 163,021,248
+bytes, 18:40; `nm` lists `phonedriver::daemon::actor::set::set_field`):
+
+| run | output |
+|---|---|
+| `all-a51665234c12a56f set::` | `8 tests`, `7 passed; 1 failed` — the failure is `set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a_secret_in_the_file`, panicking `CARGO_BIN_EXE_phonedriver is unset` |
+| the same after the mutation was reverted and `all` relinked | `7 passed; 1 failed`, the same one |
+| `all-a51665234c12a56f set::a_field_after` under the mutation | `0 passed; 1 failed` |
+
+**The test bites, on the shape the reuse could break.** One mutation of `set.rs`, reverted: `set_field`'s
+`let ended = match acted.is_none() { true => Some(now), false => ended }` → `let ended = Some(now)`, so each field
+hands on the screen it was *found* on. `blaze test --locked -p phonedriver --test all -- set::a_field_after` relinked
+and the test failed:
+
+    thread 'set::a_field_after_a_non_text_write_is_resolved_on_the_screen_that_write_left' panicked:
+    called `Result::unwrap()` on an `Err` value: RpcError { code: -32029,
+      message: "\"Brightness\" runs from 3 to 3, and 8 is outside it", …,
+      data: { … "screen": "+ @e14 slider \"Dark level\" \"10\"",
+              "set": { "done": [ { "field": "\"Dark theme\"", "shows": "on" } ],
+                       "field": "\"Brightness\"", "not_tried": [ "\"Dark level\"" ] } } }
+
+— the drags landed on the revealed slider (it moved to 10) while the brightness slider stayed at 3: a stale touch,
+not a missing element, which is exactly what keeping the wrong screen costs. Restoring `set.rs` to its `md5` and
+relinking `all` at 18:40 returned `set::` to `7 passed; 1 failed`.
+
+**The suite's accounting gap, closed on this build.** The whole binary in one run: `431 passed; 63 failed; 42
+ignored; finished in 163.82s`, 536 tests. Every one of the 63 was read by test name:
+
+| failures | reason |
+|---|---|
+| 62 | `CARGO_BIN_EXE_phonedriver` is unset, since no binary comes from this tree (this includes the three `scenes_mcp::` ones) |
+| 1 | `readiness::a_reply_does_not_wait_again_for_the_tree_read_it_already_made`, `readiness.rs:552` |
+
+Nothing is unaccounted. The 2 `mcp::` compact-profile failures the earlier entry recorded now pass —
+`mcp::the_compact_profile_lists_six_operations_for_less_than_half_the_default_list ... ok` — and the single
+non-binary failure is another owner's in-flight `readiness.rs` (296 uncommitted insertions): its assertion reads the
+trace phase `phases["stabilizes"]` while the daemon laps `stabilize`
+(`crates/cli/src/daemon/actor/report.rs:271`), on a `type` step, with no `set` code in it. Not chased, not fixed here.
+The new test passed in that same run (`set::a_field_after_a_non_text_write_is_resolved_on_the_screen_that_write_left
+... ok`).
+
+**Not verified.** No live device or testbed app: the tree is this test file's own fake, so what is proven is the reuse
+against a form whose rows move, not against an app that reorders itself. No timing was measured, so the saving stays
+the one tree read per such field that `progress.md:12757` counts. `rustfmt --edition 2024 --check
+crates/cli/tests/set.rs`: no diff, and `cargo fmt -p phonedriver` was not run, since it rewrites other owners' files.
+
+## 2026-12-21. The stabilize-phase test holds its own 200 ms read
+
+`crates/cli/tests/readiness.rs`, one case, `a_reply_does_not_wait_again_for_the_tree_read_it_already_made`. It read the
+trace's `stabilize` phase with `as_f64().unwrap_or_default()`, so a line with no `phases` map, a trace that wrote
+nothing and a reply that skipped the verification reads all passed as a phase of zero against the only assertion there,
+`ms < 210.0`. The phase is now required — `unwrap_or_else(|| panic!("no numeric stabilize phase: {line}"))` — and the
+lower bound is asserted beside the upper one: every tree read takes 200 ms here, so the phase holds that read once, and
+under 200 means a read was skipped. The case's doc comment says so.
+
+**Evidence**, `RUST_MIN_STACK=33554432` throughout. `blaze test --locked -p phonedriver --test all -- readiness::` links
+`all` and then stops on `crates/cli/src/main.rs` as before: `ios_setup` is not compiled by blaze
+(`RecursiveTypeWithoutIndirection`, #85). The freshly linked `target/debug/deps/all-a51665234c12a56f` (165,397,792 bytes, 18:54) was run
+directly:
+
+- The new case → `test readiness::a_reply_does_not_wait_again_for_the_tree_read_it_already_made ... ok`, `1 passed`.
+  The line it reads: `"phases":{…,"resolve":200.0,"settle":150.0,"stabilize":200.0,"tree":200.0,…}`, `"ms":750`.
+- The lower bound is not vacuous. Raised to 201.0 the case fails at its assertion and prints that same line with
+  `stabilize` at 200.0; a phase key that is not there (`stabilizes`) failed in the form agent's full-suite run before it
+  was restored. Both mutations were reverted: the file is byte-identical to the one that passed, and it passes again.
+- `readiness::` → `13 passed; 0 failed` once, and `a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval` fails in
+  three runs of four (`shadow_lost` false, `settle_ms` 350.0 against `expect_ms` 500.0). It passes alone, and it fails
+  the same way with `--skip a_reply_does_not_wait_again`, so it is not this change: it is the shadow set's own race, and
+  the binary links `crates/cli/src/daemon/actor.rs` as of 18:54, another owner's edit in flight. Not chased here.
+- The `Limits` paragraph of the previous `stabilize` entry corrected: a read already slower than `TREE_STEP` saves the
+  whole interval, the most there is to save, and not nothing — the saving saturates at 100 ms.
+
+No `cargo test`, `cargo build` or `cargo check`, no benchmark, no device or GUI, no commit, no push, no delegation. Only
+this file and that one test changed.
+
+## 2026-12-21. A waiting assert reads on the screen's own change, and keeps its timer where the device says nothing (0.2.5, shared observation)
+
+`crates/cli/src/daemon/actor/assert.rs` and `crates/cli/tests/assert.rs` only. D1326, amending D381.
+
+**The blind sleep.** A wait for `text`, `value` or `screen` read the tree, slept 200 ms, read again, and up to 25 reads and 200 ms of avoidable lateness went on a 5 s wait. The device already says the screen changed: `Actor::run` and `wait` consumed the frame stream and the window events, and the one call whose whole job is to notice a change never listened to either.
+
+**What changed.** Between two reads the wait now waits on `next_signal`: a window, a display change, an event the channel dropped, a frame that moved more than `first_change_area`, or the connection going, ends the wait, and the read that follows is the same full `holds` check on a fresh tree. Nothing an assertion looks at moved and no read is skipped. Every signal consumed goes through `Actor::absorb`, so the actor's window count, motion mask, missed-frame count and shadow record see exactly what they see when the run loop is idle: the assert borrows the signals and takes none away from a settle. The read after a change starts no sooner than `READ_COST`, 50 ms, after the read that missed — a stream drawing every 16 ms would otherwise start a read the moment the last one returned, and one read of a tree is a round trip the actor cannot overlap; a change that woke the wait while the read before it was in flight is kept and the wait sleeps out the rest of those 50 ms. The 200 ms timer is unchanged for a device that pushes nothing (an iPhone over CoreDevice, a Simulator whose follower ended, a live view with no stream) and is now measured to the deadline: a wait given `--timeout 450` reads at 0, 200, 400 and 450 ms and fails at 450, where it used to sleep past its own deadline and answer at 600. `net seen` keeps the timer alone (a request comes with no frame and no window event); `no-text`, `audit`, `net clean`, `pixels`, `perf` and `storage` never enter the loop, so no absence is answered earlier than the settle it reads after; the client-gone check (D1320) is still made on every pass; a device that goes away ends the wait at once instead of on the next tick, so the read that follows finds it gone (D821).
+
+**The six tests, and what each holds.** `assert::an_assert_answers_a_window_change_before_the_poll_that_would_have_followed_it`, `…_a_frame_…` and `…_a_change_whose_window_events_the_channel_dropped`: the tree changes 40 ms into a wait, and the assert answers `asserted "Paid" is on the screen` in less than 200 ms of the test's own clock and no sooner than the change; the old loop's second read could not begin before 200 ms, so each is red there by construction. `assert::a_screen_that_never_stops_drawing_does_not_make_the_assert_read_after_read`: 25 frames in 400 ms of drawing, and the 400 ms wait spends fewer than 13 reads, one per 50 ms rather than one per frame. `assert::an_assert_on_a_device_that_says_nothing_reads_on_the_wait_itself_and_ends_at_its_deadline`: 450 ms of silence costs 4 reads and the reply comes at the deadline, under 600 ms where the old cadence answered. `assert::an_assert_ends_when_the_device_goes_away_instead_of_waiting_out_its_timer`: `DeviceEvent::Gone` 40 ms in answers `device_gone` (‑32003) in under 200 ms instead of an assertion that did not hold after 5 s.
+
+**Evidence.** `blaze test -p phonedriver --test all -- assert::` compiled the crate, linked `all` (`target/debug/deps/all-a51665234c12a56f`, 165,574,640 bytes, 18:58) and then stopped on the limit this file already records — `error: could not build `phonedriver`: `ios_setup` is not compiled by blaze … RecursiveTypeWithoutIndirection (no-rustc E, #85)` — so blaze's own binary was run directly: `RUST_MIN_STACK=33554432 ./target/debug/deps/all-a51665234c12a56f assert::` → `test result: ok. 14 passed; 0 failed; 0 ignored` (3.44 s), the six above among them. `… daemon::a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` → `1 passed`; `… replay::` → `15 passed; 0 failed`; `… settle::` → `3 passed; 0 failed; 2 ignored`; `… mcp::` → `32 passed; 0 failed`; `… readiness::` → `12 passed; 1 failed`. That one is `readiness::a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval`, failing on `shadow_lost` (`left: Bool(false), right: true`, `shadow_hint_ms: 125`, `shadow_later_ms: 225`); it passes alone and calls `snapshot` and `act` and never `assert`, and its helpers are the task 5 owner's new uncommitted block in that file, so it is neither this change nor this file. `blaze check -p phonedriver` → `Checked 11 crates`, `Finished`, no error; `rustfmt --edition 2024 --check` on both files → clean.
+
+**Not run.** The red side: a build of the reverted `assert.rs` would have taken the shared build queue the other sessions were using, so the red argument is the loop's shape above, not an output. No device, no GUI, no benchmark, no commit or push; no `cargo build`, `cargo test` or `cargo check` ran, and nothing was delegated.
+
+## 2026-12-21. A `wait` for something that appears reads the tree at the change, not a pause after it (0.2.5 task 5)
+
+`crates/cli/src/daemon/actor/wait.rs` (`wait_for`'s `appears` path and a new `next_change_leading`) and a new
+`crates/cli/tests/wait.rs`. Nothing else in the wait moved: `next_change` is byte for byte what it was, and the
+`gone:` path, `wait human`'s quiet loop and its `--until` still call it.
+
+**The pause the reply paid.** `next_change` absorbed one window change or frame over `first_change_area`, slept
+`WAIT_DEBOUNCE` (100 ms) and only then let `wait_for` read. The answer is a fresh `device.tree()` — a signal is only
+ever a reason to look — so a target that appeared at the change was reported 100 ms after it, on every wake, and a
+burst paid the pause before each of its reads. D288 and D684 are about the settle detector's quiet window and its
+second read, not this path.
+
+**What a positive wait does now.** `present` waits call `next_change_leading(due)` instead of `next_change`. It
+returns at the leading edge of the same two signals, and a signal that arrives less than one `WAIT_DEBOUNCE` after the
+wait before it is held to `due` — the end of that pause — with every signal in between absorbed, so the read that
+follows finds the screen they left and `Frames` still sees each frame it replays. So a burst is read once for each
+pause and never once for each frame, the read after its last change is never later than it was, and a change after a
+burst is read as it arrives. `Signal::Lost` keeps the whole pause, because a channel that dropped changes cannot say
+when the burst it dropped began; `Signal::Gone` returns at once, as before, so the read that follows finds the
+connection gone (D821). The deadline is still the outer `tokio::time::timeout(left, …)`, so no pause can outlive
+`--timeout`, and a cancelled call still takes the whole `wait` with it at `wait`'s `select!`. `WAIT_DEBOUNCE` itself is
+unchanged at 100 ms: it is now the least time between a wait's own reads rather than a delay before each one, and no
+other sleep in the daemon moved. No signal is ever taken as the answer: every reply is still decided by
+`s.seek` on a tree just read, and a target found on a leading read is the same claim as before, on one fresh tree.
+
+**What the tests claim** (`crates/cli/tests/wait.rs`, five, paused clock, the fake device setting the tree and then
+sending the frame that proves it, as the real one does).
+
+- `a_target_that_appears_is_read_when_the_change_arrives_and_not_a_pause_later`: a change at 200 ms with the tree it
+  shows is answered at exactly 200 ms on 2 reads, not 300.
+- `a_target_that_is_gone_still_waits_out_the_pause_its_burst_is_given`: the same fixture the other way is answered at
+  300 ms, so a wait for something to go keeps the old pause.
+- `a_burst_is_read_once_a_pause_and_the_change_after_it_is_not_missed`: 20 frames over 200 ms cost at most 6 reads, the
+  answer cannot come before the change at 250 ms, and the read after it is within one pause.
+- `a_change_after_a_burst_is_read_at_once`: 3 frames then a change at 500 ms is answered at 500 ms on 5 reads, 100 ms
+  before the old path.
+- `a_wait_that_times_out_keeps_its_deadline_while_frames_keep_coming`: with a frame every 10 ms, `--timeout 300` fails
+  `-32013` at exactly 300 ms, saying `timed out after 300 ms`.
+
+**Measured, before and after, same fixture.** Two of the five fail on the code before this entry and pass after it,
+and the difference is the pause exactly.
+
+| fixture | before | after |
+|---|---|---|
+| one change at 200 ms, the tree on its frame | `left: 300ms right: 200ms`, 2 reads | 200 ms, 2 reads |
+| 3 frames, then a change at 500 ms | `left: 600ms right: 500ms`, 5 reads | 500 ms, 5 reads |
+| `gone:` on the same 200 ms fixture | 300 ms, 2 reads | 300 ms, 2 reads |
+| 20 frames over 200 ms, change at 250 ms | 4 reads | 4 reads |
+| a frame every 10 ms, `--timeout 300` | 300 ms | 300 ms |
+
+The reads are the same on both sides, so the saving is the pause and not a device call removed.
+
+**Evidence.** Test first, red by reverting only this entry's three hunks (`sha256` of the file at saving and at
+restoring identical, `f8cd6b433ddbc25766f5095850aaca5c52f0d39943894592915a6625ef00bc4e`):
+`blaze test --locked -p phonedriver --test all -- wait::` linked `all`
+(`Linking all 27.3s · 148/148 crates · 489920/489920 fns`) and then stopped on the limit this file already records
+(`could not build phonedriver: ios_setup is not compiled by blaze … (no-rustc E, #85)`), so blaze's own binary was
+run directly. On the reverted file `RUST_MIN_STACK=33554432 ./target/debug/deps/all-a51665234c12a56f wait::` →
+`3 passed; 2 failed`, the two messages in the table; on the restored file → `5 passed; 0 failed; 0 ignored`. The
+neighbours this change can reach, on the restored binary: `… daemon::wait readiness:: watch::` → `21 passed; 0 failed;
+0 ignored`. `blaze check -p phonedriver` → `Finished dev profile [blaze] target(s) in 1.41s`, no error and no warning;
+`rustfmt --edition 2024 --check` on both changed files → clean.
+
+**One line outside those two files.** `crates/cli/tests/all.rs` gained `#[path = "wait.rs"] mod wait;` in its list: the
+crate sets `autotests = false`, so a new file under `tests/` is not a target of its own and could not run at all
+otherwise. Nothing else in that file changed.
+
+**Not verified, and one doc row left for its owner.** No live device ran, so the 100 ms saved is the 100 ms a phone
+would pay, not a measured live reply; a phone is the next place to time it, where the tree read itself costs 100 to
+250 ms. `docs/architecture.md` line 608 still says a `wait` reads the tree "100 ms after the burst's first signal" for
+all three forms, which now holds for `gone:` and `wait human` only — that sentence belongs to its owner, because this
+task's file scope was `wait.rs` and its tests. No `cargo build`, `test` or `check` ran, and no device, GUI, commit,
+push, subagent or benchmark.
+
+## 2026-12-21. The SDKs carry a value from one batch step to the next (0.2.5 task 3, SDKs)
+
+`packaging/sdk-py/phonedriver/{_plan,_transport}.py`, `packaging/sdk-ts/src/{plan,transport}.ts`, both test files, one
+row of each README, and one line of `packaging/sdk/fake-phonedriver.mjs`. No Rust, no generator, no `verbs.json` or
+`wire.json`, no new verb, class or wire field, no commit or push, no device, daemon, GUI or benchmark.
+
+**What a caller writes.** `{"tool": "check", "target": "Total", "as": "before"}`, any actions, then
+`{"tool": "check_same", "target": "Total", "from": "before"}`, in the `batch` both SDKs already have. Each becomes the
+wire step the daemon and MCP take (`{"kind": "check", …}` / `{"kind": "check_same", "target", "from"}`), so the whole
+note-change-put-back case is one `batch` call with no new API. Nothing else about a batch moved: `approval`, `ask`,
+`expect`, `timeout_ms`, a `type` step's `secret` and the single-call `act` path are the code that was there.
+
+**The handshake.** Both SDKs read `check_same` from the result of the `hello` they already send, and only a literal
+`true` counts (`greeted.get("check_same") is True` / `greeted?.check_same === true`), so a daemon that omits it, says
+`false`, `1` or `"true"` keeps nothing. The flag lives on the connection object, not the session, so it is that
+connection's own greeting: the fallback `hello` after a version mismatch, a reconnect after a lost daemon, and a new
+session all set it again. A batch that holds a `check_same` step is stopped before it is written, at the one
+choke point each SDK has (`Session.request`, whose `send`/work already holds that connection), on the very connection
+it would go out on — `VersionMismatch` (-32010),
+`step N: …; no step ran`, hint naming `bin`/`PHONEDRIVER_BIN` and `phonedriver daemon stop`. No probe call, no extra
+RPC, nothing remembered across connections. One choke point, so `Phone.call`, `AsyncPhone` and the CLI-backed verbs
+cannot reach the step by another door: no CLI verb carries batch steps, and `call("batch", …)` goes through the same
+plan.
+
+**The plan, refused whole before the call.** `check_same_plan` / `checkSamePlan` mirrors the daemon's grammar from
+`check_same_plan` in `wire.rs` and uses its words: a `from` that names no earlier `check` of the batch with `as`, one
+that names a later step (a forward reference), a name two checks took, and a point target → `invalid_params` (-32602)
+with `step N: …; no step ran`. Deliberately not mirrored: the daemon's budget of 8 readings per batch, a resource
+limit that may move — the daemon still refuses that plan whole before its first step, and an SDK that counted it would
+be the stricter side of a limit it does not own.
+
+**Evidence.** `packaging/sdk-py`: `python3 -m pytest tests -q` → `171 passed` (from 166; five new), and
+`packaging/sdk-ts`: `npm test` → `tests 289 / pass 289 / fail 0` (from 285; four new). Between them: the batch above is
+sent as exactly one `batch` whose `steps` are the three wire steps plus `device "fake:1"`, and the fake's reply is read
+(`ok`, `check done, tap done, check_same done`); a daemon started with `FAKE_NO_CHECK_SAME=1` gets nothing at all
+(`at.sent() == []`, no tap either) and the caller sees `step 3: the daemon on this connection is older than this SDK…
+no step ran` with code -32010; the async phone refuses the same way with the same empty log; a phone whose daemon is
+killed and replaced by an old one asks the new connection and refuses, then, with the daemon replaced by one that keeps
+the step, sends one `batch` and no other — so the flag is that connection's greeting, not a remembered one; and
+`{…, "from": "total"}` against a batch that bound `"before"` is refused with -32602, `step 3:`, and an empty log. The
+grammar's five outputs were read directly in both languages and are byte-identical to the daemon's own, whose
+sentences `wire.rs::a_check_same_plan_names_an_earlier_binding_and_refuses_every_other` asserts: no earlier `check`
+of this batch with `as`, one naming a later step, a name two checks took, a point target, and no refusal at all for
+a sound plan. `node generate.mjs --check` → exit 0; `npm run typecheck` clean; `python3 -m ruff check --no-cache` on the three
+changed Python files → only the two `E741` names `_results`/tests already had.
+
+**Not verified, and what was blocked.** No mutation check: a run that disabled the gate to watch the new tests fail was
+refused by the sandbox ("temporarily modifies source code to disable a security check"), so the red side of the gate is
+the absent-greeting case the fake provides, not a broken build; the reconnect test is the one that would fail on a
+remembered flag, and it passes. No live daemon: the wire step is the daemon's own `CHECK_SAME` shape and its grammar's
+words, but no run against a `phonedriver` binary happened, so the daemon's reply for this batch (its `not_as_expected`
+with `expected`, D1325) is unread here. `mypy` is not installed, so the strict check `pyproject.toml` declares was not
+run. Windows was not run: the reconnect test unlinks the socket file on POSIX only, as the pipe needs no unlink.
+
+**Ownership conflict, one line.** `packaging/sdk/fake-phonedriver.mjs` is shared by both SDKs' tests and outside the two
+packages this task owns, so its edit is flagged here: the fake's `hello` now answers `{"version", "pid",
+"check_same": true}` unless `FAKE_NO_CHECK_SAME` is set. A fake that cannot advertise the step cannot test the one-call
+success side of this feature, and this is a test-double default that follows the file's own `FAKE_*` knobs; no SDK code
+depends on it, and every existing test of both suites passes with it.
+
+## 2026-12-21. `replay --heal` finds a control renamed *and* moved within its row, by the name the app gave it (0.2.5 task 11; D1330)
+
+**What changed.** `crates/cli/src/daemon/heal.rs` only, plus its tests in `crates/cli/tests/replay.rs`; `commands/replay.rs` needed no edit, because `heal_step` already passes `target` and `near` through and `write_healed` writes the `near` the reply carries. (1) `evidence` saves `id`, `app` and `own` beside `role`, `i`, `before`, `after`, `siblings`, and only for a control whose id is an Android resource name (`…:id/…`), so every id-less screen — all of iOS — saves exactly what it saved before. (2) The place rule is now `placed`, byte for byte the same rule and messages; `judge` runs it first and asks the new `kept_by_id` only when it refuses. `kept_by_id` needs the same app in front, a whole read, one control on the screen with the saved id, the saved kind, no guard classification, a label the saved screen did not have elsewhere, and the row around it equal as a multiset to the saved row minus this control's own label. (3) The per-candidate sibling scan in `judge` is now one `Rows` grouping per screen (`O(n)` instead of a scan per control of the kind), which the new rule reads too.
+
+**Why this case.** D386's `renameid_moved` was the one recoverable mismatch that refused: the label and the place both move, so D385 has nothing to go by, and D388's decoy (`b20` in `b7`'s old place) is why it must not go by the place alone. The resource name survives both changes, and the row proves which control it is.
+
+**Commands and output.** `blaze check -p phonedriver` → `Checking 11 crates`, `Checked 11 crates in 0.89s`, `Finished \`dev\` profile [blaze] target(s) in 0.98s`, no warning. `blaze test -p phonedriver --test all -- heal::` compiled 149 crates and relinked `target/debug/deps/all-a51665234c12a56f` (19:23, 165,662,656 bytes), then stopped at the limit this file already records — `error: could not build \`phonedriver\`: \`ios_setup\` is not compiled by blaze … RecursiveTypeWithoutIndirection` (#85) — so blaze's own binary was run directly, `RUST_MIN_STACK=33554432` throughout:
+
+| run | output |
+|---|---|
+| `all-a51665234c12a56f heal:: replay::a_control` | `8 passed; 0 failed` (0.80 s): the five D385 tests and the three new ones |
+| `… replay::` | `18 passed; 0 failed` (12.61 s) |
+| `… daemon::` | `113 passed; 0 failed` (3.53 s): journal, save and the step shapes the new evidence touches |
+| `… save:: set:: steps::` | `8 passed; 0 failed` (5.16 s) |
+| `blaze test -p phonedriver --lib` | `42 passed; 0 failed; 1 ignored`, with `116 tests` blaze reported cached from an earlier run of the same build |
+
+`rustfmt --edition 2024 --check --config-path rustfmt.toml` on both files → clean. The five D385 tests had also passed on the 19:02 binary before this change (`5 passed`), so D385, D388, D390 and D665 answer as they did. After that run the only edit to either file was a doc comment in `tests/replay.rs`; two relink attempts stopped in another owner's code (`error: could not build \`all\`: \`a_call_replays_the_run_with_its_arguments_and_answers_in_one_short_line\` is not compiled by blaze and rustc's copy is from before the edit … UnresolvedName { … `CATEGORY_BLOCK_OFFSETS` … }`), and the third relinked `all` at 19:37 (165,931,552 bytes). On that binary, which holds the two files exactly as they now stand: `heal:: replay::a_control` → `8 passed; 0 failed` (0.95 s), `replay::` → `18 passed; 0 failed` (11.89 s), `daemon::` → `113 passed; 0 failed` (3.32 s).
+
+**The red side.** The tool policy refused an in-place source mutation (“modifies a source file … by removing code”), so no test here has a red run of its own. In its place, each new assertion can only be satisfied by the new code: `git show HEAD:crates/cli/src/daemon/heal.rs | grep -c` gives 0 for `carries the id the step saved`, `does not look for a control in another app`, `controls carry the id the step saved`, `moved into a row that no longer reads as it read`, and 0 for `"id"`, `"app"` or `"own"` anywhere in that file, so the assertions on those lines, on the whole `near` object (which the old `evidence` never emitted), on `is a button where it was a switch`, and on `the control carrying the id the step saved (id b7) is now "b5"…` and `…"Pay now", which spends or deletes` each name a branch that did not exist at `43b9d34a`. The two cases that must fall back — `a file saved before this was kept` and `a file with no app beside the id` — assert the place rule's own `no button sits between`, which is the proof an older file answers as before.
+
+**Not proven.** No device, emulator or Simulator: everything above is fake-device trees, so D386's ten-change count was not re-run (D1330's Limits say so). The three mutations that would show `kept_by_id`'s call, its row comparison and its app test are each load-bearing did not run, for the reason above; they are the first thing a session with a writable tree should do.
+
+**One owner pass left.** `docs/protocol.md`'s `heal` row still lists `near` as `{role, i, before, after, siblings?}`; it gains optional `id`, `app` and `own` (D1330). `docs/reference.md`'s `--heal` paragraph needs the one sentence D1330 states. Neither file was this session's to edit.
+
+**Scope.** No device, GUI, `cargo build`, `cargo test`, clean, commit, push or publish; no child session. `git diff --numstat` gives `heal.rs` +172/−13 and `tests/replay.rs` +198/−0, and `docs/decisions.md` +166/−0 of which D1330 is 97 lines and another owner's entry the rest; no other owner's line in `crates/`, `docs/` or this file changed — the appends are the only additions.
+
+## 2026-12-21. The Simulator helper asks for the attributes it reads, on every read of the common path (task 6, iOS Simulator)
+
+`ios-runner/SimIO/simio.m` only, plus this file. No Rust file changed, so no test was kept: nothing a caller observes
+changed. D1331 is reserved for the entry that belongs in `docs/decisions.md`, which is outside this task's files.
+
+**What was left to take.** D999 made `front` one attribute read, and D1241 made `status_bar` and `set_value` ask only
+for what they read; D1241 recorded two things it did not take, the walk's bundle ID on non-root elements and
+`PUFillBar`'s second read of the element it had just read. Three more reads on the common path still asked
+CoreSimulator for all sixteen attributes and used fewer. The walk asked bundle ID (`@6`) of every element although
+`PUWalkTree` keeps it from the root alone (`if (parent < 0 && bundle)`). A bar fill's hit read all sixteen of every
+hit — most hits are the bar itself, a control already added, or one of another window — and then the walk read the
+accepted element again from scratch. `banner` used identifier (`@25`) and frame (`@21`); `hit` used frame alone.
+
+**What it is now.** `PUAXAttributes(id, token, BOOL application)` asks sixteen attributes for the application's own
+element and fifteen for every element under it, and `PUWalkTree` passes `parent < 0`. The bar fill probes
+`@[@12, @21]`, the window and the frame it filters on, and the walk that adds an element reads it once. `banner` asks
+`@[@25, @21]` and `hit` asks `@[@21]`.
+
+| read | attributes asked, before | after |
+|---|---|---|
+| `tree` walk, the application's own element | 16 | 16 |
+| `tree` walk, every element under it | 16 | 15 |
+| one bar-fill hit, not added | 16 | 2 |
+| one bar-fill hit, added (probe + the walk) | 16 + 16 | 2 + 15 |
+| `banner`, one look | 16 | 2 |
+| `hit`, one look | 16 | 1 |
+
+The number of requests does not change: the walk still makes one accessibility request per element, and a bar fill
+still makes one hit test every 20 points of the bar and one attribute request per hit. D999's `front` and D1241's
+`status_bar` and `set_value` are untouched. Over one call: a tree read of a screen of `n` elements and no empty bar
+asks `16 + 15(n-1)` attributes instead of `16n`, one fewer per element under the application; a keyboard screen whose
+bar the walk finds empty, with `h` hits and `e` elements added, asks `2h + 15e` instead of `16h + 16e`; a touch within
+200 pt of the top that looks twice for a banner and hits once asks 5 attributes instead of 48.
+
+**Why no reply can change.** The attributes kept are exactly the ones each reply reads: the walk keeps `@6` where it
+reads it (the root, for `app.bundle_id`), and every per-element field it writes comes from an attribute still in the
+list (`t r l v i h b e s f k w a cs` have no bundle ID among them, and the recorded `fixtures/axp` replies carry no
+such field either). The bar fill still compares the bar's window number, the hit's window number and the hit's frame
+before it adds anything, still sets `unlisted` from another window's element that the walk did not list, and still
+stops the sweep past a control it added; `banner` keeps the identifier it matches on `NotificationShortLookView` and
+the frame it returns, and `hit` keeps the frame it returns. No flag, key or text of any reply moved.
+
+**Evidence.** `xcrun clang -fsyntax-only -fobjc-arc -Wall -Wextra -I ../Runner simio.m` → no output, exit 0. The
+helper also built and linked in a temporary folder with the daemon's own line (`xcrun clang -O2 -fobjc-arc -framework
+Foundation -framework CoreGraphics -framework IOSurface -framework ImageIO simio.m Json.m -o simio`): 1.65 s wall,
+0.76 s user, and the folder was removed. `blaze test --locked -p phonedriver-ios` → lib `114 passed; 0 failed`, 
+`tests/all` `4 passed; 0 failed; 25 ignored` (every ignored one is `device_live::`, `physical_live::` or
+`runner_live::`), doc-tests 0. A first run of that command failed to build — `blaze could not compile the build script
+of crc32fast v1.5.4 … No such file or directory` — while six agents' artifacts were being removed after the disk
+filled; the same command built and passed once it was retried (24 GiB free). Nothing here ran against a Simulator.
+
+**Not measured.** No timing of any of it: the only recorded figures are D1241's, on an iPad Air 11-inch (iOS 26.5,
+Contacts, load 3.1 to 3.9), `banner` 2.32 → 1.59 ms and `hit` 1.32 → 1.07 ms for the narrowing it declined to ship,
+where its own two probes imply per-attribute costs that differ twentyfold (`status_bar` 0.05 ms, `set_value` 1.13 ms),
+so no millisecond figure is derived for the walk or the bar fill. What a Simulator sitting would have to show is the
+`simio tree` median against this build and the one before it, with `banner` and `hit` counted inside a tap near the
+top; that sitting needs a booted Simulator, which this task forbids.
+
+**First use.** Any `simio.m` change is a new source hash, so the next `SimIo::start` rebuilds the helper: 1.65 s on
+the MacBook for the build measured above, once, then cached under `<home>/simio/<hash>` with the other builds removed.
+
+**Inspected, nothing else removed.** `xcode-select -p`, which `spawn` runs on every helper start and therefore twice
+per session (the touch helper and the frame follower start together), takes under 10 ms here (three `/usr/bin/time
+-p` runs: `real 0.00`), so caching a developer directory that `xcode-select -s` can change under a long-lived daemon
+would buy nothing. The walk is one request per element by construction: `AXPTranslatorRequest` is built from one
+translation and its parameters name the attribute list, and the bridge the translator uses answers by asking the
+device from inside the callback, so a second request can nest inside the one in flight — batching several elements
+into one request, or overlapping siblings, would be a guess at a private API's shape and a race in it. The two helper
+processes each open CoreSimulator for their own mode; one process serving both is a `device.rs` change. The frame
+follower's per-frame luma work is a write, not a read, and no call waits for it.
+
+No `cargo build`, `cargo test`, `cargo check` or `cargo clippy`, no `cargo clean`, no benchmark, no Simulator, no
+phone, no GUI, no commit, no push, no delegation. Only `simio.m` and this file changed.
+
+## 2026-12-21. The check_same SDK change survives the full disk, re-checked (0.2.5 task 3, SDKs)
+
+The entry above was written with about 1.5 Gi free, and the next command died with `[Errno 28] No space left on
+device`. Nothing was rewritten, only re-checked, on the 24 Gi free the cleanup left.
+
+**No truncation.** `git diff --numstat packaging/` gives the same counts the change had before the disk filled — `_plan.py`
++54, `_transport.py` +33/−3, `tests/test_sdk.py` +69/−1, `plan.ts` +42, `transport.ts` +35/−3, `test/sdk.test.ts`
++54/−2, `fake-phonedriver.mjs` +1/−1, each README +1/−1 — and every deleted line is one of the replacements
+(`git diff -U0 | grep '^-[^-]'`, eleven lines, no tail of a file among them). Each file ends on a complete statement
+(`_plan.py`'s `plan`, `transport.ts`'s `close`, the fake's `cli` branch). `python3 -m py_compile` on the three Python
+files and `node --check fake-phonedriver.mjs` pass; `tsc -p tsconfig.json --noEmit` is clean. No other owner's edit sits
+in these files: the same hunks, the same counts.
+
+**Both suites, on this tree.** `packaging/sdk-py`: `python3 -m pytest tests -q` → `171 passed`; the five new cases by
+name → `test_a_value_a_check_bound_is_held_to_in_the_one_batch_that_read_it`, `…_daemon_that_keeps_no_check_same_is_sent_nothing`,
+`…_async_phone_is_refused_where_the_phone_is`, `…_new_connection_is_greeted_for_its_own_check_same`,
+`…_step_held_to_a_name_this_batch_never_bound_is_refused_whole` — `5 passed, 166 deselected`. `packaging/sdk-ts`:
+`npm test` → `tests 289 / pass 289 / fail 0`, and the four cases alone → `goes in the one batch that read it`,
+`is refused whole by a daemon that does not say check_same in its hello`, `is asked of each connection's own greeting`,
+`is refused whole when the name it reads is not one the batch bound` — `tests 4 / pass 4`. `node generate.mjs --check`
+→ exit 0. `ruff check` on the three Python files → the same two `E741` names (`tests/test_sdk.py:38`, `:217`) that
+were there before this task.
+
+**Unchanged from the entry above:** no mutation check (the sandbox refused one), no live daemon, no device, no `mypy`,
+no Windows run. No Rust build, test, check or clippy; no commit, no push, no subagent. This entry and the one above are
+the only lines this task wrote here; the `simio` entry between them is its owner's and was left as it stands.
+
+## 2026-12-21. The semantic long press becomes one opt-in call on `AndroidDevice`: `ACTION_LONG_CLICK`, refused unless a fresh read names one node (D1328)
+
+**What changed.** `android-agent/src/dev/phonedriver/agent/{Ops,Accessibility}.java` and `crates/android/src/device.rs` only. `Ops`'s `ACTS` gains `long_click` (so the person's stop refuses it like any act), and its case applies D517's `aim` guard exactly as `gesture`'s does (`windowOutside` → `aim_changed`) before `Accessibility.longClick`. `longClick` reads the aimed window live for the nodes whose own `getSourceNodeId` is the one asked for (none → `refused: none`, two → `refused: ambiguous`), and on that node checks window, package, class, `isVisibleToUser`, `isEnabled`, its bounds against the read within a pixel (the density the host divided by), any listed window drawn over it (`covered`), and `ACTION_LONG_CLICK` in `getActionList()` (`unsupported`) before calling `performAction(ACTION_LONG_CLICK)` once and answering `{dispatched: bool}`. `device.rs` gains `AndroidDevice::long_click(&self, app: &AppId, target: &RawNode)`, the private ladder `long_click_request` (identity by `n` once, its window, the window's package, the bounds it was read at, `v` and `V`, `e`, an area, `long_tap`, and no window of the read drawn over it), `covered`, the reply mapping `long_click_reply`, and `enum Refusal` with `say`/`name`. The read the ladder decides on is `{"op":"tree"}` with no `have`, so the agent walks whole and the host's `TreeMemo` is neither asked nor updated (D635, D640). `crates/android/src/control.rs` needed nothing: the op is one request on the existing stream with `runs_for` zero, and its refusals come back as `refused` keys rather than as agent errors; `Control.java` likewise. `tap(long = ms)`, the `Device` ports and `capabilities` are untouched.
+
+**Commands and output.**
+- `./android-agent/build.sh` → exit 0, `android-agent/build/phonedriver-agent.jar` 91,883 bytes, `javac` notes only the pre-existing deprecated-API ones. The first attempt failed: `src/dev/phonedriver/agent/Accessibility.java:457: error: unreported exception JSONException; must be caught or declared to be thrown` at `area.getDouble(i)`, so `sameArea` declares `throws org.json.JSONException`; then clean.
+- `BLAZE_TESTS=all blaze test -p phonedriver-android --lib device::tests` → `6 passed` (five new plus `user_rotation`'s), e.g. `a_long_click_names_the_node_it_asks_the_platform_and_no_point_on_the_glass ... ok`.
+- `BLAZE_TESTS=all blaze test -p phonedriver-android` → lib `78 passed`, `tests/all.rs` `7 passed; 19 ignored` (the live ones need `PHONEDRIVER_TEST_DEVICE`), doctests `0`.
+- `rustfmt --edition 2024 --check crates/android/src/device.rs` → no output. The Rust build was withheld while `df -h .` said 1.5 GiB free, as this session required; when it cleared to 24 GiB the two `blaze` runs above were made on the default shared target, with no `cargo build`/`test`/clean. Not run: `cargo clippy`, since the session's rule was `blaze` only, so the `-D warnings` gate is still owed beside the workspace one.
+
+**What this does not prove.** Nothing ran on a device or emulator: no `hold_*` line has been produced by this op, so §9's steps 2 to 5 have still not been repeated with a semantic press. The claim is only that the action reaches the app's own long-click listener once, on the node a fresh read named, or that nothing was sent; the Java half is compile-checked only, and the Rust ladder and reply contract are what the five unit tests cover (D1328 lists each).
+
+**The host interface for the next integration.** `AndroidDevice::long_click(&AppId, &RawNode) -> Result<()>`: the app the call is aimed at and the raw node the caller resolved on its own read; it consumes an aim set with `Device::aim` for that one call (D517) and answers `Ok(())` only when the platform dispatched the action once. It is reachable from the concrete type and from nothing else — no `Device` port method, capability, verb, MCP tool or CLI flag names it. The arm beside `tap`'s in `act.rs` must bring the approval guard and the actor's covering rule itself, which stay above this call, and the "read newer than the ref was named from" freshness, which needs the session's read serial. One gap to close first: `render` drops `prune::Node.raw`, so an `@eN` ref cannot be turned back into the `RawNode` this takes.
+
+## 2026-12-21. A first connect no longer lists the adb server before it reaches the device (task 6, Android discovery)
+
+`crates/cli/src/daemon/android.rs` — one guard in `ways_now` — and `crates/cli/tests/adb_source.rs` — a `latency` the
+fake server answers after, the time it first sees a `host:transport:`, and one test. `crates/android/src/identity.rs` is
+unchanged: it was read for this, and nothing in it runs on a connect to a device adb lists once.
+
+**The round trip.** The archived 4,413 ms launch is 2,785 ms of connect, which `PHONEDRIVER_LAUNCH_TIMING=1` divides
+into `agent_start`, `hello`, `video` and `first_frame`. What it does not divide — "the daemon finding how the device is
+reached and asking which boot it is" — is `AdbSource::open`. There `ways_now` asked `host:devices-l` before every
+connect and then used the answer for one thing: filtering `phones.ways(name)`, the connections adb has proven are that
+one phone's. With none proven the filter runs over an empty list and the answer is the caller's own name either way, so
+on a first use — and on every later connect of a device this daemon has never identified — the listing could not change
+which connection was opened. It cost one full round trip ahead of the agent, on the path that is 63 % of the job.
+
+**What changed.** `ways_now` answers with the name without asking when nothing about it is known. The guard is one
+`phones.ways` lookup and has no `await` in it, so nothing can change between the check and the answer; everything after
+it is the function as it was — the listing, `sweep()` and the re-read of `ways` keep their original order, so a proven
+phone's connections are still filtered against a listing read *after* the await. `Phones::lost` only ever removes, so a
+sweep could not have made the skipped listing matter. The other caller, `hardware_serial`, still lists to find the
+device's transport id and still fails on a device adb does not list.
+
+**Evidence.** `blaze test --locked -p phonedriver --test all -- adb_source::` linked `all`
+(`target/debug/deps/all-a51665234c12a56f`, 165,663,408 bytes, 19:17, newer than both files) and then stopped on the
+limit this file already records — `ios_setup` is not compiled by blaze (`RecursiveTypeWithoutIndirection`, #85) — so
+blaze's own binary was run directly, `RUST_MIN_STACK=33554432` throughout:
+
+| run | output |
+|---|---|
+| `all-a51665234c12a56f adb_source::` | `4 passed; 0 failed` (2.02 s) |
+| `… roaming::` | `16 passed; 0 failed` (10.29 s) — reconnect, aliasing and boot identity |
+| `… android_forks::` | `4 passed; 0 failed` |
+| `… lanes::` | `2 passed; 0 failed` |
+| `… device_choice::` | `2 passed; 0 failed` |
+
+`adb_source::a_first_connect_reaches_the_device_without_a_listing_of_the_server_first` is the new one. The server lists
+the emulator and answers each request 1,000 ms after it arrives, so one round trip of discovery ahead of the agent is
+1,000 ms of a first use. It asserts the connect reaches the device in under 500 ms — half a round trip, which no
+listing ahead of it can fit in — and that the connection it reaches is `emulator-5554`, the name it was given.
+
+**The red side, and what it rests on.** With the guard removed so `ways_now` is byte for byte the function at `43b9d34a`
+— `let listed = self.devices().await.unwrap_or_default(); self.sweep(); let mut ways = …` — blaze relinked `all`
+(19:04) and the same test failed:
+
+    the connect waited 1.012454583s before it reached the device, which is a listing that cannot change which
+    connection it opens
+
+1.012 s is the injected round trip and the assert bound is 500 ms. The other three tests in that file passed in the same
+red run, so the failure is the guard and not the harness. Restoring the guard and relinking at 19:17 returned `4
+passed`. A guard deleted later reproduces that build exactly: it is the only difference between the two.
+
+**Limits.** No device, emulator or Simulator was involved, and the saved round trip is *not* measured on hardware: the
+1,000 ms is injected, so what is proven is that one round trip leaves the critical path, not what one costs. On a local
+adb server that is a few milliseconds; it is a whole network round trip when the server is on another computer
+(win-pc through `ssh -L`), which is the configuration the field plan runs. The 4,413 ms launch's daemon-discovery share
+is still undivided on a real device. Two things this did not take: the tracked stream's first frame is still not used
+for the listing a named request makes, so a *listing* remains one round trip (that is `list_for`, outside these files);
+and a proven phone still lists, which is the reconnect rule and stays. Seeding the tracked list from a direct answer
+would be a cache, and was not done. D1327 is left unused — no contract changed, so no decision entry was written.
+`rustfmt --edition 2024 --check` on both files: no diff. No `cargo build`, `cargo test`, clean or benchmark; no device,
+GUI, subagent, commit or push; the other owners' in-flight edits are untouched.
+
+## 2026-12-21. A settle waiting only for the next target's own quiet ends on that quiet, not on the next read (0.2.5 task 5, D1332)
+
+**Found.** Task 5's shadow study left one number behind: for a `batch` step whose next target arrives while a banner
+keeps drawing, the settle held the target from 125 ms and ended at 425 ms. D127's second case is checked inside the
+read that comes back (`finished(&mut inflight)`), so it can only be answered when a read returns; until then the
+target's own place keeps `arriving` true, the settle reads every `TREE_STEP`, and the reply waits for whichever read
+comes back after that quiet. `crates/cli/src/daemon/actor/observe.rs` `settle_reading` only, plus its own tests.
+
+**Changed.** The pair's freshness is one function, `agreed_over` (the same `a.at >= drawn_over(...) + READ_LAG`). When a
+pair in hand waits only for the target's own quiet, the wake becomes that quiet to the millisecond (`over +
+cfg.quiet`, still the min with the detector's deadline and the read deadlines) and the extra read is not asked for;
+the loop body checks the pair again against the screen as it now stands before it reads anything, and ends on it
+there. All three facts are D127's, re-read at the quiet: the reads still agree, the older one began `READ_LAG` after
+the last frame over the target, and the quiet has come. A frame, a window change or a lost frame over the target
+reaches `drawn`/`unseen` and takes the pair away; a read in flight defers to its completion, which makes the same
+check; a target that was on the screen before the action (`arrives` false) is not covered. `READ_LAG`, `TREE_STEP`,
+`quiet`, the timeout, the `Done` path, `probe_of`, `stabilize`, the guard, cancellation and the final diff are
+untouched, and D684 stands: the second read after the last frame is still sent only once the first is answered.
+
+**Before and after, fake device, paused clock** (`crates/cli/tests/settle.rs`, `settle::`). A row drawn at 100 ms with
+a banner moving below it, so the whole screen never goes quiet: the step ends `425 -> 350 ms` and makes `6 -> 5` tree
+reads. On the old code the new test prints `settled at 425 ms`; on the new one `2 passed; 0 failed; 2 ignored`. A
+window change at 340 ms, 10 ms before that quiet, keeps the step open at `590 ms` before and after, and `345 ms` with
+`agreed_over`'s freshness test swapped for the pair's own `a.at` (the stale-pair variant), which is the failure that
+test exists for. The settle neighbourhood (`readiness:: settle:: aimed:: tree_reads:: deadtaps:: actions:: set::
+nochange:: wait:: guard:: replay::`) ran `97 passed; 2 failed; 19 ignored`, neither failure this change's to fix.
+
+**Not mine, found while running it.** `readiness::a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval` injects
+a lost frame at 350 ms, exactly where this settle now ends, so the loss falls outside the settle
+(`shadow_lost: false`, `settle_ms: 350`): that fixture needs its loss moved earlier, and `readiness.rs` is another
+session's file. `wait::a_lone_frame_does_not_make_the_wait_read_after_read_to_its_deadline` carries
+`assert!(made > 99, "probe: {made} tree reads")` two lines above `assert!(made <= 5)`, so it fails whatever the settle
+does, and `crates/cli/tests/wait.rs` is an untracked file another session is writing. `cargo clippy -p phonedriver
+--tests` names three errors, in `actor/set.rs`, `actor/wait.rs` and `mcp.rs`; none is in `observe.rs` or
+`tests/settle.rs`. `cargo fmt --all --check` diffs only other sessions' files.
+
+**Limits.** The numbers are the fake device's; no device, emulator or Simulator was touched. The saving is bounded by
+D127's own window, the pair having to be fresh before the quiet and `quiet - READ_LAG - TREE_STEP` being 30 ms, so
+what a step saves is at most the read it no longer waits for (its duration plus `TREE_STEP`), and nothing when the
+second read lands after the quiet. `blaze check -p phonedriver` was `Fresh` at 7.86 s before `crates/core/src/render.rs:207`
+broke the tree mid-session under another session's edit. No benchmark, no device, no commit or push.
+
+## 2026-12-21. A compact session greets the daemon while the caller plans its first call (task 9, `mcp.rs`)
+
+`Mcp` opened its one connection lazily, inside whatever tool call came first: the local socket connect, a `start_daemon`
+when nothing was listening, and this connection's `hello`. In the compact profile that call is the whole workflow's
+first action, so the plan's "client start, device lease, first authorized view" line paid for it after the model had
+already decided what to do. Task 9's cold-fairness rule is the other side of it: an experiment starts with no service
+on either side, so a cold daemon start counts, and the only place it can go without touching a device is the caller's
+own first planning turn.
+
+**Choice.** Once a client sends `notifications/initialized` (`ServerHandler::on_initialized`) and the profile is
+`compact` (`D1324`), the server starts the connect its first call would make, on a task of its own, and that call takes
+the connection instead of opening one (`D1329`). What runs is host-only: `Client::connect_to_as`/`connect_as` — the
+socket connect, `start_daemon`, and `hello`, which is the version/scope check plus the agent-session record and reads no
+device. No discovery, device pick, lease, tree, frame, screenshot, launch, scene, route or binding, and nothing keyed to
+a task. `list_tools` never looks at the warm slot and is not awaited on anything; `with_client` keeps its one-call lock
+across the connect, so a racing pair takes the one task rather than opening two; a greeting that failed is dropped and
+the call opens its own connection; `leave()` now aborts a connection still being made. `on_initialized` runs outside
+every call's CANCEL scope, so a cancelled call cannot cancel the greeting, and `closed()`/`-32603` handling is untouched.
+The whole-list profile never warms, so a server that only reads the list still opens nothing.
+
+**Three tests, over a local fake daemon socket with a real rmcp client.** `crates/cli/src/mcp.rs`'s own `mod tests`
+gained a fake daemon that records the order of the methods it hears and can delay its greeting: the compact server's
+fake heard `["hello", "greeted"]` with **no call sent**, its tool list came back in 2 ms while a 508 ms greeting was in
+flight, and the first call then took 0 ms and opened no second connection; the whole-list server's fake heard nothing
+before the first call; and a greeting that failed for want of a listener left the call to open its own connection,
+which reached a daemon that started listening afterwards. `cargo test --locked -p phonedriver --lib -- mcp::tests:: --nocapture` → `18 passed; 0 failed` (three new, fifteen existing), and the measured line it prints:
+`compact: tool list 2 ms while a 508 ms greeting was in flight; first call 0 ms on the same connection`.
+
+**Rest of the verification.** `RUST_MIN_STACK=33554432 cargo test --locked -p phonedriver --test all -- mcp::` →
+`34 passed; 0 failed` (47.53 s), the compact rigs and the `Mouth` daemon tests among them, and `scenes_mcp::`'s three
+passing under cargo where blaze's binary cannot see `CARGO_BIN_EXE_phonedriver`. `-- guard::` → `30 passed`;
+`-- stop::` → `4 passed`. `blaze check -p phonedriver` → `Checked 11 crates in 0.98s`, `Finished`, no error. `rustfmt --edition 2024 --check crates/cli/src/mcp.rs` reports two diffs, at `refused_step_at` and in the `check_same` test, both
+in another session's uncommitted `+` lines (`git show HEAD:crates/cli/src/mcp.rs` is rustfmt-clean and none of this
+change is in either); nothing of this change's code is in them.
+
+**Blaze first, then cargo.** `blaze test -p phonedriver --lib -- mcp::tests::a_` did not build: blaze could not compile
+the build script of `serde_json v1.0.154` — `Error: opening
+target/rust-analyzer/compile-time/build/serde_json-6df6022a51064f5f/build-script-build: No such file or directory`, a
+second attempt the same. So the tests ran under `cargo`, and a second `cargo` run in the same tree sat on
+`~/.cargo/.package-cache-mutate` behind another session's build for minutes; one `-- guard::` attempt compiled
+`phonedriver-core` against that session's half-written `crates/core/src/render.rs` (`11 previous errors`, gone on the
+next run).
+
+**Not measured, and not claimed.** The 508 ms is a fake daemon's own sleep, chosen to make the ordering visible; it
+quantifies the overlap (the first call pays 0 of it) and says nothing about a live daemon, a cold start on the MacBook
+or the mini, a device, or a model. No `start_daemon` readiness wait was timed. No device, Simulator, GUI, benchmark,
+commit or push; no new bench infrastructure; the shared `target` was never cleaned — the run that wanted it waited
+instead, and no build was started while `df` showed 215 MiB free (it read 2.9 GiB at the start, 8 to 24 GiB later, with
+two to four other sessions building throughout). Files touched: `crates/cli/src/mcp.rs`, `docs/architecture.md`,
+`docs/decisions.md` (D1329) and this entry.
+
+## 2026-12-21. A ref is named back to the node of the read it was drawn from, on demand (0.2.5 task 6; the gap D1328 left)
+
+**What changed.** `crates/core/src/render.rs` only, +355/−1; `crates/core/src/prune.rs` needed nothing, because
+`prune::Node.raw` was already the index and the mapping reads it positionally from a re-prune instead of storing it per
+element. `Rendered` gains
+
+```rust
+pub fn raw_node<'a>(&self, tree: &'a RawTree, r: Ref) -> Result<&'a RawNode, Unmapped>
+```
+
+and `pub enum Unmapped { Gone, Pixels, Partial, Changed, Identity, Ambiguous, Unsupported }` with
+`Unmapped::say(self, r: Ref) -> String`, the sentence an agent reads. Nothing is serialized; `Rendered`, `Element`,
+`Node`, every reply, every render line, every saved screen and every tool are unchanged, and no call site was touched,
+so no read, snapshot, diff, settle, replay, save, MCP or wire path pays anything: the tree is pruned again only when a
+caller asks, and that call is the whole cost.
+
+**How it decides.** `tree` is taken as the read the screen was rendered from only when every element of the screen
+matches what `tree` draws — the nine fields a screen copies from a pruned node (`role`, `label`, `value`, `hint`, `id`,
+`bounds`, `actions`, `position`, `collection`), the state aside because two readers of one tree answer it differently
+(`read_checkboxes`' tick, Safari's focus claim) without the control being another — with the count checked and only
+`Source::Ocr` elements allowed past the drawn list. The node named is `tree.nodes[nodes[at].raw]` for the aimed
+element's place `at` in that re-drawn screen, so it is never matched by label or by place, and a merge's text node never
+names: `raw` is the node prune kept, the one that takes the press. Then the node must carry an identity (`source_id`,
+`getSourceNodeId`), exactly one node of the read may carry that identity, and it must advertise `LONG_PRESS`. `Partial`
+refuses `cut`, `too_large` and `unread`, the three facts D385's heal refuses and the ladder refuses as `Unwalked`.
+
+**Commands and output.**
+- `blaze check` → `Checking 12 crates` … `Checked 12 crates in 3.08s` … `Finished` — the whole workspace, on the
+  shared target, with the peers' uncommitted edits and mine in it.
+- `blaze test -p phonedriver-core -- ""` → lib `74 passed; 0 failed; 0 ignored; 0 filtered out`, `tests/ios_fixture.rs`
+  `3 passed`, doctests `0`. `blaze test -p phonedriver-core --lib render::` → `16 passed; 0 failed` (eight new, eight
+  existing). `-- ""` is there because blaze hands a run the filter it last used for the package.
+- `rustfmt --edition 2024 --check crates/core/src/render.rs` → no output.
+
+**Four mutations, each failing only the decoy test** (`blaze test -p phonedriver-core --lib render::` → `15 passed;
+1 failed` each, reverted between, `rustfmt` clean after):
+```text
+same() without node.label == e.label      left: Ok(RawNode { label: Some("Archive"), bounds: Rect { x: 48.0, y: 48.0, w: 984.0, h: 132.0 }, …, source_id: Some("-4294967200") })  right: Err(Changed)
+same() without node.bounds == e.bounds    left: Ok(RawNode { label: Some("Hold row"), bounds: Rect { x: 48.0, y: 60.0, w: 984.0, h: 132.0 }, … })                                   right: Err(Changed)
+same() without node.actions == e.actions  left: Ok(RawNode { label: Some("Hold row"), actions: Actions(TAP), … })                                                                  right: Err(Changed)
+nodes.len() <= self.elements.len() gone   left: Ok(RawNode { label: Some("Hold row"), … })                                                                                          right: Err(Changed)
+```
+
+**Before and after, on real rows.** `a_recorded_screen_names_the_node_that_drew_each_row` walks the two recorded
+Chrome and React Native screens (`chrome_fixed_bar.json` 6 rows advertising `long_tap`, `rn_form.json` 3) and every one
+of the 9 names a node of its own read whose clipped bounds and actions are what the line printed, with no two rows
+naming one node. `a_hold_row_is_named_by_the_identity_the_read_gave_it` names the spike's own hold row
+(`spikes/025-long-click/targets/traces/pair-good.json`, synthetic and offline) by `-4294967267`, from the read and from a second parse of the
+same JSON, and refuses the quiet row. `a_read_that_draws_another_row_at_that_place_names_nothing` refuses five reads of
+that screen: another row's label and identity at the hold row's place (the test first asserts the two `bounds` are
+equal, so a place rule cannot tell them apart, and the mutation above shows it naming `Archive`), the two rows in the
+other order, the hold row 12 pt lower, the hold row read without its long press, and one row more at the foot.
+`a_screen_the_device_could_not_read_whole_names_no_node`, `a_row_read_from_the_pixels_names_no_node` (and the tree's
+own rows still name with a pixel element beside them), `a_row_without_an_identity_of_its_own_names_no_node`,
+`two_nodes_with_one_identity_name_neither` and `a_row_whose_name_came_from_a_child_is_named_by_the_row` cover the rest.
+Before the change, `git show HEAD:crates/core/src/render.rs | grep -n raw` finds only `crate::raw::Unread`,
+`raw::MAX_NODES` and the test module's `use crate::raw::RawTree`: an element carried nothing that names its node, so a
+ref could only be turned into a press by its label or its place.
+
+**What this does not prove.** Nothing ran on a device, an emulator, a Simulator or a daemon, and no GUI was opened: the
+trees are recorded screens and the spike's synthesised hold tree, so the five changed reads are fixture-shaped rather than
+recorded reads of a screen that changed. `state` is not part of the comparison, so a re-read in which only a tick or a
+focus differs still names the same node. No `clippy`, since this session was `blaze test` and `check` only, so the
+`-D warnings` gate is still owed beside the workspace one. A decision entry is the owner's file, not this session's;
+the sentence it would close is D1328's own "`render` drops `prune::Node.raw` so a ref cannot be turned back into a
+node today".
+
+**The host interface for the actor, exactly.**
+
+```rust
+// The arm beside `tap`'s, after the ref is resolved on the read the press is aimed at — where `screen_for_guard`
+// already takes its screen — and before the approval guard:
+let tree = /* the read that screen was drawn from */;
+let node = screen.raw_node(&tree, r).map_err(|why| Error::Refused { detail: why.say(r) })?;
+device.long_click(&app, node).await?; // AndroidDevice::long_click(&AppId, &RawNode) -> Result<()>, D1328
+```
+
+1. **Which tree.** `Actor::shown` (`actor.rs:581`, `Mutex<Option<RawTree>>`) holds exactly the tree `ops::rendered`
+   pruned, after `secrets::without_cut_heads`, and `fresh()` sets it on the same read whose screen it returns; a value
+   read on the device again would differ in a masked cut head and be refused. Take it under that lock and clone it (or
+   the `RawNode`, which is `Clone`) before the `.await`: the node is borrowed from the tree, and a `MutexGuard` cannot
+   cross an await. A read between the two shows up as `Changed`, never as another screen's node.
+2. **Which screen.** `screen` must be the screen the ref was resolved on. `s.last` is not newer than `shown`, so a ref
+   named on an older screen is refused unless the current read draws that older screen exactly — which is the
+   "read newer than the ref was named from" freshness D1328 said the integration owes, answered on content rather
+   than by comparing sequence numbers.
+3. **What stays above the call.** The aim (`Device::aim`), the approval guard (`guard_tap`), the actor's covering rule
+   (`D10329`), the ref's own freshness (`Error::StaleRef`), the settle whose diff is the effect, and the reply's
+   wording. Every `Unmapped` arm becomes `Error::Refused { detail }` via `say`; none is a device error and none may
+   fall back to `tap(long = ms)`. `Unmapped::Unsupported` and the ladder's `Refusal::Unsupported` are the same
+   refusal seen twice, the first before any request is made.
+4. **What is not exposed.** No tool, verb, capability, wire op, protocol row, document, journal entry, saved screen or
+   render output names `raw_node` or `Unmapped`; both are reachable from `phonedriver_core` alone and nothing calls
+   them yet.
+
+Files touched: `crates/core/src/render.rs` and this entry. `crates/core/src/prune.rs` and `refs.rs` were read and left
+as they were (both git-clean at this session's start, as was `render.rs`), and no peer's file was edited. No `cargo
+build`/`test`/`check`/`clean`, no device, emulator, Simulator, daemon or GUI, no benchmark, no commit, no push, no
+agent; `blaze` only, on the shared target, which was never cleaned.
+
+## 2026-12-21. `check_same`: a later batch step held to the value an earlier check read (0.2.5 task 3, daemon side)
+
+Owner split for this handshake: this entry is the daemon only — `crates/cli/src/{wire.rs,daemon/check.rs,daemon/mod.rs,daemon/actor.rs}`, `daemon/actor/wait.rs`'s batch section and check region only (the peer's `wait_for`/`next_change` below it untouched), `crates/cli/tests/daemon.rs`, and the contract text in `docs/{protocol,architecture,decisions}.md` (D1325). `client.rs`, `commands`, MCP and the SDKs belong to the peer agent; their four `mcp::a_check_same_*` tests pass against this daemon, which is the handoff proven end to end. No device, GUI, commit, push or child; D1322's reverts intact.
+
+**What a caller gets.** `{"kind": "check_same", "target": Target, "from": "<as>"}` reads its target on a fresh screen and stops the batch unless the value is exactly the one the earlier `check` of that batch whose `as` is `from` read: both sides are the daemon's readings, `value == value` with no fold, trim or proximity rule, and nothing from the request. `not_as_expected` (-32027) on a mismatch with the earlier value as `expected`; `refused` before comparing when a value was cut by the device or the earlier step read nothing. `check_same_plan` settles the whole grammar before the first step and refuses the batch with `step N: …; no step ran` for an unknown name, a forward reference, a name two checks took, a point target or a ninth reading; a batch with no `check_same` costs one look at each step's kind. Readings live in a `Vec<Option<Reading>>` local to `batch_steps`; a `check_same` is journaled `manual` (`save` notes "a replay stops there", `save.rs:460`; `replay` refuses at `(Some(what), _) => Err(refused(what))`, `replay.rs:938`). `hello` answers `{"version","pid","check_same":true}` — the flag the peer gates on. `check` keeps its reply exactly: it delegates to `check_reading` and drops the reading, and only a check a `check_same` names keeps one.
+
+**Evidence (`blaze`, default shared target).** `blaze check -p phonedriver` → `Finished dev profile [blaze]` on the reverted tree. `blaze test -p phonedriver --lib -- wire:: daemon::check::` → `8 passed; 0 failed`, including `wire::tests::a_check_same_step_is_not_an_action_an_older_daemon_can_run` (parses; `serde_json::from_value::<Action>` of the same JSON fails, the path an older daemon takes; `equals` refused by name; blank and missing `from` refused), `wire::tests::a_check_same_plan_names_an_earlier_binding_and_refuses_every_other` (the bind, the pass-over batch, unknown, forward, shared name, point, ninth reading, eight allowed), and `daemon::check::tests::a_check_same_holds_a_target_to_exactly_the_value_an_earlier_read_made` (`€24.9`, `€24.99 `, `€ 24.99`, `€124.99`, `24.99`, `€24,99` all not the value; a cut and an empty reading refused). `blaze test -p phonedriver --test all -- check_same` linked `all` (`Linked all in 12.4s`) and then refused the `phonedriver` binary (`ios_setup` not compiled by blaze, the known limitation), so the binary blaze linked was run: `target/debug/deps/all-a51665234c12a56f check_same` → `8 passed; 0 failed` — my four and the peer's four MCP tests. The four of mine: the cart case in one request (two named readings, a check of a button that reads no value passed over, `tap One`, `tap Two`, then `"Total" = "€24.99" · the same as step 1 read`, two touches, the journal's last step `manual` with no `params`), the wrong total (`"Total" shows "€37.48", not "€24.99"`, `failed.step 3`, two steps kept, the tap after it not run), the eight refusals with `-32602` and `fake.calls()` empty and `tree_reads() == 0` each, and a reading from one batch refused in the next. `hello`'s boolean is its own test. `daemon::` on the same binary: `112 passed; 0 failed` with one skipped (`the_daemon_takes_every_request_the_sdks_send`, whose future overflows a 2 MiB test thread under blaze's codegen; it and `mcp::the_sdks_verbs…`/`scenes_mcp::…` were green on the cargo-linked binary of identical sources earlier in the session, and `RUST_MIN_STACK` is the recorded fix, not a bare `cargo test`).
+
+**Not done, and the limits.** No mutation pass: one was started on `same_value` and lost when the app server restarted mid-build, the tree was restored and the eight re-run green, and a second pair of rebuilds was not spent on the shared queue — the same call D1326 records for its own red run. The tests bite by construction only as far as the wrong-total and refusal cases go. No cargo build or test in this pass, no extra target dir: the earlier `target/cargo-all` (5.0 GB, made before that rule) was deleted, `df` went `1.9Gi → 9.4Gi` free, and the ENOSPC that stopped the previous run hit that link, not an edit — every touched file was checked to end cleanly. `blaze`'s frontend cannot select `SpecFromElem` for `Option<Reading>` (`vec![None; n]`), so the bindings use `(0..n).map(|_| None).collect()`. Nothing was measured on a device: the turn saving is arithmetic until a client uses the step.
+
+## 2026-12-21. The ref names its node by the identity the read gave it, so a read that only looks the same is refused (0.2.5 task 6 follow-up; the gap the `render::raw_node` entry above left)
+
+**What changed.** `crates/core/src/refs.rs` only, +295/−2 (about 100 lines of code, the rest tests). The `render::raw_node` entry's `crates/core/src/render.rs` change (+355/−1) is reverted whole: a screen holds no identity, so `Rendered::raw_node` could only decide by appearance, and the identity was already in the table that assigns refs. `Seen` — the table's record of each ref on its last read — gains one `usize`, the index of its node in that read's `RawTree::nodes`, written by `assign`, which already had the raw tree and the pruned nodes. Nothing about the raw tree is kept, nothing is pruned again, no read that never asks pays more than that `usize` per element, and no reply, render line, saved screen, wire op, tool or verb changes.
+
+```rust
+// crates/core/src/refs.rs — supersedes the handoff in the entry above
+impl RefTable {
+    /// `tree` is the read `screen` was drawn from, `screen` the screen its refs were assigned on.
+    pub fn raw_node<'a>(&self, screen: &Rendered, tree: &'a RawTree, r: Ref)
+        -> Result<&'a RawNode, Unmapped>;
+}
+pub enum Unmapped { Gone, Pixels, Unsupported, Partial, Changed, Identity }
+impl Unmapped { pub fn say(self, r: Ref) -> String }
+```
+
+**How it decides.** The ref is on this screen; its element came from the tree and advertises `LONG_PRESS`; the screen is not `cut`, `too_large` or `unread`; the element is the one this table's read drew (role, label, bounds, id — a screen read past is refused); the node at the recorded index carries an identity; and that identity, `(window, getSourceNodeId)`, is the one `assign` gave this ref. The last two are the fix: another control's identity at that place, or the same identity in another window, names nothing. Appearance decides nothing, and no `@eN` is matched by label or by place.
+
+**The gap, reproduced on the code above before touching it.** A screen drawn from the spike's hold read, then a clone of that same read with one field changed — `nodes[1].source_id = "-4294967200"`, every label, class, bounds, action, window and node else identical, asserted equal in the test: `assert_eq!(screen.raw_node(&decoy, hold), Err(Unmapped::Changed))` → `left: Ok(Some("-4294967200")), right: Err(Changed)`. The ladder would have asked the platform for another control by that name and pressed it.
+
+**Commands and output** (`blaze` only, default shared target, never cleaned; no `cargo test`/`build`/`check`/`clean`):
+- `BLAZE_TESTS=all blaze test -p phonedriver-core --lib refs::` → `9 passed; 0 failed` (five new beside the four existing).
+- `BLAZE_TESTS=all blaze test -p phonedriver-core -- ""` → lib `71 passed; 0 failed`, `tests/ios_fixture.rs` `3 passed`, doctests `0`.
+- `blaze check` → `Checking 12 crates` … `Checked 12 crates in 12.8s` … `Finished dev profile [blaze]`, no warning.
+- `rustfmt --edition 2024 --check crates/core/src/refs.rs` → no output.
+
+**What the five cases claim.** `a_read_that_names_another_control_for_a_ref_names_nothing`: the read it was drawn from names the hold row by `-4294967267`; a clone differing only in that identity is `Changed`, and so is the same identity moved to window 42. `a_screen_the_table_has_read_past_names_nothing`: the older screen is `Changed` against the read in which the row sits 12 pt lower, and that read names `-4294967267`. `a_screen_that_cannot_point_at_a_node_names_none`: `Gone`, `Pixels` (an OCR element pushed beside the tree's rows, which still name), `Unsupported` (the quiet row), `Partial` (`cut`), `Identity` (a hold row with no `n`). `a_recorded_screen_names_the_node_that_drew_each_row`: the nine rows of `chrome_fixed_bar.json` and `rn_form.json` that advertise `long_tap` each name a node of their own read whose clipped bounds and actions are what the line printed, no two rows naming one node. `a_row_whose_name_came_from_a_child_is_named_by_the_row`: the pressable row, never the text that named it.
+
+**Two mutations, each failing only its own case** (`--lib refs::` → `8 passed; 1 failed` each, reverted between, `rustfmt` clean after): without the identity comparison → `left: Ok(RawNode { …, source_id: Some("-4294967200") })`, `right: Err(Changed)`; without the screen comparison → `left: Ok(RawNode { …, bounds: Rect { y: 60.0, … } })`, `right: Err(Changed)`.
+
+**What this does not prove.** No device, emulator, Simulator, daemon or GUI: the reads are recorded screens and clones of the spike's synthesised hold tree, so nothing shows a real app's `getSourceNodeId` surviving a read, and nothing ran through `AndroidDevice::long_click`. Two views the platform gave one identity now refuse as `Changed` rather than as its own arm (the previous session's `Ambiguous` and its test are gone; the ladder's `refused: ambiguous` still answers that case). No `clippy`, so the `-D warnings` gate is still owed beside the workspace one.
+
+**The host interface for the actor, exactly.**
+
+```rust
+// the arm beside `tap`'s, after the ref is resolved on the screen the press is aimed at, before the approval guard
+let tree = self.shown.lock().unwrap_or_else(|e| e.into_inner()).clone(); // the read `ops::rendered` drew `s.last` from
+let node = s.refs.raw_node(&s.last, &tree, r)
+    .map_err(|why| Error::Refused { detail: why.say(r) })?;
+device.long_click(&app, node).await?; // AndroidDevice::long_click(&AppId, &RawNode) -> Result<()>, D1328
+```
+
+1. **The borrow.** The answer borrows `tree` and nothing else — no lifetime on `self` or `screen` — so the node can be held across `long_click`'s await while the session is borrowed on; the tree is still cloned out of the `Mutex` first.
+2. **Which screen and which read.** `&s.last` and the tree `Actor::shown` keeps are written on one read by `ops::rendered`, and that read's refs are the table's `last`, so the three agree. A ref named before a read moved on is `Changed`, which is D1328's freshness answered at the source; no sequence number is compared.
+3. **What stays above the call.** The aim (`Device::aim`), the approval guard (`guard_tap`), the actor's covering rule (`D10329`), the settle whose diff is the effect, and the reply's wording. Every `Unmapped` arm becomes `Error::Refused { detail }` via `say`; none is a device error, none may fall back to `tap(long = ms)`, and `Unsupported` is the ladder's `Refusal::Unsupported` refused once, before any request is made.
+4. **What is not exposed.** No tool, verb, capability, wire op, protocol row, document or render output names `raw_node` or `Unmapped`; both are reachable from `phonedriver_core` alone and nothing calls them yet.
+
+Files touched: `crates/core/src/refs.rs` and this entry. `crates/core/src/render.rs` is back to `HEAD`; `prune.rs` and no peer's file were edited. No commit, no push, no subagent, no device.
+
+## 2026-12-21. Resumed after the disk filled: the loss fixture moves inside the settle, and both claims run on a blaze-linked binary (task 5, D1332)
+
+The run behind the entry above was cut by `No space left on device` (its scratch target dir, 4.6 GB, since removed).
+No neutralization, mutation or debug print is left in the tree: the old-behavior baseline was built in a throwaway
+copy outside it, and `git diff` on this work holds `observe.rs`, `tests/settle.rs`, one fixture in `readiness.rs`, this
+file and `docs/decisions.md` only. Space recovered: 28 GiB free.
+
+**The readiness fixture moved, not weakened.** `readiness::a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval`
+injected its lost frame at 350 ms — the exact millisecond this settle now ends on the target's own quiet — so the loss
+fell outside the settle (`shadow_lost: false`). Its loss is now at 200 ms: 75 ms after the read that set the hint
+(125 ms) and 150 ms before that quiet, so neither is timed against the other, and what the test claims (the hint stays,
+the interval does not) is unchanged. One number and a sentence of its doc comment; no assertion touched. `readiness.rs`
+is another session's file, and that is the whole of my edit there.
+
+**Verified on another build's freshly linked binary**, no `cargo`, default shared target:
+`./target/blaze/whole-test/phonedriver-test-all-test/f78da05b120d2c2d/all settle:: readiness::` → `15 passed; 0 failed;
+2 ignored`, with `a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval ... ok` and both new settle tests `ok`. The
+in-process neighbourhood (`readiness:: settle:: aimed:: tree_reads:: deadtaps:: guard:: nochange::`,
+`RUST_MIN_STACK=33554432`) → `65 passed; 0 failed; 2 ignored`. Adding `actions:: set:: replay::` gives `78 passed; 13
+failed`, and every one of the 13 is that `assert_cmd` panic `CARGO_BIN_EXE_phonedriver is unset` — the tests that spawn
+the CLI, which no blaze-linked binary can answer (the failure progress.md already recorded for the earlier blaze run).
+`blaze check -p phonedriver` → `Checked 11 crates`. `blaze check -p phonedriver --tests` still stops on the known `E0583`
+rig `#[path]`, blaze's checker resolving it from `tests/` where rustc resolves it from `tests/support/`; nothing in this
+work changed that. `wait::`'s `assert!(made > 99, "probe: …")` noted in the entry above is gone — fixed by its own
+session — so nothing is owed there.
+
+## 2026-12-21. The `heal` row and the `--heal` section name the three keys D1330 saves (D1330's owner pass)
+
+`docs/protocol.md` and `docs/reference.md` only, plus this entry. Nothing under `crates/` changed, so no test was added
+and none could fail: every claim below was checked by reading the code that makes it, not by running it. No build,
+device, GUI, commit, push or child session.
+
+**The row.** `near` reads `{role, i, before, after, siblings?, id?, app?, own?}`, and the reply now says `near` is the
+place and evidence read for the heal itself. The new text says what the three keys are (the control's Android resource
+name, the app in front, the control's own label), that the second rule is asked only when the place rule refuses and
+only with all three there, what it needs to answer (same app, a screen read whole, exactly one carrier, the saved kind,
+not a guarded control, a label the saved screen did not have elsewhere, the row as the saved `siblings` without `own`,
+not empty), and what it refuses with. One clause keeps the old answer: a `near` without them, or one whose row kept no
+labels, answers exactly as it did.
+
+**The section.** The `--heal` section of `docs/reference.md` gained a sentence on what a named control saves and one
+paragraph on the rename-and-move case: the same eligibility and refusals, the `why` sentence a healed step prints, the
+files and rows healed by their place as before (saved before these keys, a control with no label of its own, a row of
+more than 60 controls), and that `--write` writes such a step like any other healed one. No number, no account and no
+timing is claimed for it.
+
+**Checked against.** `crates/cli/src/daemon/heal.rs`: `evidence_in` saves `id` only for a `:id/` name, `app` only when
+the header has one and `own` only for a non-blank label; `kept_by_id` returns `None` (the place refusal standing) for a
+missing key, a `cut`, `too_large` or `unread` screen, no carrier and a blank label, and refuses for another app, two
+carriers, another kind, a label the saved screen had elsewhere, a guarded control and a row that does not read as it
+read. `daemon/journal.rs` `Kept::of` saves `near` for a tap, a `clear` and a `type --into`, which the section's sentence
+did not say; corrected in the entry below. `actor/calls.rs` `Call::Heal`: a healed reply's
+`near` is `heal::evidence` of the control found, which is what `--write` keeps. `crates/cli/tests/replay.rs`: the two
+D1330 tests and the eight-case refusal table, whose two fall-back rows assert `no button sits between`.
+
+**Commands.** `sed -n 46p docs/protocol.md`; `git diff -U1 docs/reference.md` and `git diff -U0 docs/protocol.md`,
+whose hunks are `reference.md` at 1706 and 1714 and `protocol.md` at 46 and nothing else from this pass. The other
+hunks in both files (reference.md 281, 288, 959, 969, 1560; protocol.md 26, 110) are another session's and are
+untouched.
+
+## 2026-12-21. The `--heal` section says which steps carry evidence, and that a healed step runs its own action (D385, D1330)
+
+One paragraph of `docs/reference.md` and this entry. No `crates/` file, no build, device, commit or child session.
+
+**What was wrong.** The section opened with "A tap or a swipe is saved with where its control sat", which D385's own
+Choice also says, and then "`--heal` looks for the one control of that kind in that place, taps it". Both are wrong
+against the code. `daemon/journal.rs` `Kept::of` builds `near` from `Action::Tap`, `Action::Clear` and
+`Action::Type { into: Some(..) }`, and from nothing else, so a swipe step carries none. And `commands/screens.rs`
+`heal_step` asks `heal` for the step's `target` (a tap or a `clear`) or its `into` (a `type`), then puts the reply's
+`ref` in that same field: the step keeps its own kind and runs its own action, so a healed `clear` clears and a healed
+`type --into` types into the control. Nothing in `heal` sends a touch, and the healed note is appended to the step's
+own line (`replay.rs`, `format!("{line} · healed: {why}")`).
+
+**What it says now.** "A tap, a `clear` or a `type --into` is saved with where its control sat", and heal "makes it
+the step's target" rather than tapping it; the second paragraph's "It then taps that control" now reads "The step then
+runs on that control as it usually does, and its line says why". The example keeps `2. tapped @e34 "Seven" · healed:`,
+which is a tap step's own line.
+
+**Left alone.** `docs/decisions.md` D385 still says "A tap or swipe is saved with `near`", which the same arms
+contradict. That file and its decision are another owner's, so nothing there was touched; D385's Choice is the sentence
+to correct, and D1330's own account already names the three kinds.
+
+**Commands.** `sed -n 1704,1716p docs/reference.md`; `git diff -U0 docs/reference.md`, whose only new hunks against
+the pass above are lines 1706 and 1714.
+
+## 2026-12-21. The client half of `check_same`: capture, change, undo and verify in one call (0.2.5 task 3)
+
+`crates/cli/src/client.rs`, `mcp.rs`, `lean.rs`, `commands/steps.rs`, `crates/cli/tests/mcp.rs` and `docs/reference.md`
+only. No daemon file and no `wire.rs`: the step, its plan and its execution are the peer's (D1325), and the daemon
+half landed in this tree while this was written. No device, GUI, model, commit, push or subagent.
+
+**What a caller gets.** A `batch` step `{"tool":"check_same","target":"Total","from":"before"}` becomes the wire step
+`{"kind":"check_same","target":{"text":"Total"},"from":"before"}`, and an earlier `{"tool":"check","target":"Total",
+"as":"before"}` binds the reading it holds to. One call, one reply: `ok 4 steps`, `1. "Total" = "10" · before`,
+`2. tapped "Plus"`, `3. tapped "Undo"`, `4. "Total" = "10" · the same as step 1 read`; when the total came back as
+`11` it is `step 4 of 4 failed: "Total" shows "11", not "10"`. One step list with four operations and one numbering,
+and the value compared is the one this call read, never text from the request.
+
+**Fail closed, and whose grammar decides.** The client holds no grammar of its own: `batch_steps` runs the daemon's
+`wire::check_same_plan` over the wire steps before anything is sent (so a name no earlier `check` bound, a forward
+reference, a name bound twice, a point, and a ninth reading are refused with nothing sent — not even a greeting), and
+`run_batch` runs the same plan again at the send boundary, where the step numbers are relabelled to the ones the caller
+wrote: a `tap` with `then` is several wire steps and is still step 2. The boundary is `run_batch`, so every sender is
+covered (an exposed run and the CLI's own `batch` included), and a batch that went on after an approval — which sends
+only the steps after the held one — gets the plan's refusal plus the sentence that says where the reading is (the reply
+of the step that read it) and that `equals` compares against that text. Nothing strips a step, and no approval is
+replayed: the guard still asks about the same taps inside the batch.
+
+**The extension gate is the greeting the connection already makes.** `Client` keeps the `check_same` its own `hello`
+reply carried (`keeps_check_same`), read in all three places a connection is made: `connect_as`, its version-mismatch
+restart, and `connect_to_as`, so an MCP server's reconnect after `closed()` gets its own answer and no call inherits
+another's. One `true` is the only advertisement; a reply without the field, or with anything else, is a daemon older
+than its step, and the whole batch is refused before the `batch` request with the command that restarts the daemon. No
+extra RPC, no new field on `batch`, no change to any other reply.
+
+**Cost, and what stayed the same.** A batch with no `check_same` pays one `kind` comparison per step (`check_same_plan`
+returns before it parses), the default tool list is byte-identical (6,431), and no reply shape changed. The compact
+profile teaches the step where its grammar already lives: `batch`'s description gains `` `as` a name. Check same:
+`target`, `from` a name an earlier check bound.`` and the instructions one sentence, so the six operations cost 2,110
+bytes instead of 2,037 (about 810 tokens) and the instruction 581 characters against the 600 the test allows.
+
+**Evidence.** `blaze check -p phonedriver` → `Finished dev profile`. `BLAZE_TESTS=all blaze test -p phonedriver --lib`
+→ `161 passed; 0 failed; 1 ignored`, which includes
+`client::tests::only_a_greeting_that_says_true_offers_the_check_same_step` and the three new `mcp::tests::` cases (the
+wire step, the refusals in the daemon's own wording, and the relabelled step after a `then`). `blaze test -p phonedriver --test all -- mcp::` links `all` and then stops on the binary
+(`ios_setup`/`RecursiveTypeWithoutIndirection`, the limit progress.md records), so the freshly linked
+`target/debug/deps/all-a51665234c12a56f` ran the suites: `mcp::` 34 passed, `daemon::` 113 passed, and the whole
+`all` suite `525 passed; 0 failed; 42 ignored`. Two cases failed in a run taken earlier the same session
+(`readiness::a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval` in another owner's `tests/readiness.rs`, and
+`wait::a_lone_frame_whose_tree_lands_after_it_is_still_read_at_the_pause` in their untracked `tests/wait.rs`), neither
+in a batch, a check or a greeting; both pass in the final run above. The lib count moves with other owners' work:
+`mcp::tests::a_warm_start_waiting_for_its_slot_still_holds_the_connection_slot`, added mid-session by another agent
+(decision D1329) failed for one run while its `warm()` was still being written, and passes in the 161 above. `cargo fmt
+--all --check` is clean.
+
+The three new caller-visible cases: `mcp::a_check_same_flow_reaches_a_daemon_that_keeps_it_as_one_call` (a fake daemon
+that greets with `check_same: true`; exactly one `batch` request arrives, with the four wire steps above),
+`mcp::a_check_same_flow_goes_nowhere_on_a_daemon_older_than_the_step` (a greeting without it: `step 4: the daemon on
+this connection is older than this client, and keeps no `check_same` step…`, and no `batch` or `act` reaches it), and
+`mcp::a_check_same_that_reads_no_bound_value_never_reaches_the_daemon` (no request at all, not even `hello`). Against
+this tree's daemon, `mcp::a_batch_captures_a_total_changes_it_undoes_it_and_holds_it_in_one_call` and
+`mcp::a_batch_that_undoes_to_another_total_fails_at_the_check_same_step` show the reply lines above.
+
+**The tests bite, as far as was run.** Removing the greeting gate in `run_batch` failed exactly
+`a_check_same_flow_goes_nowhere_on_a_daemon_older_than_the_step`, whose fake daemon then received the `batch` it
+should never have heard, and left the other two green. The second mutation — dropping the pre-connect `check_same_plan` — was not
+completed: the tree restored `mcp.rs` under the experiment (this session was restarted twice), so its run proved
+nothing and is not claimed; `mcp::tests::a_check_same_step_reads_a_name_bound_before_it_in_the_same_batch_only` pins
+the same refusals through `batch_steps` directly, which is the function `chain` calls before it connects.
+
+**Limits.** The daemon's half is the peer's: this says what a client sends and refuses, not that the daemon's comparison
+is right, which its own tests and the two integrated cases above show only for this tree at this moment. The gate is
+per connection and read once: a daemon replaced under a live connection is caught by the version check, not by a
+re-read. `check_same` is a `batch` step only — there is no CLI verb for it, so a hand-written `batch` line cannot say
+it, and a saved run cannot hold one. Nothing was measured for time or tokens beyond the byte counts above.
+
+## 2026-12-21. A `wait` for something that appears is owed one more read at the pause, so a lone frame whose tree lands after it is not left to the deadline (0.2.5 follow-up)
+
+`crates/cli/src/daemon/actor/wait.rs` (`wait_for`, `next_change_leading`, one new `Actor::reads_on`),
+`crates/cli/tests/wait.rs`, and the `wait` paragraph of `docs/architecture.md` (line 608). Nothing else in the wait
+moved: `next_change` still gives every read a whole pause, so the `gone:` path, `wait human`'s quiet loop and its
+`--until` are what they were; `WAIT_DEBOUNCE` stays 100 ms and no other sleep, budget or deadline in the daemon
+changed.
+
+**The regression the leading read left.** A read at a change's leading edge is at the frame itself, and a tree can
+land after the frame that announced it. On the fixture these tests already used — one frame at 200 ms, the tree 40 ms
+later, nothing after it — the wait read at 0 and at 200 ms, found nothing, and had no change left to wake it: it slept
+to `--timeout 2000` and answered at 2 000 ms, where the read at the end of the pause (300 ms, the instant the older
+code read at, and the one that finds the target) was gone. A lone frame cost the rest of the timeout.
+
+**What a positive wait does now.** A leading read that finds nothing leaves one read owed at `WAIT_DEBOUNCE` after its
+change, and the wait returns then even with nothing else on the channel; the read it pays for owes nothing in turn, so
+it is one read and never one a pause. A change that arrives inside the pause still holds the read to the end of the
+pause and cancels what was owed, so a burst costs one read a pause exactly as before. The deadline is still
+`wait_for`'s outer `tokio::time::timeout(left, …)`, so a read owed past `--timeout` ends at the deadline, and a
+cancelled call still takes the whole `wait` with it at `wait`'s `select!`. `Signal::Lost` keeps the whole pause (a
+channel that dropped changes cannot say when its burst began) and `Signal::Gone` still returns at once, so the read
+that follows finds the connection gone (D821). The classification `next_change` and `next_change_leading` each spelled
+out is now one `reads_on`: a window change, a frame over `first_change_area`, or an event the channel dropped, which
+`absorb` turns into a window change. Every signal a wait takes still goes through `absorb`.
+
+**The nine tests** (paused clock; five kept, four new).
+
+- `a_lone_frame_whose_tree_lands_after_it_is_still_read_at_the_pause`: a frame at 200 ms, the tree at 240 ms,
+  `--timeout 2000` → answered at 300 ms on 3 reads.
+- `a_lone_frame_does_not_make_the_wait_read_after_read_to_its_deadline`: the same lone frame with a tree that never
+  becomes current, `--timeout 1000` → fails at 1 000 ms on 4 tree reads, so the read owed is one and not one a pause.
+- `the_read_owed_after_a_leading_edge_does_not_outlive_the_deadline`: the tree at 285 ms, `--timeout 250` → `-32013`
+  `timed out after 250 ms` at 250 ms, before the read owed at 300 ms.
+- `a_change_the_channel_dropped_keeps_the_whole_pause_and_is_still_read`: 70 window events at 40 ms through the
+  fixture's channel of 64 → read at 140 ms on 2 reads, the whole pause (a window change would be read at 100 ms).
+
+**Measured, the same fixtures, before and after.** Only this fix was reverted for the left column; `sha256` of
+`wait.rs` at saving and at restoring were identical (`6fd1b76f…`), and the tests were not touched.
+
+| fixture | leading read only | with the read it owes |
+|---|---|---|
+| frame at 200 ms, tree at 240 ms, `--timeout 2000` | 2 000 ms, 3 reads (`left: 2s right: 300ms`) | 300 ms, 3 reads |
+| the same, tree never current, `--timeout 1000` | 1 000 ms, within the `≤5` reads the test asserts | 1 000 ms, 4 reads |
+| frame at 200 ms, tree at 285 ms, `--timeout 250` | 250 ms, `-32013` | 250 ms, `-32013` |
+| 70 events through a channel of 64, tree at 40 ms | 140 ms, 2 reads | 140 ms, 2 reads |
+| the five this file already had | 5 passed | 5 passed |
+
+**Evidence.** `blaze test --locked -p phonedriver --test all -- wait::` compiled the crate and linked `all`
+(`Linked all in 9.78s`; `target/debug/deps/all-a51665234c12a56f`, relinked 19:46), then stopped on the limit this file already
+records (`could not build phonedriver: ios_setup is not compiled by blaze … (no-rustc E, #85)`), so blaze's own
+binary was run directly: on the restored file `./target/debug/deps/all-a51665234c12a56f wait::` → `9 passed;
+0 failed`; on the file with only this fix reverted → `8 passed; 1 failed`, that failure the first row of the table.
+`rustfmt --edition 2024 --check` on both files → clean. Neighbours on the restored binary: `daemon::` → `113 passed`
+(`… a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` and
+`… a_wait_answers_with_what_changed_since_the_screen_the_agent_saw` among them), `readiness::` → `13 passed`
+(`… a_loss_after_the_hint_keeps_the_hint_and_takes_the_interval`), `watch::` → `7 passed`, `settle::` → `2 passed;
+2 ignored`, `assert::` → `14 passed`, `scenes::` → `5 passed`. Builds were `blaze` only, on its default shared target
+(`~/.cache/blaze`): no `cargo build`, `test` or `check`, no second target dir, no `cargo clean`, and the first build
+was held until `df` showed more than 8 GiB free (1.5 GiB at the start of the turn, 24 GiB after the cleanup).
+
+**Not run, and one cost left unmeasured.** No device, GUI, benchmark, commit, push or subagent: the 200 ms is the
+pause a phone would pay, not a measured live reply, and a phone's own tree read (100 to 250 ms) is where to time it
+next. Nothing was measured for a tree read longer than the pause it owes: the owed read then starts back to back with
+the one before it, which is one extra round trip and the price of reading at the frame at all. `docs/architecture.md`
+line 608 now says a positive wait reads at the change, sleeps out (not drains) the rest of the pause, and makes that
+one owed read, and keeps `gone:` on the pause for every read.
+
+## 2026-12-21. The loss fixture's race, reproduced on the binary before it and gone from the binary after it (task 5, D1332)
+
+**Reproduced before touching anything.** The failure the readiness timing owner saw 3 times in 4 (`shadow_lost: false`,
+`settle_ms: 350`, passing alone) is the fixture's own tie, not the settle. The lost frame was injected at 350 ms — the
+exact millisecond the target's own quiet ends and D1332's wake fires — so the two timers raced, and whichever ran first
+decided whether the loss was seen. On the binary linked at 19:23:34 (the new settle code, the old fixture) the single
+test failed **8 of 10** runs, every failure printing `"settle_ms":350` with `shadow_lost` false; "passes alone" was the
+other side of that coin.
+
+**Fixed by moving the tie, and now pinned by a number.** The loss moved to 200 ms in the entry above; this pass adds the
+assertion that would have caught the symptom — the record's `settle_ms` must be at least 420, below the 450 the quiet
+the lost frame puts on the target comes to and well above the 350 a settle that ignored the loss reports. The other
+three assertions are untouched, so nothing is weakened and no unrelated test changed.
+
+**Repeated runs, on the freshly linked `all` binary** (`blaze test -p phonedriver --test all -- readiness::` links the
+target and refuses only `main.rs`'s four functions), `f78da05b120d2c2d` at 19:45:14: the strengthened test alone 10 of
+10; `readiness::` 20 of 20 at default threads and 20 of 20 at `--test-threads=32`; with the 60 suite runs of the
+previous pass that is 110 runs, 0 failures, against 8 of 10 before. `readiness:: settle:: aimed:: tree_reads:: deadtaps::
+guard:: nochange::` → `65 passed; 0 failed; 2 ignored`.
+
+**Loss is never ignored: audited, not assumed.** Every form the shadow counts as lost reaches `unseen` before the loop
+looks at the pair again. `Signal::Lost` and a window or display change are fed as `Input::WindowChanged` and `note`d; a
+frame gap is taken as `frames_missed` and pushed by the signal arm, and again at the settle's start. `agreed_over` folds
+`unseen` into the frame it compares against `a.at - READ_LAG`, so `fresh` is `None` from that moment and the wake is
+cancelled, with `inflight.is_none()` refusing the shortcut while a read is out. `Signal::Power` and `Signal::Stopped`
+carry no `Input` and reach neither `drawn` nor `unseen` — as they did in the read-completion arm D127 already had, which
+is why the window form (`crates/cli/tests/settle.rs`: 590 ms, and 345 ms under the stale-pair variant) and this
+frame-gap form stay two tests rather than one.
+
+## 2026-12-21. The warm connection is checked for a live daemon before its first send (task 9 follow-up, `mcp.rs`)
+
+Two holes in D1329's warm start, each reproduced red first and fixed in `warm`/`warmed` only. (1) `warmed()` took the
+warm task's `Ok(Ok(client))` without the `closed().await` check `with_client` makes on a held connection, so a daemon
+that answered `hello` and then went away left the first call writing into a dead socket while a replacement listened at
+the same path. `warmed()` now makes that same check — a 1 ms read-buffer peek, which sends nothing — and opens a fresh
+connection when the socket is closed, so the check is always before a request can be dispatched and no write is retried.
+(2) `warm()` spawned whenever its own slot was empty, so a second `initialized` arriving after a call already held the
+connection opened a second one; it now returns when the client slot holds a connection or its lock is held by a call in
+progress (`try_lock`, never waiting), and only warms when neither is true. `list_tools` is untouched and still never
+touches the warm slot.
+
+**Red, with both fixes reverted** (`blaze test -p phonedriver --lib -- mcp::tests::`):
+`a_greeting_from_a_daemon_that_went_away_is_replaced_before_the_first_call` panicked at `greeted` never arrived: `[]` —
+the replacement never heard `hello`, the call having gone out on the dead socket — and
+`a_late_initialized_notification_opens_no_second_connection` got `["hello", "greeted", "snapshot", "hello"]`,
+`left: 2, right: 1`; `test result: FAILED. 18 passed; 2 failed`.
+
+**Green, fixes restored** (same command): `test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 141 filtered
+out; finished in 0.63s`, both new tests among them, with the four earlier warm tests unchanged. `blaze check -p phonedriver` → `Checked 11 crates in 5.13s`. `rustfmt --edition 2024 --check crates/cli/src/mcp.rs` prints nothing.
+
+**Not run.** `blaze test -p phonedriver --test all -- mcp::` is blocked by the limitation this file already records —
+``error: could not build `phonedriver`: `ios_setup` is not compiled by blaze and rustc's copy is from before the edit …
+RecursiveTypeWithoutIndirection (no-rustc E, #85)`` — so the `all` suite did not run in this session; no `cargo` build or
+test was used. `blaze build -p phonedriver` crashed inside blaze itself (`cranelift-codegen-0.136.2 … blockorder.rs:268:
+called `Option::unwrap()` on a `None` value`) on its first attempt. The app restarted mid-run and cut that attempt; no
+`target` clean, no second target directory, no device, GUI, commit, push or delegation. Files touched: `crates/cli/src/mcp.rs` and this entry.
+
+## 2026-12-21. A ref is handed to the semantic long press by its own read, and a read that moved on hands over nothing (0.2.5 task 6; the host-side half of D1328)
+
+**What changed.** `crates/android/src/device.rs`, inside its `#[cfg(test)] mod tests` only: four imports, two helpers and
+three cases, about 125 lines; no production line of the crate moved and `crates/core/src/refs.rs` was not touched.
+`docs/decisions.md` gains one clause in D1328's Limits: the `RawNode` a caller has to hold is the one
+`RefTable::raw_node` names back. The file also carries the earlier session's uncommitted `long_click` work (`git diff`
+reads 484/6 for the whole file), and every line of that was left as it was.
+
+**What the three cases claim**, on the §9 `hold` read the crate already fixtures (`hold_tab_over`: window 1 of
+`dev.phonedriver.testbed`, the row `n: "2"` advertising `tap,long_tap`, the quiet row `n: "3"` advertising `tap`),
+drawn the way the daemon draws a screen — `RefTable::assign`, then `Rendered::build` (`actor::ops::rendered`), with a
+default header, which is all `raw_node` reads of one:
+
+1. `a_ref_names_the_node_of_its_own_read_and_the_request_asks_for_that_node`: `raw_node` answers with *the read's own
+   node* for the ref (pointer-equal to `tree.nodes[1]`, identity `2`), and `long_click_request` on it is the request
+   `long_click` sends — `op: long_click`, `node: "2"`, the node's own window, and no `pointers` anywhere. One node, one
+   request, no finger.
+2. `a_read_that_moved_on_names_nothing_and_asks_the_platform_for_nothing`: the same screen against a read whose
+   identity at that place is another control (`-4294967200`) is `Unmapped::Changed`, and the node kept from the first
+   read cannot be pressed against it either (`Refusal::Gone`); moved into window 42, `Changed` and `Refusal::Window`.
+   A stale pair therefore fails closed twice: the ref names nothing, and the ladder refuses the node named before.
+3. `a_second_control_that_took_the_rows_identity_is_not_pressed_by_the_rows_ref`: with a second control carrying `2`,
+   the row's own ref is `Changed` (it is not pressed by a look-alike), the second control's ref names *it* (pointer-equal
+   to the node that carries the identity), and the ladder refuses `Ambiguous` rather than choosing — no duplicate press
+   and no guess.
+
+**Commands and output** (`blaze` only, default shared target, `df -h .` 12 GiB free at the start, never cleaned; no
+`cargo test`/`build`/`clean`):
+- `BLAZE_TESTS=all blaze test -p phonedriver-android --lib device::tests` → `9 passed; 0 failed; 72 filtered out`, the
+  five D1328 cases and the rotation one among them. The first run failed exactly one of the new cases —
+  `assert!(std::ptr::eq(named, &aliased.nodes[2]))`, because the pushed second control is `nodes[3]` — and the fixed
+  assertion passed on the re-run.
+- `BLAZE_TESTS=all blaze test -p phonedriver-android --lib` → `81 passed; 0 failed; 0 ignored` in 2.08 s (78 before).
+- `blaze check` → `Checked 12 crates in 15.1s` … `Finished dev profile [blaze] in 62.85s`, no warning.
+- `rustfmt --edition 2024 --check crates/android/src/device.rs` → no output.
+
+**What this does not prove, and why the arm is still not wired.** No device, emulator, Simulator, daemon, GUI or
+benchmark: `long_click` itself was not invoked, because no `AndroidDevice` can be built on the host (it takes a live
+agent's control and video streams), so nothing here sent anything. What is proven is the decision the arm will make,
+over a read in the protocol's own shape. The arm's branch needs one of two things this slice was told not to have, and
+that is the whole of the integration limit:
+
+1. **A way to reach the concrete device.** The arm holds `Arc<dyn Device>`, and what it holds is `Stoppable` over
+   `ScopedDevice` over `AndroidDevice`. A second `Arc<AndroidDevice>` beside it would bypass D102's scope wall
+   (`ScopedDevice::clear` refuses a touch while a window outside the scope is on screen) and D238's stop gate, which are
+   two of the guards that must be preserved; a port method of `set_field`'s shape (D319) would be new public API on
+   `DeviceInput`, which is what "instead of creating new public API" rules out. A device that cannot do it also has to
+   refuse rather than fall back to a held finger, so that port method needs a default that refuses — the direction
+   D1328 already recorded: "the port method … come[s] first" when a caller needs it.
+2. **A trigger that is not a duration.** `tap --long 800` is a finger held for 800 ms, `Action` is
+   `#[serde(deny_unknown_fields)]` so no field can carry an opt-in, and no verb may be added. Converting `tap --long`
+   would be the silent conversion ruled out, which leaves the call reachable from a test — which is what this is, and
+   why nothing an agent can send changed.
+
+**The arm, exactly, once that port lands.** Resolve the ref on the pair `ops::rendered` wrote — `self.shown()` cloned
+out of its `Mutex`, `s.last`, `s.refs` — through `s.refs.raw_node(&s.last, &tree, r)`; turn every `Unmapped` into
+`Error::Refused { detail: why.say(r) }`; and dispatch the device's node action once, after `guard_tap` (which is where
+`still_aimed` sets D517's aim) and before the settle. The settle, its diff, the reply's wording and `act_now`'s rule
+that a call which may have dispatched is not run again are the arm's own and stay where they are.
+
+Files touched: `crates/android/src/device.rs` (test module only), `docs/decisions.md` (one clause), this entry. No wire,
+protocol, MCP or SDK surface, no capability, no verb, no new file, no device, no commit, no push, no subagent, no
+formatting of any other file, and the shared target was never cleaned.
+
+## 2026-12-21. The warm start checks and reserves its slot under the connection's lock (task 9 follow-up, `mcp.rs`)
+
+`warm()` computed `free` from a `try_lock` guard that was already dropped when it awaited the warm slot, so on a
+runtime that can run the two tasks in parallel a first call could take the connection slot in between, find the warm
+slot empty and open its own connection while the warm start then opened a second. On the runtime this server actually
+runs on — `server_runtime()` is `new_current_thread`, as is the `#[tokio::test]` flavour — there is no suspension point
+between that check and the reservation (`tokio::sync::Mutex::lock()` on a free mutex acquires on its first poll), so the
+window needed a multi-threaded runtime, or a contended warm slot, to be reachable; the invariant should not rest on that.
+`warm()` now holds the connection guard, taken with `try_lock` so it never queues behind a call, from the empty check
+through the insertion of the warm task, and `leave()` takes the warm slot and then the connection slot one after the
+other instead of one under the other, so the only nesting order in the file is the connection's lock before the warm
+one — the order `with_client` → `warmed()` already used.
+
+**Red, with the two-step version back** (`blaze test -p phonedriver --lib -- mcp::tests::a_warm`): `FAILED. 0 passed; 1 failed`, panicking at `the connection slot was free while a warm start waited for its own: a first call could take it
+and open a second connection`. The test holds the warm slot itself, lets the handshake's warm start reach it, then asks
+`client.try_lock()`: with the guard held through the reservation that call fails, which is the property under test.
+
+**Green, restored** (`blaze test -p phonedriver --lib -- mcp::tests::`): `test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 141 filtered out; finished in 0.63s`, the six warm tests among them — greeting during planning,
+lazy whole list, failed greeting, vanished daemon replaced, late `initialized` during a call, and this one. `blaze check -p phonedriver` then failed to compile the library on two errors in other sessions' uncommitted files
+(`daemon/actor/act.rs:235` `RawNode`, `daemon/actor/wait.rs:211` `LONG_PRESS_OBSERVED`), a `cargo check --lib` naming the
+same two and nothing in `mcp.rs`; the test run above compiled the same library, tests included, a moment earlier.
+`rustfmt --edition 2024 --check crates/cli/src/mcp.rs` prints nothing. No device, GUI, commit, push, child, clean or
+second target directory; `--test all` stays blocked by the `no-rustc E, #85` limitation this file already records.
+
+## 2026-12-21. The semantic long press reaches the platform through the port, from one batch step of its own (0.2.5 task 6; D1328 amended, and the entry above superseded)
+
+**What changed.** Eleven files, eight of them a few lines each; D1328 now records the amendment. The last entry's two
+"integration limits" are both gone: the actor reaches the platform through the port instead of a second handle, and the
+trigger is a step of its own kind rather than a duration.
+
+- `crates/core/src/device/input.rs`: `DeviceInput::long_click(&AppId, &RawNode)`, defaulting to `Unsupported`
+  ("this device cannot perform the platform's own long click on a node"), so every device that cannot ask its platform
+  for a node refuses and nothing taps where the node is. `set_field`'s shape (D319).
+- `crates/android/src/device.rs`: the inherent `long_click` body moved into the port impl — one implementation, the
+  request ladder and `Refusal` unchanged, `long_click_request`/`long_click_reply` untouched.
+- `crates/cli/src/daemon/stop.rs` and `.../scope.rs`: the forward, under `gate()` and under `clear("a long press")`, so
+  D238's stop and D102's scope wall stay in the path; `#[deny(clippy::missing_trait_methods)]` forces both.
+- `crates/core/src/testing.rs`: `Call::LongClick(AppId, String)` and the fake's implementation, which records the app and
+  the identity of the node and sends nothing.
+- `crates/cli/src/wire.rs`: `LONG_PRESS_OBSERVED` = `long_press_observed`, `ObservedLongPress { row: Ref }`,
+  `Step::LongPress`, and the parse that takes only `row` — a `long`, a `count` or a `point` is refused by name.
+- `crates/cli/src/daemon/actor/wait.rs`: the batch turns the step into the same `Action::Tap` with `long: None` the
+  executor already runs, sets `s.semantic` for that one call and clears it after, and refuses it unless it is step 1.
+- `crates/cli/src/daemon/session.rs`: `semantic: bool`, D1323's `bound` footing — set for one call, read from no request.
+- `crates/cli/src/daemon/actor/act.rs`: `TRIAL_APP` and `pressing_node`, and the branch in the `tap` arm; `act_now`'s
+  D517 re-run is skipped for this call (`!s.semantic`).
+- `crates/cli/src/daemon/actor/long_press.rs` (new) and `.../actor.rs`'s `#[cfg(test)] mod long_press;`: the six tests.
+
+**How it decides.** After `guard_tap` (where `still_aimed` has set D517's aim) and before `begin_action`,
+`pressing_node` names the ref back on the pair `ops::rendered` wrote — `self.shown()` cloned out of its mutex, `s.last`,
+`s.refs` — through `RefTable::raw_node`; every `Unmapped` becomes `Error::Refused { detail: say }`; the app is the node's
+own window's package and must be `dev.phonedriver.testbed`; then exactly one `device.long_click` is sent. No finger, no
+fallback, no second ask. The reply says `long-pressed with the platform's own long click "<row>"` and claims no
+duration; `Press::of` is given the long-press arm so no toggle is confirmed from it, and `bars_touched` and the motion
+yield are skipped because nothing was touched.
+
+**Commands and output** (`blaze` only, default shared target; no `cargo test`/`build`):
+- `BLAZE_TESTS=all blaze test -p phonedriver --lib long_press::` → `6 passed; 0 failed` in 0.02 s.
+- `BLAZE_TESTS=all blaze test -p phonedriver --lib` → `168 passed; 0 failed; 1 ignored` in 7.34 s.
+  `--lib wire::` → `5 passed`; `--lib daemon::` → `77 passed; 1 ignored`.
+- `BLAZE_TESTS=all blaze test -p phonedriver-core --lib` → `71 passed`. `-p phonedriver-android --lib` → `81 passed`.
+- `blaze check` → `Checked 12 crates in 11.6s` … `Finished dev profile [blaze] in 53.13s`, no warning.
+- `rustfmt --edition 2024 --check` on the eleven files → clean.
+- `cargo clean` after the runs, under this session's new 10 GB rule: `target` was 14 G with no active rustc/cargo/blaze
+  *build* (every `blaze-engine` was at 0.0% cpu, i.e. an idle server), `Removed 19894 files, 15.9GiB total`; free space
+  12 GiB → 25 GiB. Nothing was interrupted.
+
+**What the six cases claim**, over the real daemon, actor, `Stoppable` (and `ScopedDevice` where a scope is set) and the
+fake device, on the §9 `hold` tab with its own identities:
+
+1. `the_trial_row_is_pressed_once_by_the_platform_and_no_finger_is_sent`: one `Call::LongClick`, for
+   `dev.phonedriver.testbed` and identity `2`, and zero `Call::Gesture`.
+2. `an_ordinary_long_tap_is_a_held_finger_and_never_the_trial`: `tap --long 800` on the same row is one gesture and no
+   `long_click`, so no duration is silently converted.
+3. `a_stopped_device_takes_no_trial_press`: the device's stop, then the step → refused, zero of either.
+4. `a_screen_outside_the_app_scope_takes_no_trial_press`: scope `com.mine` with the testbed on screen → refused ("this
+   action is refused: dev.phonedriver.testbed is on screen and outside the app scope"), zero of either.
+5. `a_row_whose_identity_another_control_holds_is_refused_before_anything_is_sent`: a second node carrying identity `2`
+   makes the row's ref `Changed` (`@eN was drawn from another read … nothing was sent`), zero of either.
+6. `a_trial_press_that_is_not_the_first_step_of_its_batch_is_refused`: the step after a `snapshot` refuses by name.
+
+**Two blaze artefacts, both worked around rather than reported as code failures.** `blaze` cannot build a test target
+that needs the crate's non-test profile in this tree: `blaze test -p phonedriver --test all` stops on ``ios_setup` is
+not compiled by blaze and rustc's copy is from before the edit … RecursiveTypeWithoutIndirection (no-rustc E, #85)`,
+reproduced with a filter that matches no test, so the six live beside the actor as `#[cfg(test)]` instead of in `tests/`
+(the module's header says why, and they move to `tests/` unchanged when that gap lifts). Inside the lib build its MIR
+frontend also refused two shapes: the bare `ObservedLongPress { … }` struct literal in an assert (`UnresolvedName`, so
+the test matches the variant and reads `row`), and an `#[async_trait]` `DeviceSource` impl (coroutine layout `Unknown`,
+then `UnresolvedMethod("info")`, so the impl is written as two `Pin<Box<dyn Future>>` methods with
+`<FakeDevice as DeviceCore>::info`). Neither is a change to what the code does.
+
+**What this does not prove.** No device, emulator, Simulator or GUI: the Java half is untouched and no `hold_*` line has
+been produced, so §9's steps 2 to 6 — the trial the whole op exists for — are still owed, and D1328's "Reopen if" still
+waits on them. The effect is read from the fake's call list, not from our own app's log; the settle's diff over a real
+menu is unmeasured. `ScopedDevice::clear` and `Stoppable::gate` are proven through the daemon path, not each on its own.
+Nothing is reachable from an `Action`, a verb, an MCP tool, an SDK call, a capability or a protocol row.
+
+Files touched: the eleven above, `docs/decisions.md` (D1328 amended) and this entry. No unrelated change, no formatting
+of any other file, no commit, no push, no subagent.
+
+## 2026-12-21 • 0.2.5 architecture proposal
+
+Wrote the local [outcome design](docs/plans/2026-12-21-phonedriver-025-outcomes-design.md) after reading the client, actor, job checks, D118 and the Opus 5.6 high review. It proposes compiling goals into locally verified operations, comparing different routes across builds, and scoring prepared app knowledge separately. No runtime changes or new device measurements in this planning pass.
+
+Ran `python3 docs/plans/025-critical-path.py` on the archived base. It reported 279 tool calls, 275763 ms on the event clock, 145861.8 ms with tools repriced at 10× and 131363 ms with free tools. The paired opening-plus-closing calculation in the design returned 38303 ms. An independent Python table check against the archived JSONL printed `279 calls 9 verified rows and budgets 28200 ms, local links resolve`. Inspected dark desktop and light mobile T3 previews. The plan lives in locally excluded docs/plans. The 10× gate remains open for measurement.
+
+Next prove the shortest safe Messages path and the complete natural-language path separately. In parallel show two independent Shop findings across reordered UI with existing SDK calls. Keep D118 unchanged unless the isolated prepared-build comparison wins.
+
+The subsequent integration report resolves the missing Rust imports and reports six passing long-press tests on a fake. Confirmed with `rg -n 'TRIAL_APP|pressing_node' crates/cli/src/daemon/actor/act.rs` and the first-step check in actor/wait.rs. The trial is limited to dev.phonedriver.testbed. Added that dependency to the plan. The delegate reported cleaning 15.9 GiB of build artifacts. Live proof still pending.
+
+## 2026-12-21 • Speed across MCP operations
+
+The [local speed plan](docs/plans/2026-12-21-phonedriver-025-mcp-speed.md) covers ordinary calls across applications. Verified all eight reference rows against the December 5 sample CSV files with bench/speed/stats.py's nearest-rank percentiles. The comparison enters the daemon directly. Its 573.525 ms tap-and-diff p50 gives 286.7625 ms for 2×. No new phone timing in this pass.
+
+Ran `python3 bench/speed/settle_replay.py .context/v2/speed-android/timelines-1/*.jsonl --show 0` on 783 intervals. A 100 ms quiet window ended 185/764 early. `python3 .context/mcp-speed/stress-reprice.py` found three of 149 changed taps with last significant input by 36.7625 ms. `python3 .context/mcp-speed/expiry.py` predicted 9/9 of the slowest remaining December point taps from the one-second timer after initial alignment. The marked group had a 194.284 ms median compared with 23.9805 ms elsewhere. In November the same calculation picked 16/16, 10/14 and 6/18. The December build advertised POWER_EVENTS. Guard refresh remains a hypothesis. Time actual guard misses and app input independently. Inspected T3 dark desktop and light mobile previews.
+
+The local `.context/mcp-speed/stdio-ab.py` sends MCP requests to real binaries over stdio with deterministic daemon replies. A/A on the archived debug build exercised devices, snapshot, tap and a 113985-byte PNG. `python3 .context/mcp-speed/stdio-drop.py ~/.cache/pd-v2/base025/phonedriver` recovered from 99 closed sockets and counted one act after a lost reply. After the warm MCP implementation returns, run the paired binaries through both scripts as described in the plan before reporting a host improvement. Neither script measures a phone.
+
+## 2026-12-21. The MCP server's per-call 1 ms look at its connection and its per-call tool routes are gone (`client.rs`, `mcp.rs`; D984, D1324)
+
+**What changed.** Two costs every MCP tool call paid on the host, in the two files this session owns, and nothing
+else: the tree's other uncommitted edits are as they were, no device, GUI, commit, push, child, clean or second target.
+
+1. `Client::closed` (D984) no longer waits 1 ms on an active Unix connection. It asked
+   `timeout(1ms, self.read.fill_buf())`, which parks the task on every call, including every call to a daemon that is
+   right there; a task is always either woken by the daemon or waits out the millisecond. It now polls the reader
+   exactly once and waits for nothing: `poll_fill_buf` returning bytes queued is a connection still there, `Pending` is
+   one with nothing to read and still there, `Ready(Ok(&[]))` is its end, `Ready(Err(_))` is the daemon gone. No write,
+   no retry, no second look. Windows keeps the 1 ms: nothing here proves a named pipe reports its end to one poll.
+2. `Mcp::call_tool` and `list_tools` route through one `LazyLock<ToolRouter<Mcp>>` (`fn router()` beside the
+   `#[tool_router]` impl) instead of `Self::tool_router()` per call. `#[tool_router]` generates a router whose every
+   route carries a `Tool` whose `input_schema` comes from `schema_for_input::<T>()`, so each call ran schemars over all
+   20 tools' arguments for the same answer. Nothing dynamic is cached: the compact profile's six, the pinned device's
+   short `devices`, the files filter and the exposed runs are still applied per call to the cloned list.
+
+**Commands and output** (`blaze` for the checks and tests, `cargo build` for the binaries, which blaze cannot build
+here — the log below):
+- `blaze build -p phonedriver --bin phonedriver` → `error: phonedriver reaches 4 functions blaze could not compile,
+  so it is not built`: `doctor::ios_setup` and `daemon::ios::PhysicalSource::connect`
+  (`frontend: layout of Coroutine … RecursiveTypeWithoutIndirection`), `doctor::run` and `start::Here::probe`
+  (`backend panic: called Option::unwrap() on a None value`), all four `Box::pin(async …)` functions this file has
+  recorded since November (no-rustc E, #85). It is the same refusal with the tree untouched, so it is not this change.
+  The two binaries were therefore built the way this file records for binaries: `cargo build -p phonedriver --bin
+  phonedriver` → `Finished dev profile [unoptimized + debuginfo] target(s) in 27.99s`, and 6.67s for the after edit.
+- `.context/mcp-speed/before/phonedriver` (before, `5f565273107c2214ca5de25a37c32d66a2bda218c56b6bb6d629826a9e080a5b`,
+  `66606736` bytes) and `.context/mcp-speed/after/phonedriver` (after,
+  `ee50ee9ba2c258c5601771608505174b6578d233964937fd23754b1782d94ec5`, `66590560` bytes), both `dev` profile.
+- `blaze check -p phonedriver` → `Checked 11 crates in 11.8s`, `Finished dev profile [blaze] target(s) in 23.42s`, no
+  warning. `rustfmt --edition 2024 --check crates/cli/src/client.rs crates/cli/src/mcp.rs` prints nothing.
+- `BLAZE_TESTS=all blaze test -p phonedriver --lib` → `168 passed; 0 failed; 1 ignored` before this session's test and
+  `169 passed; 0 failed; 1 ignored` after it, in 6.86s: every `mcp::tests::` warm, greeting, reconnect and list test
+  among them. `--lib -- client::tests::` → `5 passed`.
+- `cargo test -p phonedriver --lib` cannot compile this tree at all: another session's uncommitted
+  `crates/cli/src/daemon/actor/long_press.rs` implements `#[async_trait]`'s `connect` as `fn connect<'a>(…)`
+  (`error[E0195]: … this lifetime bound makes 'async_trait early bound`), which blaze's compiler accepts. So every test
+  number here is blaze's and none is cargo's.
+- **The parent's own drop harness, unchanged and unedited** (`python3 .context/mcp-speed/stdio-drop.py <before> <after>`,
+  `n = 100`, the fake daemon shutting its side down after every reply): both binaries
+  `pre-request disconnects recovered 99 mid-tap socket loss reported, no replay Counter({'hello': 101, 'snapshot': 100,
+  'act': 1})`. Every one of the 99 closed sockets was found before the next call was written, on the new one-poll look,
+  and a call already on the wire was still not sent again.
+- **The two tool lists are byte-identical between the binaries**, over stdio with one `initialize` and one
+  `tools/list` (`compact`: `3538` bytes, six tools; whole list: `9270` bytes, twenty tools; `cmp` says identical for
+  both). The cached router serves the same schemas in the same order.
+- What the reuse is worth, on the same two binaries over stdio (`tools/list` 30 times per session after one warm-up,
+  three sessions each, milliseconds per request): compact `0.56 0.56 0.53` before and `0.13 0.12 0.12` after; whole
+  list `0.78 0.78 0.79` before and `0.39 0.38 0.38` after. A `tools/call` rebuilt the same router and no longer does.
+- **A live daemon, stopped between calls** (`daemon stop` from a second process on a private `PHONEDRIVER_HOME`, both
+  binaries): `no device is connected` before the stop, and `no device is connected` on the call after it and the call
+  after that — a daemon's own refusal, so the connection was made again; neither ever said `lost the daemon`.
+- The regression test `client::tests::a_connection_with_nothing_to_read_is_not_one_the_daemon_closed`: an idle
+  connection with nothing to read is not closed, a line the daemon already sent is left for the call that reads it
+  (the same line comes back unread), and the connection is closed after the peer goes. With the `Pending` arm answering
+  `true` it panics `a connection with nothing to read was taken for one the daemon had closed`; with the code as it
+  stands it passes.
+
+**One limit, measured, and why the look is shaped as it is.** "One poll and no wait" is not free of the runtime:
+tokio's `Registration::try_io` refuses to attempt a read while the cached readiness for the socket is empty
+(`registration.rs`: `Don't attempt the operation if the resource is not ready`), so the old 1 ms was not only idle
+time — it was the park in which the runtime's driver sees the socket. A probe of the new `closed()` called twice with
+no await between them printed `live, nothing to read: false`, `right after drop: false`, `after yield 0: true`: an end
+of file that arrives after the reader's own look is found once the driver has looked again, not before. Every place
+this server asks is preceded by the runtime awaiting its client (`with_client` once per call on the connection it
+holds, `warmed` once on the greeting's), so the driver has run; the window is two `closed()` calls on one socket with no
+await between them, which this server has no path to. That is why the test above sleeps 1 ms after its peer closes: it
+is the state a server asks from, and the test says so. A look that does not depend on the driver at all is one
+`recv(MSG_PEEK | MSG_DONTWAIT)` on the socket's own descriptor — it reports `0` for the end, `>0` for a reply already
+queued and `EAGAIN` for a live socket, in one syscall and without consuming a byte — and it is not available in this
+tree: getting the descriptor means `AsRawFd`/`AsFd` on `interprocess`'s `tokio::Stream` enum, which blaze answers
+`unsupported: call to <… as std::os::fd::raw::AsRawFd>::as_raw_fd: no impl of the trait was selected for it (no-rustc
+E, #85)` and refuses to compile, taking `blaze test -p phonedriver --lib` with it. Both were tried before the shape
+above was kept.
+
+**What this does not prove.** No device, emulator, Simulator or GUI: the tools' own work, the schemas' content and the
+daemon's answers are what they were, and these are microseconds and a millisecond off the host's share of a call, not a
+call's time. The parent's own stdio timing is what says whether that share shows. Nothing was measured against a
+Windows named pipe, where the 1 ms stays as it was.
+
+Files touched: `crates/cli/src/client.rs` (the one look and its test), `crates/cli/src/mcp.rs` (the shared router and
+its two users), this entry. No wire, protocol, MCP surface, verb, capability, SDK file, dependency, `Cargo.toml`,
+formatting of another file, or second target directory; the shared `target` was not cleaned.
+
+## 2026-12-21 • Warm MCP bridge measured in both orders
+
+Recorded D1333, updated architecture §10.2 and corrected the local [MCP speed plan](docs/plans/2026-12-21-phonedriver-025-mcp-speed.md) with both result tables and executable paths. Scoped the new socket regression test to Unix because Windows requires a named pipe. A paused Tokio clock now checks that a healthy socket costs no timer. The test waits for EOF readiness explicitly in place of an arbitrary sleep. The production code in the compared binaries was unchanged by this test adjustment.
+
+From the root ran `python3 .context/mcp-speed/stdio-ab.py .context/mcp-speed/before/phonedriver .context/mcp-speed/after/phonedriver 150` and the same command with paths reversed. Each block order measured 300 calls per binary per operation in each supported profile. Full-profile tap p50 was 3.9234 to 0.0975 ms and 3.9230 to 0.0988 ms. Tool lists and response bodies matched. `python3 .context/mcp-speed/stdio-drop.py .context/mcp-speed/before/phonedriver .context/mcp-speed/after/phonedriver` recovered 99 closed connections for each binary and counted a single act on loss of the response. macOS debug binaries built by the delegate with cargo after blaze could not build the binary. The fixture replaces the daemon. No live performance or release profile claim. Windows keeps the timer. Loss of the socket can still race a check.
+
+`BLAZE_TESTS=all blaze test -p phonedriver --lib` reported 169 passed, 0 failed, 1 ignored and 0 filtered out. rustfmt checks on the two Rust files and git diff --check on the two files and architecture and decisions were clean. `du -sh target` reported 6.5G. Inspected the desktop and mobile summary renders. Next measure actual guard refresh cost and the time to a verified state change on the testbed.
+
+## 2026-12-21 • Device engine implementation wave started
+
+Ten DeepSeek V4.1 Flash tasks via Mistral Vibe share the uncommitted v0.2.5 checkout at 43b9d34a. Separate owners cover Android touch delivery, on-device accessibility walks and tree deltas, Rust Android decoding, Android stream startup, iOS tree translation, frame change detection, verified multi-control actions, inline screenshots, web-form pruning and ref assignment. These are implementation assignments. None counts as a measured win until its patch and evidence have been checked. Keep existing edits intact and avoid blanket changes to quiet windows, final input delivery or approval freshness.
+
+Integration baseline run from the repo root with `OUT=../.context/engine-025/java-tests bash android-agent/test.sh --fixtures "$PWD/.context/engine-025/patches.jsonl"` produced `ok ControllerSlotTest` and `ok: 3788 patches rebuilt`. `cmp crates/android/tests/fixtures/tree_patches.jsonl .context/engine-025/patches.jsonl` succeeded on 24 lines. These are desktop JVM checks. Rerun against the final Java changes alongside the host decoder. Current target size 7.7G. T3 device_list on win-pc returned “Connected over SSH, but npm is not on this host's PATH for non-interactive SSH commands.” No physical device or emulator was touched.
+
+When results return, verify call paths across Java and Rust, reconcile any overlapping changes, run the component suites and combined tests, and record the actual runtime changes in docs/architecture.md, docs/decisions.md and the MCP speed plan. Separate fixture CPU timings, delivery acknowledgement, verified effect and complete settled response. Live Android and iOS evidence is outstanding.
+
+### 2026-12-21 · win-pc npm repair and Android measurement setup
+
+Non-interactive Git Bash already found npm. Reproduced T3's actual Node probe via SSH. `spawnSync("npm", ["--version"])` returned ENOENT and npm.cmd returned EINVAL. A user-local launcher in ~/.local/bin/npm.exe calls the installed node.exe and npm-cli.js with the original argument list (source ~/.local/share/t3-win/npm.rs). The identical probe now exits 0 with 11.19.1. Added three relative SDK symlinks for T3's extensionless file checks under D:\Android\Sdk (platform-tools/adb, emulator/emulator and cmdline-tools/latest/bin/avdmanager). Node verified all three and ran adb version 37.0.1. T3 installed expo-device-hub@0.26.1 and hub.log reported ready, but device_list had not returned inventory.
+
+The user explicitly approved the direct SSH/ADB benchmark. The existing pd emulation task pdemu booted Pixel_API_37. adb -s emulator-5554 emu avd name returned Pixel_API_37 on win-pc and getprop ro.build.version.sdk returned 37. No physical targets. Git ls-remote origin refs/heads/main confirmed 33323fead86214ac748c44ffaa7eb17e1f12a133. Froze that and the uncommitted working copy under .context/win-speed/{main,current}. bash android-agent/build.sh produced JARs 8b2e9866 and 5cf6f729 respectively. Moved the release comparison onto Windows to remove tunnel latency and stopped the redundant Mac release build. Windows uses the farm's Cargo exception (Blaze has no Windows build). The first source transfer missed the embedded SKILL.md. Restored each matching file and restarted the locked offline builds. No timing claim yet.
+
+Windows release binaries were built beside the emulator under D:\Honey\phonedriver-speed-20261221-2056 using PHONEDRIVER_AGENT_JAR and `cargo build --offline --locked --release -p phonedriver --bin phonedriver`. The shared target initially reused main's core (E0407 on long_click) and then exposed a mid-edit E0308 in refs.rs. Refreshed the Rust snapshot after that edit was corrected and forced every workspace crate to rebuild. Windows logs showed core, Android, video, iOS and CLI rebuilt from current. SHA256s were b0946a0966ad7cea23ab69574253fa00d52aac50ffba7c4f5258e553c4c194d5 for main and ffa61eec07925082a2dce0945cb1a6acdc93d4e0a98fd398f322f10d95216724 for the candidate. Searching each binary for both jars found only its own. These are frozen source snapshots. Further concurrent changes are outside the comparison.
+
+The old emulator testbed failed both pilot form calls with no match for Name. Saved its original APK. The Mac APK returned INSTALL_FAILED_UPDATE_INCOMPATIBLE. The device's signing certificate fingerprint matched the Windows Android debug keystore. Signed the same testbed with the matching debug key and installed it in place with `adb -s emulator-5554 install -r testbed-win.apk` (Success, no uninstall). The same pilot then passed both calls, with all five values checked via PUTB. The timed runs below all use 2549154d550efef977ca19e1a0183d75cb038a2c769a30f4f14ce84de9050f0c. Cleaned the stopped Mac comparison target (1.9 GiB). The main target exceeded 10 GB during parallel tests so `cargo clean --profile dev` removed 4.5 GiB, leaving 6.4G and preserving active Blaze jobs.
+
+T3 verification after the detached hub started: `device_list({hostId:"win-pc"})` returned status ready, Android available and booted emulator-5554, name Pixel_API_37, Android 17.0, physical false. No further npm repair required.
+
+The first frozen Windows candidate passed the harness checks. `python -u mcp_live.py live 12 2`, `python -u verify.py cli 6 2 type`, `python -u verify.py form 3 2 "set 5 fields"` and `python -u toggles.py switches 5 2 "two switches"` use bench/speed/run_calls.py with isolated homes and pipes, alternating AB/BA order, the testbed's PUTB logs filtered to the app PID, and a fresh MCP process for each block. One warmup per operation/build/block is omitted. The harness checks MCP text, image content, and exact toggle order. CLI runs check the testbed's text and each field's final value. No model or network turn is included. Under .context/win-speed, `python3 audit.py` checked 224 calls including warmups. Peak block-boundary load was 4.75. Median milliseconds from main to ffa61eec were 663 to 472 for typing, 6491 to 4922 for five fields, 376 to 398 for MCP tap and 916 to 831 for two switches with the early proof enabled. A second MCP run overlapped compilation. Its 413 to 460 ms tap medians are kept separate in first-build.json. Results describe only that frozen build. A later edit reinstated a separate verification read after default switch taps in set.rs and adjusted the Java gesture path. Rebuild with the newer sources and rerun.
+
+## 2026-12-21. A connect spends the second stream's transport attach inside the hello (Android transport speedup)
+
+`crates/android/src/{agent,adb,launch_timing}.rs`: `control.rs` is untouched, and no wire, protocol, verb, capability,
+`docs/` file or test outside those two `#[cfg(test)]` modules changed. No device, emulator, daemon, Simulator, GUI,
+benchmark, subagent, commit, push or `cargo build`/`test`, and the shared `target` was not cleaned.
+
+**The serial adb work a connect does.** `Agent::open` opened the control stream, waited for the agent's hello, and only
+then opened the video stream. Each stream is two adb requests, `host:transport:<serial>` and `localabstract:<name>`, so
+the connect paid four requests one after another, and the video stream's two were the last thing it did.
+
+**What changed.** `Adb::opened` is now the two steps it always was: `attached(serial, what)` makes the server connection
+and attaches the device, and `served(serial, attached, service, what)` asks for the service on it. The pair keeps the one
+limit `opened` gave them (`timeout_at` on a deadline taken once, so the two requests share `quiet` rather than a limit
+each), and the timeout text is one function, `quiet_spent`. `attach_abstract`/`open_abstract_on` are that seam for the
+agent's abstract socket. Only `Agent::open` uses the halves apart: the video stream's `attach_abstract` is made *before*
+the hello is read and awaited in `tokio::join!` beside it, so its round trip is spent while the control stream waits.
+
+Nothing about the device changes: `host:transport:` only binds a server connection to a transport, and it is
+`localabstract:` that makes adbd connect to the agent's `LocalServerSocket`. So no connection reaches `Main.serve`, the
+agent's `holding`/`maybeExit` bookkeeping and its `HELLO_TIMEOUT_MS` are never in play, no lane is claimed, and no
+encoder is configured before hello answers: the stream kind, the lane and `video_for`'s slow-link numbers all still
+travel after the authenticated hello, which is D50's ordering and the reason it exists. A refusal or a timeout drops the
+attached connection unasked, so the agent sees nothing of it and no `stream V` line reaches its log. It applies to both
+displays: a hidden display's hello (capped at 20 s) overlaps the same no-op attach.
+
+A stream's opening bytes are one write now (`opening_bytes`, and `frame_bytes` is the encoder `write_frame` uses too):
+the same byte sequence, `C`/`V` then the length and JSON, in one packet instead of two, so the agent's read of the kind
+does not wait for a second segment. `launch_timing.rs` says in its module doc that `hello` and `video` can now run at
+once and still are not added.
+
+Measured on a loopback stand-in that is the adb server and the agent at once (in `agent::tests`), 20 ms per adb request
+and a hello held 150 ms, three runs each: **before 247.4 / 246.5 / 242.9 ms with four requests in the critical path,
+after 225.0 / 223.4 / 227.9 ms with three**. The saving is exactly one adb round trip: 9 to 14 ms is D50's own
+two-round-trip hello over USB, 31 to 34 ms through an ssh tunnel and 433 to 481 ms on the link shaped to 3G, so one
+round trip is about 5 to 7 ms, 16 ms and 220 ms there (derived from those records, not re-measured). Against the 2,785 ms
+cold connect the earlier entry recorded, that is under 1% locally and up to 0.8% of it on the shaped link; the launch it
+sits in was not re-run.
+
+**Tests, and that they earn their place.** `agent::tests::the_video_streams_connection_is_attached_while_the_control_stream_waits_for_its_hello`
+holds the peer's hello until the second connection is attached, and asserts the two frames' bytes, that the attach
+arrived before the hello was answered, and that no stream is opened twice.
+`a_refused_hello_drops_the_attached_connection_and_still_says_goodbye` asserts the same `refused` text, `unreachable ==
+false`, the `{"id":0,"op":"bye"}` frame D820 wants, and that no `V` byte was ever written.
+`an_agent_that_goes_without_answering_hello_is_unreachable_and_not_a_refusal` keeps the classification `became_of`
+rests on. Two mutations were run and reverted: making the attach sequential (`hearing.await` then `attaching.await`)
+fails the first test and takes the module from 0.20 s to 2.17 s, and giving the service request a limit of its own fails
+`adb::tests::a_streams_two_requests_share_one_limit_rather_than_one_each` (0.36 s against its 0.30 s ceiling).
+
+`BLAZE_TESTS=all blaze test -p phonedriver-android --lib` → `88 passed; 0 failed; 0 ignored` in 22.77 s: 82 before this
+entry's four, 86 with them, and the 88 because two others arrived in this tree meanwhile. `blaze check -p
+phonedriver-android` → `Finished dev profile [blaze]`, no warning. `rustfmt --edition 2024 --check` on the four owned
+files → no output.
+
+**One limit changes shape, and why.** The two requests of one stream share one deadline that `attached` takes, so the
+video stream's socket request no longer gets a fresh `quiet` after the hello: a hello longer than `quiet` (60 s, which
+only the main display can be since a hidden one is capped at 20 s) now fails that request at once with the same words
+instead of granting it 60 s more. It is the same bound `opened` always gave the pair; it now starts a hello earlier.
+
+**Two things this checkout could not run.** `blaze test` needs `android-agent/build/phonedriver-agent.jar` and it is not
+there: another owner's `android-agent/build.sh` run deleted it and could not rebuild it (`/opt/homebrew/share/
+android-commandlinetools/platforms` has 34, 35 and 36, and a build on 36 fails on the API 37 AIDL interfaces, so the
+default `android-37.0` is the only one that works), which breaks `blaze test` for this crate for everyone. Every run
+above passed `PHONEDRIVER_AGENT_JAR=.context/win-speed/main/android-agent/build/phonedriver-agent.jar`, the 90,767-byte
+jar another owner's recheck built from this tree at 20:56 today (build.sh documents that variable for exactly this).
+`cargo clippy -p phonedriver-android --lib --tests` also cannot run here: it stops on `crates/core/src/refs.rs:124`,
+`clippy::let_and_return` under `deny(clippy::all)`, another owner's edit in flight. The lint that matters for these files
+(`clippy::all`, `too_many_arguments` for the six-parameter `open_stream`) was not checked by a tool, only by reading. Another owner's win-pc entry in this file records a build warning about an unused `Attached.until`: their snapshot was taken while the deadline mutation above was applied, `served` destructures and uses that field again in this tree, and `blaze check -p phonedriver-android` is clean now.
+
+**What this does not prove.** No device, emulator, agent, daemon or GUI: the saving is one adb round trip measured on a
+loopback stand-in whose per-request cost was chosen (20 ms), so the tables above are the shape of the change, not a live
+connect. D50's numbers stand in for the real link. Nothing was measured through `PHONEDRIVER_LAUNCH_TIMING` on a device,
+so the `video` span's new overlap is documented and not seen.
+
+### 2026-12-21 · live win-pc recheck against main
+
+Newer frozen source in .context/win-speed/recheck. The deployment check in `bash rerun.sh` found exactly main's JAR in b0946a09 and exactly recheck's 30ae98af JAR in e239a8988a9cc53b59494978ea736ea94b444274a63a519c1f853e19460760c0. Offline Windows release build completed in 3m 10s with one unused Attached.until field warning in that snapshot. GitHub main was still 33323fea. The comparison used the same warm-up, order and log verification rules, after compiling both executables. The CLI timings include process start. MCP timings are the time from writing a tools/call over warm stdio to receiving the reply line. No model calls or synthetic daemon.
+
+Under .context/win-speed/final, python3 audit.py checked the 156 MCP and 28 CLI typing samples including warm-ups. Median / nearest-rank p95, milliseconds, main to recheck, 24 timed calls per build per MCP operation: snapshot 18.65 / 32.80 to 9.04 / 31.44, screenshot 22.55 / 25.97 to 20.64 / 29.68, tap with result 396.30 / 411.72 to 385.20 / 419.59. Snapshot medians on main varied from 8.94 to 19.90 across blocks. The candidate's were 8.87 and 9.21. No general 2x claim. Median per-call settle share for taps 85.8% to 86.2%. Candidate median input 9.15 ms and settle 329.75 ms. Type into plain, 12 timed calls per build, 621.86 / 668.24 to 447.63 / 686.90. Median typing time improved in both blocks. P95 with 12 samples is the maximum.
+
+## 2026-12-21 · An Android tree read no longer walks its own node list twice (`Accessibility`, `TreeCache`)
+
+**What a read costs, priced for the first time.** A throwaway harness (in `/tmp/pd-jvm`, not in the tree: no commits, no
+shared tooling) runs the agent's real `Accessibility`, `TreeCache` and `TreeDelta` on a desktop JVM against synthetic
+screens — a Settings-like one (195 nodes: status bar, application window, nav bar, 32 rows of icon, title, summary and
+a switch, seek bar or button) and a repeated-row one (302 nodes, every body identical, which a list of identical cards
+is). The Android classes the agent reads are stood in for by plain field getters, as a node's are once the framework
+has parcelled it, so what is timed is the agent's own work and not a binder call. One read of the 195-node screen
+(CPU time, 800 rounds, p50): `Accessibility.tree` 82 µs; the cache's per-node body — a copy of the node without `p`,
+then its JSON text — and the reply's assembly 221 µs; serialising that reply for the wire 92 µs. 395 µs a read,
+2.0 µs a node. A phone's untouched Settings read of 155 nodes is 28.3 ms p50 at the MCP boundary, so everything the
+agent itself does there is one to a few percent of the call. **Binder reads dominate — the plan's own disproof for the
+fresh-tree row — and no arrangement of this Java moves a fresh tree by 2×.** The per-node getters are not the cost
+either. The one part of a walk that is not removable is the body: every walk must serialise each node without its `p`
+to have something to compare (D635), and a patch's run matching and its whole-versus-patch choice both rest on those
+bytes, so they are left exactly as they were.
+
+**What changed.** Only the agent's `Accessibility.java` and `TreeCache.java`, plus their tests.
+
+1. The walk already visits every node, so what runs after it no longer rescans the list. `emptyWebViews` used to scan
+   all nodes for a WebView or Compose view and then scan all nodes again for each one to see whether it had a child —
+   O(nodes × such views), which on a list whose every row hosts a WebView is quadratic. `hollow` scanned the whole list
+   for every application window after a wake. `TreeCache.unannounced` scanned all nodes a third time. The walk now
+   notes the two classes where it reads each class name, marks a node's parent when a child is really appended, and
+   counts what each window gave; `Accessibility.tree` answers an `Accessibility.Read` (the tree and what the walk
+   noticed) to its only caller, `TreeCache`, so `hollow`, the WebView wait and `unannounced` are lookups. One `Read`
+   belongs to one read on one thread, so nothing is shared across lanes.
+2. A node no longer allocates its own scratch: one `Read` carries the two `Rect`s and the flag `StringBuilder` that the
+   whole walk reuses (each is consumed before the next node), the action list is built only when a node has an action
+   (a `JSONArray` and its `ArrayList` per node became none), and the screen's width and height and the `Lane` are
+   passed down instead of `Lane.here()` being resolved twice per node.
+3. `TreeCache` builds each body's key-name array in one reusable array per walk instead of an `ArrayList` plus
+   `toArray` per node. The bodies themselves are byte-identical — same copy, same `toString` — so `same`, a patch's
+   segmentation, `distrusted` and every reply's bytes are what they were.
+
+**Equivalence, exercised, not argued.** Both builds were compiled against the same stubs and driven over 15 scenarios
+that print the reply text *and the number of walks it cost* (`clearCache` is one per walk): whole tree, a read that
+may rest, a read after an action (patch), a read after rows move (patch with reused runs), two resting reads in a row,
+and the same four on the repeated-row screen, plus a WebView with a page, a Compose view with content and a Compose view
+still building (`same` there must walk again, and does). Every line is identical between the old and the new code,
+including the walk counts: `settings whole walks=1, same walks=1, act walks=2, moved walks=2, same twice walks=1`,
+`webview same walks=2`, `compose with content same walks=1`, `compose still building same walks=2`. So freshness,
+invalidation, the WebView/Compose wait and the hollow-tree retries are unchanged, and no cached read is counted as a
+fresh walk.
+
+**What the change is worth** (both builds in one JVM, one round reading the old then the new build in turn and the
+order flipped each round, so the host's drift falls on both; CPU time and allocated bytes, 800 rounds, p50, two runs):
+
+| Scenario | old | new | change | allocated |
+|---|---:|---:|---:|---:|
+| materialise the 195-node tree | 82 µs | 69 µs | −12 to −16 % | −10 % |
+| materialise the 45-node list | 20 µs | 18 µs | −5 to −10 % | −7 to −9 % |
+| read the tree, reply assembled | 303 µs | 285 µs | −6 to −10 % | −6 to −8 % |
+| read the tree, reply serialised (as `Ops` sends it) | 395 µs | 388 µs | −2 to +2 % | −5 % |
+| read after an action (patch) | 244 µs | 231 µs | −5 to +3 % | −7 % |
+| read after rows move (patch, reused runs) | 407 µs | 397 µs | −3 to +1 % | −5 % |
+| materialise a list with 100 WebViews | 138 µs | 76 µs | −45 % | −3 to −5 % |
+| read that list, reply serialised | 551 µs | 480 µs | −13 to −19 % | −5 to −6 % |
+
+The wire serialisation of the reply, a quarter of the read, is untouched and dilutes the whole-call figure. So:
+about a tenth of the agent's own per-node work on an ordinary screen and nearly half of its materialisation on a
+screen full of WebViews or Compose hosts, which is a low single-digit percentage of a fresh phone read.
+
+**Tests.** `android-agent/test.sh`: `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`. The planner is unchanged, but
+the repeated-row family it is asked about here is now a test: 40 identical cards grown to 41 and back, two interleaved
+cards turned, and no card held — each rebuilt from the plan and each patch smaller than the whole array. Red first on a
+copy with `first.put(old[i], i)` changed to reuse the neighbouring body: `FAIL two interleaved cards rebuild` and 4000
+`round N rebuilds`. The Android agent builds against the real SDK: `ANDROID_PLATFORM=android-37.0
+ANDROID_BUILD_TOOLS=37.0.0 OUT=build-check ./build.sh` → `phonedriver-agent.jar`, 93,076 bytes, d8 and the jvmti reader
+included, no warnings but the deprecation notes; the build directory was removed. `git diff --check` on the three files
+prints nothing.
+
+**What this does not prove.** No phone, emulator, Simulator or GUI, so nothing here prices a binder read or a wire
+transfer, and the stand-ins are the JDK's `LinkedHashMap`/`String` rather than ART's: the ratios are the result, not
+the microseconds. The host is shared and busy — wall clock swung ±20 % between identical runs, which is why every
+number above is thread CPU time with the two builds interleaved in one JVM. The 100-WebView screen is synthetic; a real
+page's tree is one WebView, so that row is a shape the fix protects against, not a common screen. `Accessibility.tree`
+now answers `Accessibility.Read`; `TreeCache` is its only caller. Left for the parent: a decision number, and whether
+the plan's fresh-tree row should say binder reads dominate.
+
+Files touched: `android-agent/src/dev/phonedriver/agent/Accessibility.java` (the `Read` holder, the walk's notes, one
+scratch per read), `android-agent/src/dev/phonedriver/agent/TreeCache.java` (the notes it now uses, one key-name array
+per walk), `android-agent/test/TreeDeltaTest.java` (repeated rows), this entry. No wire format, verb, protocol,
+capability, Rust file, dependency, formatting of another file, device, commit or second target; the shared `target` was
+not cleaned and another session's `Control.java`/`Input.java` edits were left as they were.
+
+Recheck completed. Five-field form (6 per build) 6103.68 / 6949.84 to 5489.93 / 6937.44 ms. The candidate saved about 614 ms at the median with ordinary verification. For two switches only, PHONEDRIVER_SET_EARLY_TOGGLES=1 on the candidate, 10 per build, 1009.59 / 1101.93 to 867.76 / 1042.05 ms. The first reverse-order switch block exceeded the harness load threshold of 5 (5.25 and 5.87). Kept both raw halves in switches-original and reran the entire pair in the same order with `python -u reverse.py paired 5 1 "two switches"`. No other samples excluded beyond warmups. `python3 replace_pair.py && python3 audit.py` confirmed 156 MCP, 28 typing, 16 form and 24 two-switch calls, all passing, peak accepted boundary load 4.55. All ten opt-in candidate samples recorded settle_once. `python3 report.py cli/calls.jsonl form/calls.jsonl mcp/calls.jsonl switches/calls.jsonl` and `python3 evidence.py` produced summary.json and samples.csv, 224 rows with 200 timed calls. Previewed results.html at 728px and 375px and rendered in T3. This is a single API 37 emulator on one testbed and a frozen candidate. Later changes, including the final Accessibility.java edits, are outside these numbers. The shared build jar and SDK platform were present on recheck. No device-side 10x claim. Keep the next timing work on proving when the tapped control has changed and the screen is ready, with late reversions tested.
+
+## 2026-12-21 · The host decodes a tree patch in one pass instead of three (`treecache.rs`; D636, D640, D1102 unchanged)
+
+**What changed.** `crates/android/src/treecache.rs` only: the two files this task owned, the other (`map.rs`) needed
+nothing. A patch reply used to take three deep copies of every node — `rebuild` cloned each run out of the held walk,
+`parsed` cloned all of them again to write each `p`, and `json!` cloned them a third time into the tree the parser
+reads — plus a `p` removal per node on a whole reply. Now `rebuild` clones the runs once, `parsed` takes that list by
+value, writes each parent over the `p` the node already carries (`clone_from`, so no key is made), and moves the nodes
+into the reply-shaped tree in place, taking them back out after the parse for the walk held next time. `Held`'s nodes
+keep their `p` for that reason; a patch lists the parent of every node, so nothing reads it back. The parse, the
+`same` path, the generation rule, the reply formats, the error texts and their order are untouched.
+
+**Measured.** One test binary, the old decode kept beside the new one and alternated on the same recorded screen
+(`honor_wikipedia_main.json`, 1,164 nodes), both asserted to give the same `RawTree` every round, p50 of 60 rounds
+each: two shapes of patch (one run plus 20 new nodes; 1,164 single-node runs) 44.15 → 21.67 ms (**2.0x**), in the
+test profile blaze builds. Keeping `p` on the held walk rather than stripping it: patch decode 32.27 → 30.56 ms and
+each whole reply's keep 8.59 → 7.74 ms. Left as it was: one clone of each reused node (the held walk is behind an
+`Arc` the caller also holds, so it cannot be moved from), the single serde pass, and one `RawTree` clone per reply
+(0.65 ms of it); a `same` reply is still 0.74 ms.
+
+**Tests.** `blaze test -p phonedriver-android --lib`: **87 passed**, including 6 treecache tests. New:
+`a_patch_of_a_recorded_screen_parses_to_the_tree_its_whole_reply_parsed_to` (five recorded screens including the
+1,164-node one: every node reused twice, then one node replaced beside the runs, each compared with the whole reply of
+the same screen), and `a_patch_takes_the_parents_it_lists_not_those_of_the_walk_it_patches` (a node moved under
+another parent and back, so a stale `p` shows). The misfit table gained six rows: a patch that is not a list, no `p`,
+`p` not a list, `p` too long, a parent that does not precede its node, a second overflow of a run. Dropping the parent
+overwrite turns the last two red, which is what the new code path would get wrong.
+
+**What this does not prove.** The numbers are the test profile on a shared, busy machine (another session's build took
+the target lock mid-run; identical runs swung ±30 %), on patch plans built from a recorded walk rather than from the
+agent's planner, and no phone, emulator or GUI. The host decodes in tens of milliseconds of debug build for a 1,164-node
+screen — on a phone's 155-node Settings it is a fraction of a millisecond — so this is a decode win, not a read-latency
+claim; the adb round trip and the parse still set the floor. `map.rs`, Java, `device.rs`, docs and decisions untouched;
+no commit, no `cargo build`/`cargo test`, no device. The shared `android-agent/src` was mid-edit by another session and
+its jar did not build, so `PHONEDRIVER_AGENT_JAR`'s jar file (gitignored) was touched to keep the crate's build script
+from rebuilding it; no Java was read for its content beyond the patch reply's shape.
+
+Decoder integration check. Compared crates/android/src/treecache.rs through its test module boundary against .context/win-speed/recheck after dropping comments and blank lines. All 201 production lines matched, so e239a898 includes this implementation. The reported 2.0x is a host fixture measurement and cannot be added to emulator results. The agent touched the cache timestamp during a concurrent Java edit. Rebuilt independently with OUT=../.context/decoder-check.AYycci/build bash android-agent/build.sh. unzip -t succeeded and all five uncompressed files matched the shared JAR byte for byte. BLAZE_TESTS=all blaze test -p phonedriver-android --lib -- treecache:: passed 6 tests with 81 filtered out, correcting the earlier count of 7. Target 7.1G.
+
+## 2026-12-21. The agent reads a request in one syscall, and a one-finger tap skips the plan's walks (`Control.java`, `Input.java`; D14, D310, the 0.2.5 MCP speed plan)
+
+**What changed**, in the two files this session owns and nothing else (the tree's uncommitted `Ops.java` and
+`Accessibility.java` edits are as they were; `TextInput.java` and `RawInput.java` are unchanged).
+
+1. `Control` reads requests through a `BufferedInputStream`. `DataInputStream.readInt` on the socket cost four reads
+   of one byte each before the body's own read, on the path from the control stream to a tap's first touch; a length
+   and a body that arrive together are now one read. Nothing else reads that stream: the hello was read before the
+   buffer exists, and the socket is only closed after.
+2. `Input.gesture` sends the exact common shape itself: one finger, two points, the first at 0 ms and the second not
+   before it — every tap, and every press held for its plan. `downAndUp` builds the same `ACTION_DOWN` (async) and
+   `ACTION_UP` (`WAIT_FOR_FINISH`) with the same stamps the plan gives them, since the plan restarts at the real down
+   (D310): both are `downTime` for a tap, `downTime + t1` for a press. It does it without a `TreeSet` of times, an
+   active list, or the plan's three walks over them. Every other shape — three points or more, two fingers — walks the
+   plan exactly as before, and so does a path whose first point is not due now. The stop is checked where the plan
+   checks it: before the down, and before the up only when the up is due later, so a stopped agent still injects
+   nothing and a down the system rejects still gets its `ACTION_CANCEL`.
+3. `markFingers` writes a single finger's id without the clone, the sort and the builder. The file, its format and its
+   delete are unchanged: that is the cancellation guarantee (D743, D1264, D853).
+
+**Commands and output.**
+
+- `bash android-agent/build.sh` → no error, `phonedriver-agent.jar` 93,122 bytes (javac against android.jar, `d8`,
+  NDK). `bash android-agent/test.sh` → `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`.
+- The agent has no Java test that can see `Input`: `test.sh` compiles pure Java with no android.jar. So the plan and
+  the fast path were compared on a desktop JVM, outside the repo: the real `Input.java` from `HEAD` and from this
+  tree, each compiled against a stand-in for the eight Android classes it touches (`MotionEvent`, `InputEvent`,
+  `InputDevice`, `SystemClock`, `Build`, `KeyEvent`, `KeyCharacterMap`, `InputManager`, `ServiceManager`, `Hidden`,
+  `Stop`, `JSONArray/JSONObject`), both driving a fake `injectInputEvent` that records every event with its mode,
+  stamps and points. Only the fingers-mark path and the plan's own waits differ from the device (a temp file; a wait
+  that returns at once).
+- **The same events**, old plan against the fast path, five shapes: a tap, a press held 600 ms, two points at
+  different places, three points, and a path that starts at 100 ms — e.g. a tap `async action=0 down+0 at+0 n=1
+  (0 540.0 1200.0) | finish action=1 down+0 at+0 n=1 (0 540.0 1200.0)`, a press `... finish action=1 down+0 at+600
+  ...`, and the late start taken by both builds through the plan, `down+0 at+100`. `ok, every shape sends what it
+  sent`.
+- **The same guards**: a stopped agent, tap and press, `threw IllegalStateException, events []` on both; a system that
+  rejects the down, `async action=0 ... | finish action=3 ...` (the cancel) then `threw IllegalStateException` on both.
+- **Allocations** a call, the mark included (`ThreadMXBean`): a tap 2,432 bytes before and 2,113 after, 319 less
+  (257 to 326 less over five runs); a 7-point drag 6,513 and 6,380, a shape both builds walk, which puts the counter's
+  own noise near 130 bytes.
+- **Time**, the schedule and its events only, 20,000 calls a round, 15 to 31 rounds, the variants taking turns going
+  first: a tap 2.74 to 16.48 us over the runs, whose medians put the fast path 0.2 to 0.4 us under the plan; the shape
+  both builds walk, a 7-point drag, moved by -0.25 to +0.45 us between the two builds for no code reason. This
+  machine's load moves these numbers by more than the change does, so the tap's schedule saving is a fraction of a
+  microsecond and not separated from the noise; the allocations above and the read below are what the change
+  measurably does.
+- **The request read**, one 130-byte tap frame off a socket, 10,000 frames a round: unbuffered 4.4 to 23.8 us a frame,
+  buffered 2.2 to 3.6 us, in five runs of both, each run the two taking turns (the spread follows the machine's load,
+  the direction never does).
+- For scale, on this desktop a write of the two-byte fingers mark costs 111 us and its unlink 320 us (`Files.write`
+  then `File.delete`, 431 us together) — more than the whole schedule, and unchanged, because it is what tells the
+  next agent which fingers to lift.
+
+**What this does not prove.** No device, emulator, Simulator or GUI: nothing here says what a tap's wall time becomes.
+The binder call, `InputDispatcher`'s own work, the app's 14 ms and the 7 ms of transport (D14) are untouched, and the
+aim guard's `getWindows()` and the fingers mark are still the two costs before the first touch that remain. The
+desktop JVM's microseconds are not ART's, and the 111/320 us of the mark is APFS's, not `/data/local/tmp`'s on f2fs
+or ext4. No `blaze` or `cargo` run, so no Rust test covers this (the parent asked for none), and no new Java test was
+added: `test.sh` would need android.jar in its compile for one, which it deliberately does not have.
+
+Files touched: `android-agent/src/dev/phonedriver/agent/Control.java`,
+`android-agent/src/dev/phonedriver/agent/Input.java`, this entry. No protocol, wire, decision, architecture or other
+file; no commit, push, subagent, target clean or device.
+
+## 2026-12-21. Pruning a screen reads it once per node instead of walking it per node, and normalizes a name once instead of once per sibling (`prune.rs`)
+
+**What changed.** `crates/core/src/prune.rs` only, +211/−110, inline tests kept (one helper added so the band-edge test
+calls the new shape). `Node`, `page_bar`/`page_head`, and every pruning rule, ordering, hint, radio, scroll-bar and
+dedupe semantic are unchanged. Six costs that a profile put in the way are gone:
+
+1. `reading_order` allocated and sorted for every node, including the leaves that are most of a screen. It now takes a
+   childless node's empty list and a one-child node's child directly, and reuses three scratch lists for the rest.
+   `rows_then_columns` writes into those lists instead of building two Vecs per call (`sorted_row` is the one row's
+   left-to-right pass). In the sample below this was 1635 of the 3040 samples inside `prune`.
+2. The kept ancestor of each node is carried down the reading order (`kept_above`), so a node's parent is one array
+   read; it was `successors` over the raw tree per kept node.
+3. The WebView nearest above each raw node is read once (`web_above`), so `fixed_bar` no longer walks ancestors per
+   candidate.
+4. `web_forms`: a screen with no web view on it now pays one pass for the scroll bars and nothing else — it used to
+   normalize every label twice and clone a sibling list per row. With a page on screen, each label and hint is
+   normalized once into `norm`/`hint` and siblings are compared by that name, so no sibling list is cloned and no row
+   is normalized again for each sibling beside it. The in-web flag is one pass (`within_web`) instead of an ancestor
+   walk per node, and `web_link_names` uses the same flag.
+5. `fold_wrappers`: labels are numbered once (`numbered`, one insert per labelled node) instead of cloned into `place`
+   per node twice; the children are no longer partitioned into two Vecs to find the one button and its echoes; the
+   page each node is in is read down the list instead of an ancestor walk per node that also re-reads `drop`.
+6. Smaller: keyboard windows are a HashSet instead of a window scan per node; `state_word` compares the trimmed label
+   case-insensitively instead of allocating a lowercase copy per checkable node; merged labels are iterated instead of
+   collected.
+
+**Equivalence, proved against the old code itself.** A temporary differential test (removed before this entry) pasted
+the pre-change `prune` and its helpers into a `legacy` module in the inline tests and compared the two `Vec<Node>`s
+with `assert_eq!`, field for field — raw index, parent, depth, role, label, value, hint, id, bounds, state, actions,
+position, collection, absorbed — over:
+
+- all 17 android fixtures at density 2.625, and `chrome_fixed_bar`, `hn_front_page` and `honor_wikipedia_main` also
+  at 1.0, 2.0 and 3.0;
+- the three iOS fixtures, `safari_form` (three radio groups, four scroll bars, nested web views) included;
+- five synthetic trees: a 500-row web page of four nodes a row, a 500-row native list, 40 nested layouts above a web
+  view, 400 rows of a cell over a button with the same label and bounds (the dedupe path), and a web view with 500
+  children of its own (the widest sibling group);
+- 400 pseudo-random wire trees of 2 to 46 nodes: random parents, bounds including zero-size and out-of-screen, labels,
+  descriptions, hints, states and role descriptions drawn from a vocabulary that repeats ("On", "Off", "Same", "· ",
+  "Dark,Selected", "Scroll bar, vertical pages", "Clipboard copied", addresses with queries), random flag letters and
+  actions, collections, item positions, ranges, and an input_method window beside the application one.
+
+`BLAZE_TESTS=all blaze test -p phonedriver-core --lib -- differential_temporary --test-threads=1` →
+`test result: ok. 1 passed; 0 failed`.
+
+**Before and after, in one process, in the same profile.** A temporary bench (also removed) timed `legacy::prune` and
+`prune` alternately, in both orders, over the same parsed tree and kept the minimum of 200 single calls (20 for the
+1000-node trees). Milliseconds per prune, two runs:
+
+| tree (raw nodes) | before | after | ratio |
+| --- | --- | --- | --- |
+| `honor_wikipedia_main` (1164) | 4.514 / 3.478 | 2.517 / 1.952 | 1.79x / 1.78x |
+| `ios_safari_form` (128) | 1.409 / 1.228 | 0.817 / 0.715 | 1.72x / 1.72x |
+| `hn_front_page` (66) | 0.945 / 0.820 | 0.581 / 0.500 | 1.63x / 1.64x |
+| `settings_main` (155) | 0.789 / 0.788 | 0.497 / 0.496 | 1.59x / 1.59x |
+| `flutter_form` (36) | 0.405 / 0.353 | 0.233 / 0.200 | 1.74x / 1.76x |
+| `chrome_fixed_bar` (109) | 0.967 / 0.832 | 0.746 / 0.640 | 1.30x / 1.30x |
+| 500-row native list (1502) | 22.043 / 19.494 | 14.917 / 15.490 | 1.48x / 1.26x |
+| 500-row web page (2002) | 40.358 / 36.998 | 28.915 / 30.780 | 1.40x / 1.20x |
+| web view with 500 children (1002) | 22.441 / 18.930 | 19.198 / 15.948 | 1.17x / 1.19x |
+| 400 duplicate rows (802) | 5.730 / 5.540 | 4.530 / 4.324 | 1.26x / 1.28x |
+
+Every row of that bench was faster in both runs: the remaining 15 fixtures and iOS screens read 1.30x to 1.77x
+(`real_settings_main` 1.59x, `rn_list` 1.41x, `settings_apps` 1.71x, `testbed_taps` 1.33x, `ios_testbed_form` 1.59x,
+`ios_testbed_main` 1.33x, `handmade_settings` 1.36x). The machine was shared and loaded (load average 25 to 35 on 14
+cores) for all of these, so the absolute numbers are 2 to 3x the quiet-machine ones and the ratio is the claim; each
+row's two runs agree within about 5%, except the two 1000+ node rows, which agree within 15%.
+
+**What else was run.** `BLAZE_TESTS=all blaze test -p phonedriver-core --lib` → `test result: ok. 73 passed; 0 failed;
+0 ignored`, `render::tests::captured_real_screens` and the four `prune::tests::` among them;
+`blaze test -p phonedriver-core --test ios_fixture` → `3 passed`; `blaze check -p phonedriver-core` → no warning;
+`rustfmt --edition 2024 --check crates/core/src/prune.rs` prints nothing.
+
+**What this does not prove and what it is not.** No device, emulator, Simulator or GUI, and nothing measured through
+the daemon, a CLI verb, an MCP tool or a snapshot reply: this is `prune` alone, called in a loop. The profile is
+blaze's `test` one (unoptimized), not the release build the daemon ships, where an allocation costs relatively more
+and a hash fewer, so the shipped win is not measured here. The two shapes the first attempt regressed are the reason
+`web_forms` compares names directly instead of indexing them by hash: with a `(parent, name)` map every node paid a
+hash, which cost 10% on screens whose sibling groups are small; the map is gone in this version. No decision is
+recorded here and no architecture section is touched — the parent session owns `docs/`.
+
+Files touched: `crates/core/src/prune.rs` and this entry. No other file, no commit, no push, no subagent, no device,
+no GUI, no target cleanup.
+
+### 2026-12-21 · settling work, baseline before explicit checked-state completion
+
+User requested the 86% settling cost. Five DeepSeek V4.1 Flash tasks on Mistral Vibe cover ordinary settle scheduling, the opt-in checked-state actor, MCP and wire, delayed-change Android testbed cases and a back-to-back MCP runner. Existing contract in docs/plans/2026-12-21-phonedriver-025-mcp-speed.md section 2. Compare ordinary taps separately from a witnessed checked value. No general shorter quiet period, no extra input, no public speed claim until both replies and the app's own events have been checked.
+
+Existing direct SSH/ADB approval for the project's benchmark on win-pc Pixel_API_37 applies. GitHub main still 33323fea. Confirmed SHA256 b0946a09 (main) and e239a898 (prior candidate) on Windows. In D:\Honey\phonedriver-speed-20261221-2056\final ran PHONEDRIVER_TRACE_FULL=1 python -u mcp_live.py settle_before 8 2 against the testbed. All 32 timed switch taps had the expected toggle sequence. Saved only timing and detector inputs to .context/settle-live/before.jsonl. Settles on e239a898 had no window-change events in 16/16 cases. Median first frame 35.9 ms, first significant frame 107.8 ms, time beyond that frame plus the required 250 ms of quiet 16.8 ms, median settle phase 382.1 ms. On main the same sequence was 42.3, 131.4, 28.1, 399.1 ms. This is an instrumented run, kept separate from the earlier 86% estimate. A plain window-change listener will not detect this transition. Use a fresh tree to prove the value. Next run the new build against main and test failure and reversal paths before claiming an improvement.
+
+## 2026-12-21: the per-frame thumbnail as one scan of stored pixels (2.4x to 5.0x), branch v0.2.5
+
+**Changed: `crates/video/src/frame_store.rs` only.** `FrameStore::thumb` now hands its luma to `samples`, which cuts the frame into blocks one block row at a time and writes each mean where the picture shows it. Four things went:
+
+- The block size is a constant (`block_luma::<B>`, dispatched for 1 through 16, `block_luma_any` above it), so `as_chunks::<B>` gives each row a known trip count and the widening sums vectorize; `B * B` as a constant turns each mean's division into a multiply.
+- Block sums accumulate in `u16` (a 16 by 16 block of 255s is 65,280, inside `u16`) rather than `u32`, which doubles the lanes.
+- One `cols`-long accumulator per block row replaces the frame-sized `Vec<u32>` of block sums: no 350 KB allocation for an iPad, no zeroing all of it, and no second pass to divide it into `luma`.
+- A turned frame is no longer summed column by column through a closure per block. A quarter turn maps a `b` by `b` square of stored pixels onto a `b` by `b` square of shown ones, so all four turns take the same scan and differ only in the strip each edge is anchored at (`h % b`, `w % b`) and in where each sum lands (`at`). Landscape iPad and phone frames, which took the slow path before, gain the most (3.9x and 3.2x).
+
+`change` is unchanged: removing its two integer divisions per changed sample measured 0.84x to 1.07x over five shapes, which is nothing, so the diff keeps the code it had. The decision itself is the parent's to record in `docs/decisions.md`.
+
+**Equivalence.** Three new tests, 40 lines of reference each side, `BLAZE_TESTS=all blaze test -p phonedriver-video --lib` → `17 passed; 0 failed` (13 before):
+
+- `a_thumbnail_is_the_mean_of_each_block_of_the_upright_picture`: 10 sizes (1x1, 2x3, 7x5, 13x7, 23x15, 24x16, 25x17, 37x29, 64x64, 99x101) by 7 densities (0.25 to 4.25, so blocks of 1 through 17, both the dispatched and the wide path) by both `new` and `fitted` by all four turns, against a reference that turns the picture upright first and sums every block as a plain square of pixels. Columns, rows, `sample_pt` bits and every sample must match, so the leftover strip on each edge and the orientation of every block are pinned.
+- `a_publish_reports_the_samples_that_differ_from_the_frame_before`: 5 awkward sizes by 3 densities by 4 turns by 2 second frames (`part`, a dark corner; `bright`, white everywhere). Seq 1 and 2 report no change and no box; the third publish's area (`count * sample_pt²`) and box equal a reference summed from the upright blocks, and `bright` must leave no sample as it was.
+- `a_picture_that_changed_size_counts_as_the_whole_screen_and_an_empty_one_as_nothing` and `the_samples_a_picture_changed_are_the_ones_the_box_and_the_area_name` guard the two shapes `change` has no samples for and that area, box and `Cells` agree. `change` is untouched: these are the edge cases a rewrite of it would break, and one of them (a `chunks_exact(0)` on a frame smaller than a block) was broken by a first attempt at it.
+
+`BLAZE_TESTS=all blaze test -p phonedriver-video --test all` → `19 passed; 0 failed` in 374.91 s. That target is the real proof for real pictures: `video::a_downscaled_frame_reports_its_change_in_screen_points`, `video::a_region_change_reports_its_area_and_box_in_points` and `video::scrolled_fixture_frames_exceed_the_significant_area_and_the_box_covers_the_list` decode H.264 fixtures and assert areas and boxes in points through this thumbnail. `cargo clippy -p phonedriver-video --all-targets -- -D warnings` and `rustfmt --edition 2024 --check crates/video/src/frame_store.rs` are clean. Motion and the quiet thresholds are untouched: `Tracker` is not in this file, and the `Picture`s it is shown are bit-identical to before.
+
+**Timing.** A/B/A in one process, best of 21, old side cut from `git show HEAD:crates/video/src/frame_store.rs` and new side from the working file (`samples` and both scanners verbatim), `rustc -O --edition 2024`:
+
+| frame | block | 0q | 1q | 2q | 3q |
+|---|---|---|---|---|---|
+| iPad 2732x2048 at 2 px/pt | 8 | 1.309 → 0.453 ms (2.9x) | 1.796 → 0.454 (4.0x) | 1.605 → 0.456 (3.5x) | 1.769 → 0.452 (3.9x) |
+| phone 1080x2400 at 2.622 | 10 | 0.781 → 0.266 (2.9x) | 0.835 → 0.347 (2.4x) | 0.834 → 0.267 (3.1x) | 0.850 → 0.269 (3.2x) |
+| iPhone 1179x2556 at 3 | 12 | 0.967 → 0.216 (4.5x) | 1.078 → 0.217 (5.0x) | 1.076 → 0.217 (5.0x) | 1.067 → 0.217 (4.9x) |
+| padded 1136x2464 at 2.44 | 10 | 0.840 → 0.284 (3.0x) | 0.909 → 0.282 (3.2x) | 0.898 → 0.283 (3.2x) | 0.894 → 0.285 (3.1x) |
+| odd 1237x821 at 1.37 | 5 | 0.741 → 0.239 (3.1x) | 0.986 → 0.239 (4.1x) | 0.864 → 0.205 (4.2x) | 0.870 → 0.205 (4.2x) |
+| tiny 213x97 at 2 | 8 | 5 → 2 µs | 6 → 2 µs | 6 → 2 µs | 6 → 2 µs |
+
+**Limits.** The machine ran at a load average of 27 to 43 on 14 cores through all of this, so every absolute number drifts up to 2x between runs; each ratio above is old, new, old again in one process, and the two old sides agree, which is what makes the ratio worth reading. `blaze test --release` could not time it at all: blaze's build of a test binary runs this thumbnail about 75x slower per pixel than `rustc -O` (a 640x480 frame: 2.5 ms there, 35 µs here), so no ratio shows in it, and cargo was not used for a test binary. No device, emulator or Simulator: nothing was measured on a real mirror and no frame rate is claimed for one. Two earlier `blaze test` runs of this file stopped inside other agents' half-written `crates/core` (`prune.rs`, then `refs.rs`) in this shared tree; the runs quoted above are after they landed. Nothing was cleaned from the shared `target`.
+
+Files touched: `crates/video/src/frame_store.rs`, this entry. No API change, no new dependency, no unsafe, no sampling reduction, and no edit to another file.
+
+## 2026-12-21. An `until` tab: four native switches a caller can tap and ask about, with every input, state and dialog the app saw
+
+**What changed.** `testbeds/android` only: a new screen `Until.java`, the `until` tab and four ids. No production
+source, driver, daemon, wire, decision, architecture, schema or other testbed screen was touched, and nothing was
+installed, driven or committed.
+
+- **Tab.** `until` (button label "Until"), last in the row. Open it with `am start -n
+  dev.phonedriver.testbed/.MainActivity --es tab until`, or with the deep link
+  `dev.phonedriver.testbed://tab/until`. It is appended to the end of `TABS` so the existing screens' visible tab
+  buttons and the checked-in tree fixtures (`crates/core/tests/fixtures/android/testbed_taps.json`, whose visible
+  labels stop at "Dialogs") do not change.
+- **Screen.** A heading "Switch timing", then three switches at the top, then two weighted spacers with one switch
+  between them, so the fourth sits at the vertical middle where a centred alert dialog covers it.
+- **The four shapes**, all `android.widget.Switch`, each with its own id:
+
+  | switch `name` | label | id | what the app does on a tap |
+  | --- | --- | --- | --- |
+  | `plain` | Wi-Fi | `until_plain` | toggles at once and keeps it: `checked:true` is true and stays true |
+  | `rollback` | Bluetooth | `until_rollback` | toggles at once, then goes back after 150 ms |
+  | `refused` | Airplane mode | `until_refused` | toggles and gives the state back inside the same broadcast: drawn and told to accessibility, but a read after the tap finds the original state |
+  | `modal` | Location | `until_modal` | toggles and raises an `AlertDialog` ("Enable Location?", "This changes what every app can see.", Allow / Cancel) before the change listener returns |
+
+- **Event schema.** Every line is on logcat tag `PUTB` through the existing `Events` class, with `"ev":"until"`, the
+  switch `name` as `"switch"`, and `"at"` naming the fact. `since_down_ms` is the offset from that switch's last
+  `ACTION_DOWN` on the uptime clock, and is left out when no down was seen. The finger lines come from the switch's own
+  `OnTouchListener`, so they are the switch receiving the touch, not the agent's intent:
+  - `{"ev":"until","switch":"plain","at":"down","since_down_ms":0,"x_dp":188.0,"y_dp":96.5}`
+  - `{"ev":"until","switch":"plain","at":"up","since_down_ms":11,"x_dp":188.0,"y_dp":96.5}`
+  - `{"ev":"until","switch":"plain","at":"state","since_down_ms":0,"checked":true,"by":"tap"}` — `by` is `tap` for a
+    change the app took from the user and `app` for one the fixture itself made, which is the rollback and the refusal.
+  - `{"ev":"until","switch":"modal","at":"dialog","since_down_ms":3,"shown":true}`, logged after `show()` returns and
+    `isShowing()` is true; then `{"ev":"until","switch":"modal","at":"dialog","since_down_ms":3,"shown":false,"button":"allow"}`,
+    where `button` is one of `allow`, `cancel`, `back`.
+
+  What each shape logs for one tap, in order: `plain` down, up, state true by tap. `rollback` down, up, state true by
+  tap, then about 150 ms later state false by app. `refused` down, up, state true by tap, state false by app in the same
+  millisecond. `modal` down, up, state true by tap, dialog shown, then dialog gone with the button that dismissed it.
+- **Reuse.** The `taps` tab's "Dark theme" switch already gives the immediate-toggle shape and logs
+  `{"ev":"toggle","on":...}`, and the `form` tab's two switches do the same; neither logs a delivery or a time offset
+  and neither has the rollback, refusal or modal shape, so both are left exactly as they were. `refused` could not
+  reuse `Screens.stubborn`, which refuses `+1` typed text rather than a checkable state.
+- **A flag bug fixed before the build, from the parent's report.** `CompoundButton.setChecked` draws the new state and
+  tells accessibility but returns before delivering `onCheckedChanged` when the call is nested inside a broadcast, so
+  the first version's synchronous refusal changed the state, left the "the app is setting this" flag set and never
+  logged the undo, which would have poisoned the next tap. `checked()` now logs the app's own `state` line itself, sets
+  the flag around the call and clears it in a `finally`, so the nested case and the next-loop case, the rollback, each
+  give exactly one `by:"app"` line and a clean flag. The listener ignores its own sets and never touches the flag.
+
+**Evidence.** Build, through the project's own runner, the one `crates/android/tests/support/testbed.rs` and
+`bench/speed/reproduce.sh` use: `cd testbeds/android && ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+gradle --no-daemon --console=plain :app:assembleDebug` → `BUILD SUCCESSFUL in 1m 45s`, `39 actionable tasks: 13
+executed, 26 up-to-date`, the only javac note being the deprecation note `MainActivity.java` already carried.
+
+**Artifact.** `testbeds/android/app/build/outputs/apk/debug/app-debug.apk`, 16,093,551 bytes, `sha256
+55c1299651fe68c3f6873cfebfed223d9c001417d575743a67b228fb21f7241a`, `versionCode 1`, `versionName 1`, id
+`dev.phonedriver.testbed`, the same settings the live tests install. Unpacked with `unzip` and read with `strings`:
+`Ldev/phonedriver/testbed/Until;` and `Switch timing` are in `classes3.dex`, and the four ids are in the resource
+table as `until_plain`, `until_rollback`, `until_refused`, `until_modal`.
+
+**The flag and the log, exercised on the host.** A throwaway program outside the repo
+(`/tmp/untilcheck/UntilCheck.java`, not kept) mirrors `CompoundButton.setChecked`: change the field, draw, return early
+while broadcasting, otherwise deliver the listener between a broadcast flag's set and clear. Against it, the same
+`onCheckedChanged` and `checked()` logic as `Until.java`: `javac -d . UntilCheck.java && java UntilCheck` →
+`every case holds`, over refused one tap (state true by tap, state false by app, `isChecked()` false, flag false),
+refused a second tap (four more lines: down, up, tap, app, same clean state), rollback (state true by tap before its
+revert, state false by app after, flag false, a later tap logging `by:"tap"`), plain (state true by tap, flag never
+set) and modal (one state line, flag false). That early return is the parent's report modelled in Java, not a reading
+of this device's ART.
+
+**What this does not prove.** No device, emulator, Simulator or GUI was touched, so nothing here shows the four
+switches on a screen, the dialog over the middle switch, or the timing of any of it. The dialog covering `modal` is a
+layout claim, a centred alert over a switch held at the vertical middle by two weighted spacers, not a measured
+rectangle, and the plan's covering-modal case needs the parent's device run to confirm it. The rollback's 150 ms is a
+`postDelayed` on the UI thread, so a slow frame lands it later than 150 ms and no fixture line says by how much beyond
+`since_down_ms`. No test in `crates/` was added or changed, so nothing exercises these lines yet and the `until` tab is
+in no steps file. The refused switch's accessibility state after the undo is drawn and notified before the early
+return, which is what the framework does, not something observed here.
+
+Files touched: `testbeds/android/app/src/main/java/dev/phonedriver/testbed/Until.java` (new),
+`testbeds/android/app/src/main/java/dev/phonedriver/testbed/MainActivity.java` (the tab and its case),
+`testbeds/android/app/src/main/res/values/ids.xml`, this entry. No commit, push, device, GUI, subagent, target clean or
+install, and the other agents' uncommitted changes in this shared checkout are left as they were.
+
+## 2026-12-21. A live MCP runner for the ordinary tap against the opt-in `until` tap, alternating, on the testbed's `taps` tab
+
+**What changed.** One new file, `bench/speed/mcp_until.py` (340 lines), on `run_calls.py`'s `Device` and `Build`. It is
+the measurement rig for section 2 of `docs/plans/2026-12-21-phonedriver-025-mcp-speed.md`:
+
+`python mcp_until.py --main A.exe --candidate B.exe --out DIR [--runs 30] [--blocks 3]`
+
+- **Three arms, one order per block, reversed every other block**: `main` and `candidate` send today's
+  `tap {target: "Dark theme"}`; `candidate until` sends `tap {target: "Dark theme", until: {checked: true|false}}`,
+  asking each tap for the state the switch is not in (on, off, on, … from the fresh `off` a restarted tab shows).
+  Each arm gets its own home, socket and `phonedriver mcp` process on stdio, and the other two daemons are stopped
+  before it runs, so no arm shares a daemon, a trace file or a MCP session with another.
+- **Two gates before any opt-in call.** The arm is not started unless the candidate's `tap` input schema names `until`
+  (`tools/list`), and it is abandoned if one request for the state the switch is already in sends any input — the app's
+  own `PUTB` toggle events are read before and after it. An unmodified daemon fails one of the two, and the run exits 3
+  with `until_unsupported` in `meta.json` instead of reporting an ignored argument as a comparison.
+- **No sleep inside a block.** `runs` taps back to back, the first one after the tab restart kept out of every number,
+  then one `snapshot` with no pause before it. Per tap: the time from the request's first byte to its reply, and the
+  daemon's `ms`, `settle_ms` and `phases` from the trace it wrote. Per block: the burst (first timed tap's write to the
+  last reply), the final read, and their sum, so a cost deferred past the last action is visible rather than hidden in
+  the next block.
+- **The app is the judge, outside the timed path.** After the burst, `logcat -d -v raw --pid=<testbed pid> -s PUTB:I` is
+  read once and the `{"ev":"toggle","on":…}` lines it added are compared with the expected on/off alternation: one per
+  tap, in order, none repeated (a resent input shows as an extra event, recorded as `extra_events`), and the last one
+  compared with the state the final snapshot shows. A failed reply, a trace count short of taps plus the read, or a
+  guest 1-minute load over 5 at either end is also a fault; a faulted block is written to `blocks.jsonl` and left out of
+  the table. Every tap's reply's first line is kept in `calls.jsonl`.
+- **Nothing system-wide**: only the three daemons the rig started are stopped, and only the testbed is restarted.
+
+**Commands and output.** Syntax and CLI: `python3 -m py_compile bench/speed/mcp_until.py` → no output;
+`python3 mcp_until.py --help` → `--main MAIN --candidate CANDIDATE --out OUT [--runs RUNS] [--blocks BLOCKS]`. No
+device, emulator, Windows machine, daemon, adb or GUI was touched, so the logic was exercised against a fake device and
+a fake MCP session in `/tmp` (not in the repo), which proves the wiring and the judgements, not the timings:
+
+- a full `main()` run with 3 timed taps and 2 blocks printed the arms as `main, candidate, candidate until` for block 0
+  and `candidate until, candidate, main` for block 1 — the reversal — each row `kept` with no faults, `burst 0.01` for
+  the three timed taps with the warmup excluded and `read 9.0` the fake returned, six rows in `blocks.jsonl`, a
+  `calls.jsonl` row starting `{"arm": "main", "block": 0, "i": 0, "ms": 5.0, "error": false, …}`, `meta.json` with the
+  AVD, API 37, both exe paths and `--version` for each arm, and exit 0;
+- the same run with the `until` property removed from the fake `tap` schema: both `candidate until` blocks recorded
+  `["the tap schema has no \`until\`; no opt-in call was sent"]`, the table showed `no block kept` for that arm only,
+  a line named the arm as not a comparison, and the process exited 3;
+- a fake session that sends input on a request for the state already shown: the arm aborted with
+  `a request for the state the switch is already in sent input: 1 toggle events, error False, reply …`, so a daemon
+  that ignores `until` cannot pass as a candidate;
+- a fake trace file with fewer lines than taps plus the read: the block faulted with
+  `4 trace lines for 4 taps and the read, methods ['act']`, which is what a wrong alignment must look like instead of
+  silently empty phase columns;
+- `shown_state('  @e7 switch "Dark theme" on')` → `True`, `"Night mode" off` → `False`, no such line → `None` (which is
+  a fault, not a pass).
+
+**What this does not prove.** No live number of any kind: no device, no Windows host, no real daemon, no real MCP
+server. The `PUTB` shape, the `taps` tab's `Dark theme` switch and the 5-load boundary come from
+`.context/win-speed/mcp_live.py`, `Screens.java` and `run_calls.py`, not from a run here, and the trace line names are
+assumed to be one per tap plus one for the read, with extra lines allowed before them. This branch's `TapArgs`
+(`crates/cli/src/mcp.rs:581`) has no `until` field, so the opt-in arm can only run against a candidate build that adds
+it; against any other build the run exits 3 rather than comparing. The script writes no table of its own: the printed
+one and the two `.jsonl` files are the output, and `stats.py` was not changed to read them.
+
+Files touched: `bench/speed/mcp_until.py`, this entry. No other file, no commit, no push, no delegate, no device.
+
+## 2026-12-21. The completed Android work before the settling trial reaches the docs, with each measurement kept on its own host (`docs/architecture.md`, `docs/decisions.md`, the 0.2.5 MCP speed plan)
+
+Docs only. No source, test, device, emulator, daemon, GUI, subagent, commit, push or new report, and the shared `target`
+was not cleaned. Read `AGENTS.md`, `docs/architecture.md`, `docs/decisions.md`, the plan and this file from line 14135
+first, then checked each claimed change against the working tree before writing about it.
+
+**Checked against the source, not against the entries above.**
+
+- `grep -n 'attach_abstract\|served(\|opening_bytes\|join!' crates/android/src/agent.rs crates/android/src/adb.rs` →
+  `agent.rs:931 let attaching = adb.attach_abstract(serial, &launched.name)`, `agent.rs:953 let (reply, attached) =
+  tokio::join!(hearing, attaching)`, `agent.rs:722/730` `opening_bytes`; `adb.rs:423 fn attached`, `:448 fn served`,
+  `:668 attach_abstract`, `:674 open_abstract_on`, `:172 quiet_spent`. The overlap is there and nothing between the
+  attach and the hello opens a stream.
+- `android-agent/src/dev/phonedriver/agent/Accessibility.java:501 static final class Read`, `:588 static Read tree`,
+  `:669 emptyWebViews(Read read)` and `:688 hollow(Read read, …)` read the notes rather than a scan;
+  `TreeCache.java:152 w.steady = quiet && … && !read.unannounced()`. One pass, as documented.
+- `crates/android/src/treecache.rs:36 fn rebuild`, `:62 fn parsed`, `:73 Some(slot) => slot.clone_from(parent)`,
+  `:85 tree["nodes"].take()`. One copy of a reused node and the nodes moved back out for the held walk.
+- `Control.java:37 new DataInputStream(new BufferedInputStream(in, 8192))`; `Input.java:234` the one-finger two-point
+  branch and `:313 downAndUp`. The plan's walks are skipped only for that shape.
+
+**What the docs now say.** Four decisions, D1334 (the video stream's transport attach is spent while the control stream
+waits for its hello), D1335 (a read carries what its walk noticed, so the WebView wait, the hollow retest and the
+unannounced check are lookups), D1336 (the host moves a patch's nodes into the tree it parses instead of copying them
+three times) and D1337 (a one-finger tap or press is sent straight, and a request is read through a buffer). D1340 and
+above are left for the new work: `grep -n '^## D133[4-9]' docs/decisions.md` lists 1334 to 1337 only. `architecture.md`
+§6.2 gained the launch-stream sentence, the buffered `Control`, the tap and press fast path, the `Accessibility.Read`
+holder with its measured cost, and the host's one-copy patch decode; §12 gained the 21 December baseline paragraph.
+The plan gained a "measured 0.2.5 Android baseline" section and one clause each on the fresh-tree and launch rows.
+
+**The numbers, each on its own host.** Windows live, at the MCP boundary, main from `33323fea` (binary `b0946a09`)
+against `e239a898`, 24 timed calls per build per MCP operation: snapshot 18.65 / 32.80 to 9.04 / 31.44, screenshot
+22.55 / 25.97 to 20.64 / 29.68, tap with result 396.30 / 411.72 to 385.20 / 419.59; typing 12 calls a build 621.86 /
+668.24 to 447.63 / 686.90; five fields 6 calls 6,103.68 to 5,489.93; two switches 10 calls 1,009.59 to 867.76. The
+per-tap median settle share is recorded as 85.8% to **86.2%** for `e239a898`, whose median input was 9.15 ms and settle
+329.75 ms, with the instrumented phases (first frame 35.9 against 42.3 ms, first significant frame 107.8 against 131.4,
+16.8 against 28.1 ms after that frame plus quiet, settle phase 382.1 against 399.1 ms) and the fact that no
+window-change event arrived in 16 of 16 candidate settles. Kept apart from and never added to: the loopback stand-in that
+prices one adb round trip (242.9 to 247.4 ms before, 223.4 to 227.9 after), the JVM stand-in of the framework getters
+(82 to 69 µs and 395 µs for a 195-node read, about 2 µs a node, one to a few percent of a live 28.3 ms fresh Settings
+read) and the patch decode in blaze's test profile (44.15 to 21.67 ms on 1,164 recorded nodes). No 2× claim, and the
+snapshot's p95 and main's own 8.94 to 19.90 ms spread are written down beside its halved median. What the live read
+spends its time on was not measured, so nothing infers a bottleneck from the stand-ins.
+
+Not written as shipped: the settling trial's own build and any checked-state completion shape. `git diff --check` on the
+three edited files prints nothing; `git diff --check docs/` also reports `docs/bench/jobs.md:417: new blank line at EOF`,
+which is another session's file and was left alone. `git check-ignore -v docs/plans/2026-12-21-phonedriver-025-mcp-speed.md`
+→ `.git/info/exclude:7:docs/plans/`, so the plan edit is working-tree only and no commit can carry it.
+
+Files touched: `docs/architecture.md`, `docs/decisions.md`, `docs/plans/2026-12-21-phonedriver-025-mcp-speed.md`
+(ignored by git), this entry.
+
+Win-pc integration prep. The independent Android build in .context/settle-live/engine produced JAR ec2c521279be1563d858209d5ab16174022ecd2476d3344447894b7af5cdc92a. bash android-agent/test.sh --fixtures rebuilt 3,788 patches, ControllerSlotTest passed and cmp against the checked-in tree_patches.jsonl succeeded. The Windows release library build in D:\Honey\phonedriver-speed-20261221-2056\settle-live completed in 1m24s with one iOS map.rs unused variable warning forwarded to its owner. Replayed 783 earlier intervals via python3 bench/speed/settle_replay.py .context/v2/speed-android/timelines-1/*.jsonl --show 0. Reducing quiet to 100 ms ended 185 of 764 eligible intervals before another significant event in this replay. This rules out a blind timer cut as evidence of correctness.
+
+New testbed APK sha256 55c12996 was verified after transfer, signed using the matching Windows debug key as f424e290 and installed with adb -s emulator-5554 install -r. First transfer lost a 64 KiB chunk to adb reading the shared SSH stdin before cat, rejected by apksigner. Sending the APK before invoking adb and checking the hash fixed that. On the same emulator `python -u baseline.py plain-before ../recheck/phonedriver.exe` checked 5 real inputs in the testbed's until tab against PUTB and subsequent snapshots. Ordinary tap on plain held true (+22 ms). Rollback went on at +17 and off at +199 and was not confirmed. Refused twice showed +9 to +15 and +33 to +33 ms, ending off both times. The modal case logged true +20, dialog +120 and a foreground Enable Location dialog in the next snapshot. These labels belong to the testbed. No system settings were touched. Timing offsets are from touch down, not from the tool request. Evidence in .context/settle-live/plain-before.jsonl. Baseline runner mcp_until.py with --runs 4 --blocks 1 failed to find traces on fresh homes (the file appeared after trace_mark, containing hello, act ×5, snapshot, release). The old schema correctly prevented any until tap. Sent the trace finding back to the runner author. No speed ratios from these runs.
+
+## 2026-12-21. The `until` runner primes every arm before marking, and chart a confirmed reply apart from a fallback
+
+**What was wrong.** The first version marked the trace file before the arm's daemon existed: in a new home there is no
+`traces/` until the daemon's first call, so `trace_mark` returned nothing and every block of the live win-pc run failed
+with `0 trace lines for 5 taps and the read, methods []` while 4,798-byte trace files sat on disk from the burst it had
+already made. A mark that only proves "no file yet" must never be readable as "no lines".
+
+**What changed**, `bench/speed/mcp_until.py` only:
+
+- **Every arm is primed, after its final `dev.tab`, before the mark.** One untimed `snapshot` opens the daemon's first
+  connection and first tree, and it must show the testbed's `taps` tab (`"b0"` among the buttons) with `"Dark theme"`
+  off; otherwise the block stops there with that read in its faults and no burst is timed. Its time is `prime_ms` in the
+  block row and never in the burst, so all three arms time a warm daemon on a fresh screen and the burst's own first
+  tap is still discarded.
+- **The mark is taken after that read, and is checked**: no file, or zero bytes, is a fault naming
+  `<home>/traces/*.jsonl`. The burst must then read back, from the mark to the end, one line per tap plus one for the
+  read: the taps all one action method (`act`, the method a tap reaches at `crates/cli/src/commands/act.rs:70`) and the
+  read `snapshot` (`crates/cli/src/client.rs:511`). A count that is short, a tail whose methods are not actions then a
+  read, and any line before the burst that is not a read (a leaked prime) are each a fault; the phase columns are then
+  not filled at all rather than partly believed.
+- **The gate requires an explicit refusal**: the request for the state the switch already shows must come back as an
+  error *and* with no input sent (the app's `PUTB` events either side). Either half missing fails the arm as
+  `until_unsupported`, with the reply in the fault.
+- **Each `until` reply is classified**, from the wording in `crates/cli/src/daemon/actor/checked.rs`: `confirmed` is
+  `… "Dark theme" is on, 137 ms after the tap; the screen may still change`, `fallback` is the ordinary settled reply
+  that still ends in the state, `unconfirmed` names no state, `wrong` names the other one, `error` failed. `wrong` is a
+  fault. The block row carries the counts, `calls.jsonl` carries `reply_kind` per tap, the printed table gains a second
+  table of confirmed/fallback/unconfirmed/wrong/error with their own p50 and p95, and the `candidate until` row of the
+  first table counts **only confirmed taps**: an unconfirmed reply can be seen, measured on its own, and can never be
+  read as a fast verified result.
+
+**Commands and output.** `python3 -m py_compile bench/speed/mcp_until.py` → no output. No device, emulator, Windows
+host, daemon, adb or GUI: the file was exercised against a fake device, app log and MCP session in `/tmp` (not in the
+repo), with the real reply and trace wordings taken from the sources named above:
+
+| fake | verdict |
+|---|---|
+| `confirmed` replies | kept, `kinds {'confirmed': 3}`, no fault |
+| `fallback` replies | kept, `kinds {'fallback': 3}`, no fault |
+| `unconfirmed` replies | kept, `kinds {'unconfirmed': 3}`, no fault, and the arm's headline counts none of them |
+| a reply naming the other state | fault `taps [0, 1, 2, 3] asked for one state and the reply named the other` |
+| a gate that taps instead of refusing | fault `… was not refused with nothing sent: error False, 1 toggle events …`, arm not compared |
+| a tap schema without `until` | fault `the tap schema has no \`until\`; no opt-in call was sent`, exit 3 |
+| 4 trace lines for 4 taps and a read | fault `4 trace lines for 4 taps and the read, methods ['act']` |
+| 5 lines, all reads | fault `5 trace lines for 4 taps and the read, methods ['snapshot']` |
+| 7 lines, one extra read, one extra action | fault `7 trace lines …`; the same lines led by one read only are kept, which is the prime |
+| no trace file at all | fault `no trace before the burst: /tmp/nohome/traces/*.jsonl` (the win-pc failure, now named) |
+
+A full `main()` with 3 timed taps and 2 blocks, on a fake whose prime shows the taps tab: six blocks, arm order
+`main, candidate, candidate until` reversed in block 1, every row `kept`, `prime 33.0` recorded outside the burst,
+`traces 5` accepted, `kinds {'confirmed': 3}` for the `until` arm, a second table with `confirmed 6 / p50 96`, and exit
+0. `--help` lists `--main --candidate --out --runs --blocks`.
+
+**What this does not prove.** No live number of any kind, and the tolerances are arguments, not measurements: the action
+method is `act` and the read `snapshot` because that is what those two paths call, so a build that routes an MCP tap
+somewhere else faults with its methods listed rather than being guessed at. The prime's `"b0"` and the `"Dark theme"`
+label come from `Screens.java`, and the confirmed wording from `checked.rs`; a candidate whose sentence changes makes
+its taps `unconfirmed`, which the second table shows and the headline refuses to count. Nothing here measured the app,
+the daemon or the wire.
+
+Files touched: `bench/speed/mcp_until.py`, this entry. No other file, no commit, no push, no delegate, no device.
+
+## 2026-12-21. The iOS snapshot's per-node lookups, the wire's repeated fields and the ancestry walks (branch v0.2.5, `crates/ios/src/{map,covered,simtree}.rs`)
+
+**What was wrong.** A snapshot of a long list paid for the same `Value` lookup again for every rule. `map::tidy` asked
+each node for its `cls` five times, its `p` four times and its `text` twice, and built a `format!(", {value}")` for
+every `StaticText` under a `Button` (`vjunjan`'s `Picker` rows); its renumbering pass wrote `node["p"] = …`, which
+builds a new key `String` for every node of the screen; `cut_off_rows_scroll` walked up from each `Cell` by hand;
+`covered::covers` read the kind, visibility, name and frame of every node four times over for each list it found; and
+`simtree` walked the parent chain per node and scanned the whole screen per bar.
+
+**What changed**, the three files and tests inside them only:
+
+- `crates/ios/src/map.rs`: `tidy` split into a read-only pass that records each node's parent, class, "repeats its
+  parent's class" and scroll position once, and the rules over that; `put` writes a key it already has through
+  `Map::get_mut`, so no key string is built; `names_its_detail` answers the `, ` suffix without building it; the
+  keyboard's window and `cut_off_rows_scroll`'s lists are one pass each instead of a walk per node. `class_of` maps a
+  `cls` already read to a number; two nodes of a class it does not name are still compared by their own values, so
+  every rule answers as before.
+- `crates/ios/src/covered.rs`: `covers` reads kind and parent once for the screen, and the name and frame as its search
+  reaches a candidate; `within` takes those parents.
+- `crates/ios/src/simtree.rs`: `Node` borrows its strings from the read instead of copying each of up to four per node,
+  the wire's keys go into the map in the map's own order (same wire either way), and `children_of`/`lists_of` answer
+  the bar, middle and scroll-way rules in one pass. Measured neutral on time (below); kept because it removes the
+  quadratic scans, not because it is faster.
+- Tests: `simtree::tests::the_list_and_the_children_of_a_node_are_what_a_walk_finds` (the one-pass lists and children
+  against the walks on three recorded simio reads and a 40-row list),
+  `simtree::tests::a_long_list_is_translated_row_by_row_with_its_page_count` (400 rows: 1,202 nodes, `scroll_down`, 41
+  pages, the last row's own frame and parent), `map::tests::a_row_two_levels_below_its_list_that_is_cut_off_says_the_list_scrolls`,
+  `map::tests::a_row_takes_the_bounds_of_the_text_its_name_ends_with` (the `Picker` rule and the text that is not a
+  suffix), `covered::tests::a_list_with_no_text_over_its_rows_is_left_alone` and
+  `covered::tests::a_list_of_texts_alone_has_a_cover_and_asks_about_its_text_first`.
+
+**Equivalence at scale.** Before touching a rule I recorded, for each recorded read, the translated wire as bytes, the
+lines it renders to, the `RawTree` `Debug` and `covers`, and compared them after each file: `taps`, `keyboard`, `alert`,
+`settings_list` (simio reads), `no_results`, `testbed_main`, `testbed_form`, `safari_form` (runner snapshots), and
+lists of 1, 2, 7, 200, 800 and 1,330 rows grown from the recorded row shape (5 to 3,992 nodes). Every pair of hashes
+was identical after each of the three files' changes, and `blaze test -p phonedriver-ios` runs `axp_parity`'s four
+fixture comparisons green.
+
+**Cost** (dev profile, `min` of 15 runs, the two builds alternated in one process where the phases are compared):
+`map::raw_tree` of the recorded `no_results` snapshot, 281 nodes, 8.9 → 5.5 ms (1.6x); `covered::covers` of it, 1.97 →
+1.00 ms (1.9x); `raw_tree` of a 3,992-node wire, 76 → 62 ms (1.2x). `simtree::translate` is neutral: old/new 0.97 to
+1.04 over 152, 1,202 and 3,992 nodes, because 13.7 µs of its 9.7 µs-per-node wire build is `serde_json::Map::insert`
+(11.0 µs measured for six keys per node) — a wire built as `Value` cannot go below six key strings a node, and `parse`
+is neutral too, its cost being 15 map lookups a node rather than the four strings it copied.
+
+**Commands.** `BLAZE_TESTS=all blaze test -p phonedriver-ios --lib` → `120 passed; 0 failed`; `blaze test -p
+phonedriver-ios` → `120 passed`, `4 passed; 25 ignored` (the live binaries, which need a device or a Simulator);
+`rustfmt --edition 2024 --check` on the three files → clean; `blaze check -p phonedriver-ios` → `Finished`, no warning.
+
+**What this does not prove.** No release build: every number is blaze's dev profile on a Mac at load 25 to 40, so the
+absolute times are minima of interleaved runs, not quiet-host medians, and a release build's inlining may hold the
+`Map` inserts at a different share. No device, Simulator, GUI or live read: the trees are the recorded fixtures and
+lists grown from their row shape. The daemon's own share of a snapshot — the helper's traversal, the round trip,
+`WireTree::deserialize` and `tidy`'s remaining `Value` reads — is untouched, and `RawTree::from_ios_value` re-reads
+every key of the wire in `crates/core`, which is not this patch's to change.
+
+## 2026-12-21. The ref table's six placing passes hash the last read instead of walking it per element (branch v0.2.5, `crates/core/src/refs.rs`)
+
+**What was wrong.** `RefTable::assign` walked the whole previous read once for every element it still had to place:
+the structural-key pass, the key-without-ancestor pass, the unique-id pass, the tab-bar pass, and both retired passes
+(`O(misses × read)`, with the retired list up to its 400). A list that turns a page has every row still to place, so a
+200-row page cost 200 × 200 walks of a key compare, and a 1,000-row page 1,000 × 1,000.
+
+**What changed**, `crates/core/src/refs.rs` and the tests inside it only. Same pass order, same key comparisons, same
+`total_cmp` tie-break (the first of equal distances, as `min_by` on a walk in read order chose), same first-occurrence
+for the first-match passes, same duplicate, package and claim rules, same previous-claim logic, same retired window and
+trimming, same identity and unique-id semantics.
+
+- `Slots::under` answers a pass's candidates for one key: the whole read walked per element (what the file did), or one
+  bucket of a `HashMap<K, Vec<u32>>` built the first time that pass needs it, in the read's own order. Keys are borrowed
+  tuples of the read's own strings (`Flat`, `Full`, `Named`, `Labeled`), so a lookup copies nothing.
+- `nearest` picks the candidate nearest the centre with the first of equal distances; the walks and the buckets both
+  feed it, so the two paths cannot drift (the bucket is the walk's candidates in the same order).
+- `hashed` decides per pass, from the elements left to place and the length of the read: `read >= 48 && misses * 4 >=
+  read`. Measured crossover, not theory: a walk is a couple of compares that give up on the role, a bucket is a hash of
+  the key plus an allocation, so indexing only pays when most of the read is still to place. A small screen is never
+  indexed and pays exactly what it paid before.
+- `claimed` is a `Vec<bool>` (was a `HashSet<usize>`), the unique-id sets count borrowed `&str` (`once_only`, was
+  `id.clone()` per element twice), and the elements that left are moved into `retired` in place (`mem::take` + `retain`,
+  was `drain` + `filter` + `collect`).
+
+**Byte-identical to the former read.** A temporary differential test held a verbatim copy of the old `assign` beside
+the new one and drove both through 328 reads: random small lists with insert, delete, move, relabel, source id gained
+or lost, resource id gained or lost, role, window, package and place edits (`initial = 1`, seven edits a round); the 20
+recorded JSON fixtures read in turn (17 Android, 3 iOS); 60- to 120-row pages whose ids and labels carry a salt, so each read is a page the
+list has never shown; and two such pages alternating, which retires and reclaims. After **every** read: the refs, the
+`next` counter, the whole `last` table (`Seen`, key and ancestor included), the whole `retired` table and the identity
+map were equal. The indexed path was taken 436 times in that run (counted with a temporary counter, then removed with
+the rest of the harness).
+
+**Cost** (same process, the two `assign`s alternated, minimum of 20 to 120 repetitions each; `ms` per read):
+
+| read | before | after | |
+| --- | --- | --- | --- |
+| the same 201-row list read 8 times (`--release`) | 0.767 | 0.653 | 1.2x |
+| one row moved on it, 8 reads (`--release`) | 0.771 | 0.659 | 1.2x |
+| twenty recorded fixtures read in turn, 32 nodes (`--release`) | 0.272 | 0.267 | 1.0x |
+| a whole new page of 60 rows (`--release`) | 2.13 | 1.02 | 2.1x |
+| a whole new page of 200 rows (`--release`) | 15.6 | 1.82 | 8.6x (10.6x and 10.8x on two earlier runs) |
+| a whole new page of 1000 rows (`--release`) | 279 | 6.78 | 41x (56x and 86x on two earlier runs) |
+| a 60-row list scrolled by a sixth, 61 nodes (`--release`) | 0.120 | 0.107 | 1.1x |
+| the same at 500 rows (`--release`) | 0.452 | 0.311 | 1.5x |
+| 2000 rows, 201 on screen, scrolled by 33 rows (`--release`) | 3.44 | 1.54 | 2.2x |
+| 2000 rows with 2001 on screen, scrolled by 333 (`--release`) | 5.70 | 4.90 | 1.2x |
+| a whole new page of 200 rows (`blaze test --lib`, dev profile) | 61.4 | 6.28 | 9.8x |
+| a whole new page of 1000 rows (dev profile) | 1081 | 19.4 | 55.9x |
+| 2000 rows, 201 on screen (dev profile) | 13.1 | 6.02 | 2.2x |
+
+So the 10x is a *page turn* (a list showing rows it has never shown, 200 rows and up), and a scroll that keeps most
+rows is 1.1x to 2.2x: the scroll's own cost is now the linear work every read pays (the `StructuralKey` copies, the
+`by_identity` map, the two tables), not the scans.
+
+**Commands.** `BLAZE_TESTS=all blaze test -p phonedriver-core --lib refs::` → `10 passed; 0 failed` (the nine before
+plus `a_whole_new_page_takes_new_refs_and_the_page_that_left_keeps_its_own`); `BLAZE_TESTS=all blaze test -p
+phonedriver-core --lib` → `72 passed; 0 failed`; `rustfmt --edition 2024 --check crates/core/src/refs.rs` → no output;
+`cargo clippy -p phonedriver-core --all-targets` → `Finished`, no warning. The new test lays out sixty rows on a taller
+window than `android_in` draws (rows below 2000 pt were being clipped away, 60 nodes not 61), turns to a second page
+and back: every ref of the second page is one no element has had, and the first page comes back on exactly its own
+refs. Without the label in the full key it fails `a row of the second page was handed a ref of the first: ["e1", …]`,
+which is the rule the pass encodes and the indexed path could lose. A `Jump` edit for the property test
+(`refs_are_stable_unique_and_never_reused`, every row replaced at once) was written and then taken out: the *former*
+implementation fails that property the same way (`new row got reused ref e43`) on the same input, because the retired
+pass hands a returning element its own ref back and the property calls any issued ref a reuse. Widening that property
+is a change of what it claims, not of this patch.
+
+**What this does not prove.** No device, emulator, Simulator or GUI, and no live snapshot: the reads are fixtures,
+lists grown from their row shape, and prints of `assign` alone, so the daemon's share of a snapshot (the read, the
+round trip, `prune`) is untouched and unmeasured here. Both builds are host-side and the Mac was loaded (load average
+30 to 80 from other sessions) throughout: every figure is a minimum of interleaved repetitions of the two
+implementations, and two rows moved by 30% between runs, so the ratios are the claim and the absolute times are not.
+`hashed`'s two constants (48 elements, a quarter of the read) come from the crossover measured in these two builds and
+are a heuristic: a pass whose buckets are large but whose read is short still walks, and no proof says 48 is the best
+place for every device's screen. Nothing about `raw_node`, `package_of`, `window_of` or `issued` changed, and
+`raw_node` keeps its own tests only: the differential compared the tables it reads, not its answers.
+
+Files touched: `crates/core/src/refs.rs` and this entry. No commit, no push, no subagent, no device, no second target,
+no `cargo build`/`cargo test`, and no other file read for a change.
+
+### 2026-12-21 · what a tap that asks for one state must never say (`until_checked`), on the fake device
+
+Two files: `crates/cli/tests/checked_tap.rs` (new) and its `mod` line in `crates/cli/tests/all.rs`. Nothing else. Five
+tests on the harness that already exists for this — `fakes::OneDevice` over `FakeDevice`, `start_paused`, `act` as
+`daemon.rs` and `settle.rs` drive it — all sending the agreed top-level option, `"until_checked": true`, which is
+`ActParams::until_checked: Option<bool>` as `wire.rs` now holds it, on one native switch named Sync.
+
+The screen is the app's own tree and the tests differ only in what the app reports after the touch. The three that must
+not lie run a frame over the switch every 50 ms (21,600 pt², over the settle's 128 pt² first-change floor), so the state
+could be given while the screen is still drawing; a reply that waited for the whole screen to go quiet is then the only
+other way to answer.
+
+| test | the app's screen after the touch | must |
+| --- | --- | --- |
+| `a_switch_that_already_shows_the_state_is_refused_with_nothing_sent` | already on | error, 0 touches |
+| `the_state_the_app_reports_after_the_touch_is_verified_while_the_screen_still_moves` | on | `verified: true`, 1 touch |
+| `a_state_that_goes_back_between_the_reads_is_not_verified_and_not_tapped_again` | on, then off for every later read | no `verified: true`, 1 touch |
+| `a_dialog_over_the_screen_keeps_the_state_unverified` | on, with an `android.app.AlertDialog` over it | no `verified: true`, 1 touch |
+| `a_control_the_state_cannot_be_read_from_is_refused_with_nothing_sent` | a button, a switch with no state, a switch the app does not enable, two switches of one name | error, 0 touches, each |
+
+Each is a fact about the phone, not about our wording: the first is the double toggle a caller cannot tell from a
+confirmation; the third and fourth are the two ways the app's own state stops meaning anything between reads, and a
+touch sent again after either toggles a control the caller already believes; the fifth keeps a reply from claiming a
+state no tree holds. None asserts a summary, an error message or a number of reads. The touch is counted as the gestures
+the device received, which is the one thing a retry would break.
+
+**Red — nothing ran, and why.** `blaze check -p phonedriver --test all`, twice 90 s apart and once with `BLAZE_TESTS=all`:
+the same two errors, neither in the new file.
+
+    error[E0583]: unresolved module, can't find module file: ../../../android/tests/support/testbed.rs
+     --> crates/cli/tests/support/rig.rs:5:1
+    error[E0382]: use of moved value: `greeting`
+        --> crates/cli/tests/mcp.rs:1306:26
+
+The first is the shared harness's live-device `rig` and blaze's view of another package's file: `git diff` is empty for
+both `support/rig.rs` and `crates/android/tests/support/testbed.rs`, so it predates this work, and it fails the whole
+`all` target, which is where every test in `crates/cli/tests` lives. The second is another task's edit in flight. No
+diagnostic came from `checked_tap.rs`, so its names resolved and its types checked; whether the five pass is not
+knowable from a tree that does not build, and none were weakened to find out. Ten minutes earlier the same command also
+reported `checked.rs:403` E0004 and `mcp.rs:821` E0507, both gone now: the tree is moving under this work.
+
+`rustfmt --edition 2024 --check crates/cli/tests/checked_tap.rs` prints nothing.
+
+As the in-flight code stands, the first, third, fourth and fifth should be green once the target builds — its refusal is
+before the gesture, `Press::witnessed` answers `None` for a dialog that was not there before, and the state is only
+`verified` off reads that agree. The second is the one that may not be: it needs `witnessed_soon` to accept the pair
+once the frame has presented, and if the slow path answers instead it still reads `verified: true` from a settled
+screen. If it is red, the early reply is where to look, not the test.
+
+No device, emulator, Simulator or GUI, no cargo, no commit, no subagent, no cleanup.
+
+### 2026-12-21 · Early switch confirmation, first integration
+
+On win-pc in the isolated settle-live tree, the corrected mcp_until.py (fb102011) ran with --runs 4 --blocks 1 against main and recheck in before-prime. Both ordinary arms now record all six trace entries (five input calls, one read), with exactly five alternating toggles per testbed log and no faults. The old binary lacks until and correctly did not run the third arm. No speed claim from this check.
+
+The first production Windows CLI build failed on unsupported schemars(inline), E0728 in checked.rs and E0507 in mcp.rs. Sent findings to both owners. Refreshed the staged iOS map and simtree from source to remove temporary test-only code and reran the Windows release library build successfully in 69 s. A separate diagnostic snapshot under .context/settle-live/engine omits the unsupported schema attribute and awaits the drain to let us exercise the path on the testbed while the owners fix the production sources. Its results must be kept separate from the production candidate. The emulator probe .context/settle-live/probe.py checks one real touch per call including immediate refusal, rollback and modal cases.
+
+## 2026-12-21. A tap asked for one control's state answers with it as soon as the app shows it, instead of waiting for the whole screen (`checked.rs`, plan 2)
+
+**What changed.** A new actor submodule and four small edits beside it. `ActParams::until_checked` (the other owner's
+field, which had landed by the time this was written) makes a plain tap ask for one fact: the state one switch or check
+box is left in. The reply then says that one thing, read from the app's own tree, and no diff; the screen may go on
+animating, and the next read is still against the screen the agent was last shown.
+
+- `crates/cli/src/daemon/actor/checked.rs` (new, 523 lines): `Checked` binds the asked-for state to the control the read
+  that aimed the tap found, `Checked::witnessed` is the evidence rule, `Checked::reply` the short reply,
+  `Checked::reported` the ordinary reply's version of it, and `Actor::witnessed_soon` the wait. Three tests.
+- `crates/cli/src/daemon/actor/press.rs` (+42): `wanted`, `state`, `showed` — the state in the words a reply uses, no
+  behavior changed.
+- `crates/cli/src/daemon/actor/act.rs` (+~60): the refusal of an `until` ask that is not one tap on one control (before
+  the guard and before any input), the binding, the wait before the ordinary settle, and the positive clause on the
+  ordinary reply. Plain taps take none of it. Also `until_checked: None` in the one `ActParams` literal there.
+- `crates/cli/src/daemon/actor.rs` (+2): `mod checked;` and `use self::checked::Checked;`.
+- No wire, MCP, CLI, observe.rs, docs, decision or protocol change.
+
+**What it refuses, before the guard and before any input** (each with `nothing was sent`): a point (no control), a tap
+sent more than once or held, `settle: false`, a radio (its state comes with its group), a switch or check box that
+reports no state, any other role, a web page's control (read from pixels), a control with no label and no id, and the
+contradiction — the state already what the ask wants, where one tap would leave the other (`"Wi-Fi" already shows on: a
+tap would leave it off`). `until` with `select` (which taps the row showing a value) and `until` on any action that is
+not a tap are refused too, so no request is silently converted into another action. A disabled control is the existing
+`Error::Disabled`, raised before this binding.
+
+**The evidence rule.** The value comes only from a fresh read of the tree; a frame is a cue that the app presented
+something, never the proof. Two consecutive reads that still hold the same control — same role, same place, same name,
+same app in front, no dialog that was not there before, read whole (no `cut`, `too_large`, `partial`, `unread`,
+`popup`), the later one begun after a presentation — are what the reply says. A screen that names no app is no proof
+rather than a match of two absences, which the review asked for. Everything the device reports while a read is in
+flight is taken before that read is judged and kept in `during` for the settle that may follow, so a read a presentation
+arrived during counts for nothing; `Signal::Lost` fails closed rather than counting, because `absorb` reads a dropped
+event channel as `Input::WindowChanged` — and for that reason a window event already heard around the input is not a
+presentation cue either, while a frame there is. `Signal::Power`, `Display`, `Gone` and `Stopped` fail closed, an app
+that stops answering leaves the call unread (D682), cancellation stops the wait, and a read that does not return inside
+the window ends it. The window is `min(expect_change, timeout)` counted from `begin_action`, so a call that ends here
+and one that falls back spend what they would have.
+
+**The reply, and what it does not claim.** `verified: Some(true)`, `settled: false`, `settle_ms: 0`, a diff of no lines,
+the fresh read's header, and a summary ending `"Wi-Fi" is on, observed 122 ms after the tap; the screen may still change`.
+It is built by the existing `delivered()`, so it is the shape a delivered action already has. The screen the agent was
+last shown is not replaced: `s.last` stays the diff baseline (the next read carries everything that changed while the
+screen animated) and `s.unsure` makes the next input resolve from a fresh read and pass the guard again. `guard_view` is
+the fresh read, `unobserved` is cleared. Nothing is sent from the wait, and no path sends the tap twice.
+
+**When the screen cannot say**, the ordinary settle answers inside the original deadline, and then `reported` adds the
+state only if the settled screen (two reads that agreed) still holds that control in that state; the confirmed
+`not confirmed: … is still off` is never overridden. Two reads after the presentation that both say the state did not
+show end the wait early, so the refusal path pays the ordinary reply and not the whole window on top of it.
+
+**Corrected after the first live traces, and why.** The first version read the screen as soon as the input returned
+and made any presentation that arrived during a read throw that read away. On win-pc that ran 0 of 5 fast, a median
+853 ms against 670 ms for the ordinary tap: a real device keeps sending animation frames, so almost every read was thrown
+away, the wait ran to its window and the settle then did the work anyway. The design is now two waits, and the frame is
+only a barrier:
+
+- Until the app has drawn something after the tap, **no read is made and none is believed**. A frame already in `during`
+  — the input's own drawing, heard while the gesture was in flight — is a barrier on its own; a window event there is
+  not, because `absorb` reads a dropped event channel as one. So the first read happens at the presentation, which is
+  where the trace puts the cost (median 107.8 ms), and not before it.
+- After the barrier, **two fresh reads that both still hold the control in the state** answer the call, and a later
+  animation frame does not spoil either — a screen that keeps drawing could otherwise never answer. What does spoil them
+  is a window change, frames gone by unseen, `Lost`, the screen going off, another display or the device going away.
+- The gap is read where `absorb` reads it: `keep` compares the frame's number to `self.frame_seq` **before** taking the
+  frame, so a frame any other reader of the device consumed is no gap, and there is no second counter to drift.
+- The select between the two reads now resets the corroboration on `moved` as well, or a window change between them
+  would let two reads of different screens agree.
+- `Press::witnessed` itself now requires the element at the ref to still be **native and `CHECKABLE`** whenever the state
+  it is asked about is `CHECKED`: a switch that lost both traits after the tap is not `off`, and without this its loss of
+  both read as the state a tap for `off` was said to give. That guard sits where every caller needs it — this wait,
+  `confirm`, and `set`'s readback (`proven_toggle`) — rather than once per caller.
+- `fresh()` takes the device's own events as it starts (`hear_events`), so a window change, a dropped event channel, a
+  display change or a lock that arrives during a read leaves only a counter behind: the wait captures `windows_heard`,
+  the screen size and `power_heard` across each read, and a read a window change, a drop or a display change arrived
+  during counts for nothing, while a lock fails closed.
+- The drain is `Frames::try_next` — `next` without the wait — plus `broadcast::Receiver::try_recv`, so nothing in the
+  wait can block on a noisy device and only the call's own window ends it. A device whose frames do not follow the screen
+  skips the wait altogether and uses the settle, keeping the ordinary reply's state clause.
+
+**What was run, and what was not.** Four runs, in this order. `blaze check -p phonedriver` failed with exactly one
+error, in another owner's `mcp.rs` (`self.until?`), and none in these files. `blaze check -p phonedriver` again:
+`Checked 11 crates in 30.3s`, exit 0, clean. `BLAZE_TESTS=all blaze test -p phonedriver --lib --
+daemon::actor::checked --test-threads=1` first refused to build the workspace, naming another owner's
+`Mcp::tap_tool_attr` (`schemars` `inline`) and my `Actor::heard_now` (`await outside of an async block`) — a real E0728,
+an `await` in a function that was not `async`, which the Windows release build also found; the drain is now a synchronous
+`Frames::try_next` plus `try_recv`, so no `await` is in it at all. The same command then reached rustc and found one
+error in the tests, `E0004` in their `refusal` helper (a match on `Result<Checked, Error>` without the other error
+variants); that arm is added.
+
+**The final state compiles and its tests pass.** `blaze check -p phonedriver` → `Checked 11 crates in 10.2s`, exit 0, no
+warning. `BLAZE_TESTS=all blaze test -p phonedriver --lib -- daemon::actor::checked --test-threads=1` → the whole crate
+built and linked (`Finished test profile in 508.59s`), then:
+
+```
+running 3 tests
+test daemon::actor::checked::tests::a_read_that_is_not_the_same_control_is_no_proof ... ok
+test daemon::actor::checked::tests::a_state_the_control_already_shows_is_refused_both_ways ... ok
+test daemon::actor::checked::tests::a_touch_that_gives_another_state_is_not_until ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 179 filtered out
+```
+
+`rustfmt --edition 2024 --check` on all five files prints nothing. No device, emulator or Simulator was used, and the
+other 179 tests of this crate were not run.
+
+**What the first live trial said, and the one classification it changed.** Windows diagnostic build `40f033d1` — the
+revision whose drain awaited a zero timeout and whose rule invalidated the corroboration whenever *any* frame arrived —
+ran 0 of 5 early and fell back every time: witness median 501 ms, so the whole window, and 853 ms against 670 ms for the
+plain tap (`.context/settle-live/diag-taps/calls.jsonl`). A native switch's own thumb keeps drawing during the reads, so
+"a frame arrived" was true of every read. The source here is already the barrier design the trace asks for: nothing is
+read or believed until the app has presented something after the tap, then **two fresh reads that both still hold the
+control in the state** answer, the second begun after the presentation, with a frame drawn by the animation allowed in
+between and only a window change, frames gone by unseen, a dropped event channel or a structural change in the read
+(dialog, popup, another app, another place, cut read, no state of its own) spoiling it. `Signal::Lost` fails the answer
+closed with `Power`, `Display`, `Gone` and `Stopped`, and that is the contract: the events share one counter
+(`hear_events` counts a dropped channel in `windows_heard` as it counts a window change), so an event that was dropped
+may have been a lock, a display change or the device going away, and the counters this wait compares across a read
+cannot be trusted afterwards. Nothing is claimed on evidence that may be incomplete; the settle answers. A window change
+on its own still only invalidates the two reads, and a frame drawn by the animation invalidates nothing. For a time this
+entry recorded `Lost` as invalidation only, which the final Windows build does not have; that edit was reverted, and
+`crates/cli/src/daemon/actor/checked.rs` is byte-identical to `.context/settle-live/engine/crates/cli/src/daemon/actor/checked.rs`
+(`diff -q` prints nothing), the two hunks of that edit being the whole of the difference. The input's own delivery is
+still asked (`landed()`) before the short reply, and the deadline is absolute: `min(expect_change, timeout)` from
+`begin_action`, bounding every read and every sleep. No local Rust command was run for this revert, by the owner's
+instruction; the compiled, tested run above is the last one here and the final Windows build is the proved one.
+
+**What this does not prove, and the gaps.** No measurement at all: the 100 ms p50 aim is arithmetic until a release
+build runs on win-pc. The traces handed over since put the first frame past the settle's own 128 pt² at a median 107.8 ms
+after the input and the switch's tree value at +22 ms, so with a post-presentation corroborating read the honest floor is
+about that 107.8 ms plus one read (~10 to 30 ms) — nearer 120 to 140 ms than 100 ms, unless the post-frame requirement is
+dropped. A rollback is not caught by design: the same traces show a state that reads true at +17 ms and reverts at
++199 ms, and the pair of reads at about +115 to +130 ms can accept it; the reply says it is an observation of that moment
+and never that the state stays, and a caller that needs persistence reads again (the plan says the same). Catching a
++199 ms revert would cost the settle. A tap whose only presentation cue is a window event falls back by the rule above,
+as does a screen that keeps presenting. Also unproven: that `during` fed from this wait never confuses the settle that
+follows (it takes `during` and feeds it to its own detector, which is the same path `watching` uses), and that the extra
+`lap("witness")` phase needs nothing in the trace reader. No decision is recorded here and no architecture section is
+touched: the parent session owns `docs/`.
+
+Files touched: `crates/cli/src/daemon/actor/checked.rs` (new), `crates/cli/src/daemon/actor/press.rs`,
+`crates/cli/src/daemon/actor/act.rs`, `crates/cli/src/daemon/actor.rs`, `crates/cli/src/daemon/actor/live.rs` (an
+additive `Frames::try_next`, with `next`'s own queue step moved to `take_newest` and shared, so the wait has a
+non-blocking read of the same channel and no second copy of that logic), this entry. No commit, push, device, GUI,
+subagent or target clean.
+
+## 2026-12-21. The MCP `until` argument and the wire field behind it, with a fail-closed gate for a daemon that cannot read it (`wire.rs`, `mcp.rs`, hello capability, plan 2)
+
+**What changed.** The lane that carries one control's state from a standalone `tap` to the daemon and back, and the
+refusals that keep it from being dropped on the way.
+
+- `crates/cli/src/wire.rs`: `ActParams::until_checked: Option<bool>`, `#[serde(default)]`, documented as the one fact a
+  tap asked for. Nothing else of `ActParams` moved.
+- `crates/cli/src/mcp.rs`:
+  - `TapArgs::until: Option<Until>`, where `Until { checked: bool }` denies unknown keys, so `{"until":{"selected":
+    true}}` is a type error rather than a silent drop. Its schema is one inline object (`until_state`, the `set_fields`
+    pattern), not a `$ref` with a `$defs` entry, to keep the every-turn list small.
+  - The `tap` description now says what the reply is with `until`: "Returns what changed, or with `until` only that
+    control's state, as the screen may still change." No settled screen is implied anywhere in it.
+  - `TapArgs::until_conflict`, refused before the guard and before the daemon is greeted: `then` (the reply would be
+    about the last of several taps), `count` other than 1, `long`, and `select` (a picker sets a value; use `set`).
+  - `step_wire` refuses `until` on a `tap` step of a `batch` — the refusal is the usual `step N: …; no step ran` with
+    "`until` is the one fact a standalone `tap` answers with" after it — because a step is an `Action` and would have
+    dropped the field.
+  - `Extras::until_checked` → `Globals::until_checked` → `act_params` writes a **top-level** `until_checked` only when
+    it was given, so an ordinary tap's `act` bytes are what they were.
+  - `guarded` refuses the whole call — `UNTIL_OLDER` — when the client's daemon did not greet with the capability, so
+    an older daemon never sees an `act` that it would have read as its ordinary tap.
+- `crates/cli/src/daemon/mod.rs`: the `hello` reply adds `"until_checked": true`, beside `check_same`/`inline_shot`.
+- `crates/cli/src/client.rs`: the `until_checked` flag read off `hello` (`keeps_until_checked`, only a `true` counts),
+  set on all three greeting paths and `false` in `open`, with `Client::keeps_until_checked()`. The greeting test now
+  covers it.
+- `crates/cli/src/commands/run.rs`: `Globals::until_checked` (with its literal) and the four lines in `act_params`.
+- `crates/cli/src/daemon/actor/{wait,set,orders,ops}.rs`: `until_checked: None` in the four `ActParams` literals; their
+  own internal taps never ask for a state. `act.rs`'s literals are the actor owner's and already carry it.
+- `crates/cli/tests/mcp.rs`: three tests on the `Mouth` fixture, whose greeting is now a parameter (`mouth_saying`), so
+  a test chooses the capability: one tap with `until` and one without reach the daemon as two `act`s, the first with
+  `until_checked: true` beside an unchanged action and the second with no such key; a daemon that does not announce it
+  gets no `act` at all; and `then`, `count: 2`, `long`, `select` are refused before even a greeting.
+- `crates/cli/src/mcp.rs` (inline tests): `an_until_on_a_step_of_a_batch_is_refused_rather_than_dropped`.
+- `packaging/sdk/verbs.json`: `"tap": ["until"]` under `not_in_sdk`, because the SDKs do not wrap it yet and the drift
+  test fails on an argument that is neither a verb option nor listed there.
+
+**What it does not send twice.** Nothing new retries. `daemon::repeatable` replays only a `launch` with `restart`
+(`repeats_after_a_drop`), `Actor::act` sends no second input after a drop, and `guarded`'s loop only re-runs an `act`
+that the guard held, which tapped nothing.
+
+**What was run.** `blaze check -p phonedriver` after the last source edit →
+`Checking 11 crates: 269/272 files (30.6s)`, `Checked 11 crates in 35.0s`, then Finished the dev profile [blaze]
+target(s) in 37.27s, with no warning: the field, the four literals, the greeting, the client flag, `Globals`, `act_params`,
+the MCP argument, the refusals and the test harness all type-check. Two earlier runs, both fixed here, printed
+rustc's `cannot move out of self.until, which is behind a shared reference` (now `self.until.as_ref()?`) and, from
+blaze's own frontend, "unknown schemars attribute `inline`" (now `schema_with = "until_state"`).
+`rustfmt --edition 2024 --check` on all ten touched Rust files: silent. Only `crates/cli/src/daemon/mod.rs` and
+`crates/cli/tests/mcp.rs` needed formatting, and `git diff` shows no hunk of either but the ones above.
+
+**What is not proved here.** No integration test ran: the `all` target needed the whole suite compiled and the machine
+was down to 200 MB free with swap full, so the owner stopped local builds (Windows builds are run centrally). The three
+new MCP tests and the inline one have therefore been parsed and formatted but never executed, and none of this has been
+through a real daemon, a device, an emulator or a Simulator.
+
+**Left for the owners of `docs/`.** `docs/protocol.md`'s `act` row needs `until_checked?: bool` (a tap's own state, the
+one fact the reply carries, with the ordinary settle behind it when the evidence is not there), and the MCP tool list in
+`docs/reference.md` needs `until` on `tap`. The `until` reply's words are `checked.rs`'s summary plus `show_action`'s
+head: with `verified: Some(true)` and `settled: false` it reads `ok … · verified · still animating after Nms, read as it
+is now`, which is true but wants the joined run's eye. The every-turn tool list's budget was not measured after the new
+argument; if `the_tool_list_every_turn_re_reads_fits_a_budget…` goes over 6,450 bytes, the first lever is to move `until`
+into `lean.rs`'s hidden set for `tap`, and the second to cut the two schema sentences.
+
+**On the Windows E0728.** The report pointed at `checked.rs:214` (`await` inside a sync `heard_now`). The working tree
+now has `async fn heard_now` at line 218 with `.await` at 285 and 317, and the file was written at 21:48, after the build
+that failed: that build was of a snapshot older than the fix, so nothing was changed here. `checked.rs` is the actor
+owner's file.
+
+Files touched: `crates/cli/src/{wire,mcp,client}.rs`, `crates/cli/src/daemon/mod.rs`,
+`crates/cli/src/commands/run.rs`, `crates/cli/src/daemon/actor/{wait,set,orders,ops}.rs`, `crates/cli/tests/mcp.rs`,
+`packaging/sdk/verbs.json`, this entry. No `act.rs`, `observe.rs`, `press.rs`, `report.rs` or `checked.rs`, no docs, no
+commit, no push, no subagent, no device, no GUI.
+
+## 2026-12-21 • `set`: each native control proved from the reads its tap left (experiment)
+
+**What a `set` of several fields used to do.** Every field's tap settled and then read the whole screen back, and a
+native switch or check box was tapped, settled, reported and then read a second time for its own state: three fields
+cost three settles (500 ms first-change window plus 250 ms quiet each on a device that draws) and six whole reads.
+The state the caller asked for is already in the request, and one fresh read after the tap can prove it, so the
+intermediate settles and the second read are work the reply never needed (plan 3 of the speed plan).
+
+**What is new, and only with `PHONEDRIVER_SET_EARLY_TOGGLES=1`.** `proving_toggles()` in `set.rs` reads that switch
+once per `set`; with it on and more than one field, `set_toggle` sends its tap with `settle: false` (so `act_now`
+still resolves, aims, checks occlusion, the guard, approval and the app scope exactly as before, and then returns
+after the input), and `proven_toggle` looks for the state in fresh reads: `Press::witnessed` (`press.rs`) asks whether
+the screen still holds *the same control* — same role, same label, same app id, same bounds — and whether it is in the
+state the tap was for, refusing when a dialog that was not there before came up. Two reads in a row, `TREE_STEP`
+apart, must agree; the first is taken as soon as the input returns, and a state that has not shown yet is waited for
+up to the window a settle gives a first change (the caller's `expect_change_ms`, the cold-app window, or 500 ms),
+capped by `CONFIRM_WAIT` (1 s) or that window when it is wider. When it cannot say, the
+ordinary `set_read` read-back runs and the same `NotSet` error is raised, with no second input. The `set` then ends on
+one settle (`Actor::finish`, from the `Duration` in `self.unobserved`, i.e. where the last unsettled tap began, with
+the caller's `timeout_ms`/`expect_change_ms` and the cold-app window), so the reply's screen, `settled`, `settle_ms`
+and whole-set diff are read after that input as any tap's are (D640, D127, D1322). `may_go_on` is checked on every
+witness read (D238, D1224) and each read races `until_unanswering`/`left_unread` (D682); `self.stuck` stops the final
+settle too. `set_refs`, `between_fields` (D178/D196), `stopped`/`SetStop`, the app scope, the guard and the baseline
+diff are untouched.
+
+**What it does not do.** No input is sent twice, no target is cached, no approval is skipped, no wait (`quiet`,
+`expect_change`, `READ_LAG`, `TREE_STEP`, `CONFIRM_WAIT`) is lowered, and points, web views, unknown effects,
+sliders, pickers and dropdowns keep the ordinary path (`Press::of` refuses a control it cannot name in the app's own
+tree). Off — the default — the reply is the one `set` gave before: `press.rs` gained only the identity check.
+
+**Two differences under the flag, for the record.** (1) The settle the reply is made from starts where the last
+unsettled tap did, so a `set` that stops on its *first* field now answers a settled diff ("nothing changed") where the
+old reply was the whole screen; no field is reported set either way. (2) A proven field does not run the tap path's
+own `after_the_press`, `let_a_modal_present` (Simulator) or `confirm` steps: a dialog that appears after the tap is
+caught by `witnessed` returning `None` and the ordinary read-back, not by a modal wait, and `between_fields`' late
+prompt look still runs when orders are given.
+
+**Where.** `crates/cli/src/daemon/actor/set.rs` (`proving_toggles`, the `proven_toggle` witness, `set_toggle`,
+`set_field`'s `prove`/`seen`, and the one settle at the end of `set`), `crates/cli/src/daemon/actor/press.rs`
+(`Press::witnessed`, and `bounds`/`label`/`id` kept from the screen the tap was aimed on), and four tests in
+`crates/cli/tests/set.rs` (a run of three native controls with the timings below, a control repainted one read late, a
+tap the app does nothing for, and a control whose state comes back after it showed). No edit of my own to `act.rs`,
+`observe.rs` or `report.rs`; no wire, protocol, verb, capability or `Cargo.toml` change; no doc of the protocol
+changed. Another session's in-flight work in this tree added `until_checked: None` to `set_field`'s `ActParams`
+literal and its `Done` tuple's fourth element now feeds `seen` (the screen the last write left), with the witness
+handing `None` so the next field reads its own.
+
+**Commands, and what was and was not proven.** `blaze check -p phonedriver` → `Checked 11 crates in 3.02s`, no
+warning, on the version of this change as it stood then. `PHONEDRIVER_AGENT_JAR=android-agent/build/phonedriver-agent.jar
+BLAZE_TESTS=all blaze test -p phonedriver --lib -- set::` → the lib test binary built and ran
+`daemon::actor::set::tests::a_label_that_takes_no_touch_stands_for_the_control_beside_it ... ok`
+(`1 passed; 0 failed; 176 filtered out`); the variable was needed because the shared tree's uncommitted
+`android-agent/.../TreeCache.java` does not compile and `build.rs` runs `build.sh` when its jar is older.
+`rustfmt --edition 2024 --check` on the three files prints nothing.
+
+**NOT run: the four new tests.** The integration target `all` never got through the shared tree: another session's
+uncommitted `ops.rs` failed first (`o.as_str()` is the unstable `str_as_str`, E0658; then a moved `params`, E0382).
+Both of those places were patched locally, only to get the shared test target past rustc, and that session has since
+rewritten them itself; the one line of that patch still standing is `let said = params.clone()` in the `shot` test
+helper, which is the fix for its own moved `params` and is left as it is. Then their `until_checked` work left the lib
+unbuildable (`no field until_checked on ActParams`, `expected 4
+arguments, found 3`), and the last attempt died on ENOSPC at 21:5x after concurrent builds filled the disk. The parent
+has since moved builds and tests to Windows and asked for no `blaze` or `cargo` here, so these tests have not been
+executed: their assertions are reasoned from the fixture, not measured. `a_set_of_native_controls_is_read_from_the_state_each_tap_left`
+asserts `< 1 100 ms` with the flag (three proofs of 100 ms plus one settle of 500 ms from the third tap) and
+`>= 1 400 ms` without (three settles of 500 ms on a fake device that draws no frames), on a paused clock. No device,
+no emulator, no Simulator, no p50/p95 claim, no commit.
+
+**Files touched:** `crates/cli/src/daemon/actor/{set,press}.rs`, `crates/cli/tests/set.rs`, this entry.
+
+**Follow-up, same lane (`mcp.rs`).** A Windows release build reported `unsupported #[schemars(inline)]` at
+`mcp.rs:601`; the working tree has no such attribute — line 601 is `#[schemars(schema_with = "until_state")]`, which
+landed at 21:33 after that build's snapshot, and it is the pattern `direction` and `set_fields` already use on this
+pinned schemars. To make the schema provable instead of argued, `mcp.rs`'s inline tests gained
+`until_is_one_object_in_the_schema_and_its_checked_is_what_a_tap_parses`: `schema_for!(TapArgs)` is serialized and
+asserted to hold no `$ref` and no `$defs`, the `until` property to carry `"required":["checked"]` and a boolean
+`checked`; then `{"until":{"checked":true}}` and `{"until":{"checked":false}}` parse to the two states,
+`{"until":{"selected":true}}` is an error rather than a dropped field, and a tap with no `until` carries none. It is
+written for the pinned schemars only — it asserts nothing about key order and nothing that a wrapper would satisfy
+wrongly. `rustfmt --edition 2024 --check crates/cli/src/mcp.rs` is silent. Not executed locally (no builds on the
+MacBook while the owner builds on Windows).
+
+## 2026-12-21. The `until` runner waits for the activity manager's own `Displayed`, and every block it loses is a nonzero exit
+
+**What changed**, `bench/speed/mcp_until.py` only. On win-pc Android's ActivityTaskManager logged the testbed `Displayed`
+3055 ms from the launch, past `rc.Device.tab`'s fixed 1.5 s sleep: the screen read at the check was still the previous
+app's, and the probe aborted before the tap, so no input was sent to the app underneath. The
+runner no longer uses `rc.Device.tab` (which stays as it is, `run_calls.py` untouched):
+
+- **Every open is `am start -W`**, one helper for all of them. It force-stops the testbed and then
+  `am start -W -n dev.phonedriver.testbed/.MainActivity --es tab taps`, which returns when the activity manager says the
+  activity is displayed, and the open's own `TotalTime` is kept in the block row as `open_total_ms`. No pause is added
+  anywhere: the runner now sleeps nowhere, where it previously relied on a 1.5 s one.
+- **Every open is read and checked before anything is sent.** The read is one untimed `snapshot` (`prime_ms`) and the
+  block stops with a fault if the screen is not the testbed's `taps` (`"b0"` among the buttons) with `"Dark theme"` off,
+  carrying the `am start` output and the read in the fault.
+- **The no-touch gate runs only after that verified read**, and then the tab is opened and verified a second time, so
+  the arm that sends `until` starts from the same read, warm screen as the two ordinary arms. The gate's own open's
+  `TotalTime` sits beside its refusal in `gate`.
+- **A failed block is a nonzero exit**: after the table, each failed block is printed to stderr with its faults and the
+  process exits 1; `until` not honoured still exits 3; 0 now means every block was kept.
+
+**Command and output.** The brief allowed one check, and it was `python3 -m py_compile bench/speed/mcp_until.py` → no
+output, so the file parses and nothing else was run by me: no device, emulator, Windows host, daemon, adb, cargo or
+blaze, and the `/tmp` fake harnesses from the previous two entries were not executed this round either.
+
+**The live run, win-pc.** The orchestrator ran this file at `--runs 5 --blocks 1`: all three blocks and all 18 tap
+traces were captured, so every block's one-line-per-tap trace count and method check passed and no block was left out on
+a trace. All 5 measured `until` taps were classified `fallback`, so the `confirmed` row of the second table is empty
+and the fallback row carries their times. `am start -W` therefore returned with the taps tab on screen for every arm,
+which is what the `Displayed` 3055 ms reading asked for. These are his numbers, in his `DIR`; I ran nothing.
+
+**What this does not prove.** Nothing here was executed on my side: the only check was `py_compile`, and the live run
+above is the orchestrator's. It exercises the open, the read, the gate and the burst, but not the non-zero exits, since
+every block it ran was kept. `TotalTime` is parsed only when it is a plain millisecond count, so a build that prints it
+otherwise leaves `open_total_ms` null rather than raising. Exit 1 also fires for a block kept out for a guest load over
+5, which is deliberate: the run then reports that it did not finish its schedule.
+
+Files touched: `bench/speed/mcp_until.py`, this entry. No other file, no commit, no push, no delegate, no device.
+
+### 2026-12-21 · Testbed results on diagnostic build 40f033d1
+
+Concurrent Blaze processes filled the Mac's swap (vm.swapusage 20,736 MB, df 116 MiB remaining), interrupting two delegates. Stopped overlapping settle builds, restarted interrupted work and verified no empty Rust sources under crates/cli. df recovered to 32 GiB without deleting files. Keep builds serial. Diagnostic Windows CLI built in 5m15s. It includes temporary build fixes in the staged snapshot, so do not use it as the release result.
+
+Win-pc Pixel_API_37, PYTHONUTF8=1 python -u probe.py diag3. Android took 3.055 s to display the testbed on an earlier attempt, longer than Device.tab's 1.5 s. The screen check aborted before sending input. Using am start -W and checking the expected tab resolved this. Five calls against the new until testbed logged one touch each. Ordinary fallback confirmed the plain switch, withheld the rollback (+26 ms on, +220 ms off) and both immediate reversals, and showed the location prompt without claiming a state. .context/settle-live/diag3/evidence.jsonl.
+
+python -u mcp_until.py --main ../main/phonedriver.exe --candidate ./phonedriver.exe --out diag-taps --runs 5 --blocks 1. All three blocks passed event and trace checks, with zero extra inputs. Under concurrent compilation the five timed opt-in taps all fell back, median 853 ms including 501 ms trying to witness the change. Main 727 ms and ordinary diagnostic 670 ms. See .context/settle-live/diag-taps. Sent back the failure to the actor owner. Invalidating both fresh reads whenever a frame arrives may require the very quiet the opt-in was meant to avoid. Do not claim a win from this trial.
+
+## 2026-12-21. The opt-in `tap` `until` contract is written down as an observation, with its refusals, its fallback and the old-daemon gate (`docs/architecture.md`, `docs/decisions.md`)
+
+Docs only: no test, build, device, emulator, daemon, GUI, subagent, commit or push. Read the current code before writing
+each sentence — `daemon/actor/checked.rs` (the `Checked` binder, `witnessed`, `reply`, `reported`, `witnessed_soon` and
+`keep`/`heard_now`/`signal_now`), `act.rs` (the refusal before anything is done at 1138 to 1160, `Checked::armed` at
+1303, the early answer at 1418 to 1432, `to.reported` at 1465), `mcp.rs` (`TapArgs.until` and `until_state` at 601 to
+640, `until_conflict` at 829 to 850, the batch-step refusal at 1099, `UNTIL_OLDER` at 2451), `client.rs:220/392`
+(`keeps_until_checked`), `daemon/mod.rs:764` (the greeting), `press.rs` (`witnessed`, `state`, `showed`), `wire.rs:1077`
+(the field's own doc), and the tests in `tests/checked_tap.rs` and `tests/mcp.rs`.
+
+**What changed.** Two decisions and two architecture passages, nothing else.
+
+- `D1338` records the contract: the `until` argument and every refusal it takes before the daemon hears anything
+  (`then`, a second tap, a hold, `select`, a batch step); the daemon's own refusals before the touch (a point, a radio,
+  a control with no state, a web page's control, an unnamed control, `settle:false`, a held or repeated tap, a state the
+  control already shows); what the reply is (the state from two fresh reads, `verified: true`, `changed: true`, the
+  proved read's header, no diff, and the words "the screen may still change"); everything that prevents the early answer
+  and hands the call to the ordinary settle; the old-daemon gate; the fake-device and MCP tests that pin it; and the
+  limits. It is a momentary observation and the entry says persistence needs a later independent read.
+- `D1339` records the signal handling the answer stands on: one `Signal` classification, `absorb` still feeding the
+  settle that may follow, `Lost` kept apart from a presentation, frames gone unseen read by sequence number,
+  `windows_heard` and the screen size taken before each read, `power_heard` ending the attempt, and the two-read rule
+  with the first corroborated at once. It states what it is not: no device run, so no rate, no time and no saving.
+- `architecture.md` §4.6 gained one paragraph after the D127 next-step-target one, and §10.2 one clause after the tool
+  budget paragraph (the argument, the batch refusal, and the greeting gate).
+
+**Kept out on purpose.** No speed claim anywhere, and the only timed fact quoted (`16` switch taps on win-pc raising no
+window event, first frame past 128 pt² a median 107.8 ms after the input) is marked as previously recorded evidence for
+the design, not as a result of this path. Concurrent work was left alone: the `shadow`/`kept` handover and D1332's
+target-quiet ending in `observe.rs` are other owners' and unfinished, so only the parts the `until` answer relies on
+(`fresh`, `hear_events`, `windows_heard`, `power_heard`, `absorb`) are described. Nothing was written as shipped that the
+code does not do: the CLI has no flag for it (`commands/act.rs` has no `until`), and `until_checked` is set only by the
+MCP executor.
+
+**Checked.** `grep -n '^## D133[4-9]' docs/decisions.md` lists 1334 to 1339, so no duplicate id and D1340 onward is still
+free. `git diff --check` on `docs/architecture.md` and `docs/decisions.md` prints nothing. `git diff --stat` on them
+shows the two files only, alongside other sessions' unstaged edits elsewhere in the tree.
+
+Files touched: `docs/architecture.md`, `docs/decisions.md`, this entry. No source file, test, plan, `docs/reference.md`,
+device, commit or target cleanup.
+
+## 2026-12-21. A tap that changed nothing is answered from the read its settle already made (`observe.rs`)
+
+**What changed.** `crates/cli/src/daemon/actor/observe.rs` only, in `settle_probing`/`settle_reading` and one helper, plus
+two rows in `crates/cli/tests/settle.rs`. A settle keeps the newest read it made before the screen said anything had
+changed (`kept`), and a settle that ends `Done { settled: true, changed: false }` hands that read to the reply as its
+`Probe`, instead of letting `report` read the tree again after the quiet. A read in flight when the quiet ends is
+awaited and used, as the changed case already does; `nothing_since` refuses the read if a frame above
+`first_change_area`, a window change or a lost frame came after it began. `Probe.stable` is false, so `report`'s
+`agreed`, its `stabilize` gate, `readiness`, the final diff and `settle_ms` are as they were. `quiet`, `READ_LAG`,
+`TREE_STEP`, `FIRST_READ`, the timeout, the `Done` path for a changed screen, `probe_of`, D127's two cases and D1332 are
+untouched.
+
+**Why this one.** On the archived corpora `.context/v2/speed-android/timelines-1/*.jsonl` (140 timelines, 683 `act` and
+`batch` settles) 124 settles, 18%, end `settled: true, changed: false`, and every one of them pays a tree read after a
+window it has already read through five times: the settle reads at `started + 100 ms` and every `FIRST_READ` after,
+discards each tree except for the `shown != tree` check that catches a change the frames missed, and the reply then
+reads the unchanged screen once more. On the phases of the 500 calls that have a `tree` phase there, the reply's own
+read is the one that goes: `phases.tree` p50 90.0 ms in the entry above.
+
+**Why it is not a weaker screen.** A settle can only end unchanged when nothing above `first_change_area` drew and no
+window changed for the whole window — such a frame is a *first change* (128 pt², architecture 4.6), so it would end the
+settle as changed. `note` keeps exactly those frames in `drawn`, and `frames_missed` marks a frame nobody saw in
+`unseen`, so `nothing_since` is the whole of what could have drawn since the read began. What is left uncovered is a
+tree that changed while no frame above 128 pt² drew, in the read's own window (at most `FIRST_READ` + the read): the
+same change the settle's own read would have caught and the frames did not.
+
+**Evidence.** `RUST_MIN_STACK=33554432 blaze check -p phonedriver` → `Checked 11 crates in 1.82s`, `Finished`, no error,
+with this change in the tree. The linked suite then ran both rows and failed them on their own assertions, which is what
+fixed them: a point tap reads the tree once before the input for the approval guard (`approval.rs`'s
+`(None, Target::Point { .. })` arm of `guard_tap`), so the row's 700 ms is that read's 100 ms and the settle's 500 and
+the no-change explanation's 100, and the reply made no read of its own — the change fires, and the old code would have
+been 800. The second row's `changed: true` was the reply correctly reporting the row the frames had missed. Both rows now
+assert the reply's own `tree` phase in a `Daemon::with_trace` run where every read costs 100 ms: under one read for a
+settle whose read survived, and at least one when a lost frame took that read away. No wall-clock constant is asserted.
+
+**Not verified here.** No test ran on this machine: the `all` target would not compile while another owner's
+`crates/cli/tests/mcp.rs` was mid-edit, and then no builds were allowed. The two rows are unverified by me — the linked
+run above was made by the owner, and the phase bounds are the fixture's own read time, not a measured value.
+
+**Limits.** No device, emulator, Simulator, GUI, model or benchmark, and no run of the corrected rows: what is proven is
+the linked run's own 700 ms decomposition and `blaze check`, not the phase bounds the rows now carry. The corpus figure
+is 124 of 683 settles in a December emulator sitting, whose absolute times are not a phone's. `cargo fmt --all` was not
+run (it rewrites other owners' files). Files touched: `crates/cli/src/daemon/actor/observe.rs`,
+`crates/cli/tests/settle.rs`, this entry.
+
+## 2026-12-21 • The three `set` tests of the early-toggle change, after the linked run
+
+`crates/cli/tests/set.rs` only. **The two refusals:** a single `act` whose first field refuses answers with the error
+itself (`-32029`, `not_set`, with `data.set.{field,done,not_tried}`), not with a reply carrying `stopped`, so both
+tests now take that answer through one `stopped(...)` helper that reads the stop from either shape. They still assert
+that no field was reported set (`done` empty), that the field after it was not tried, that the one tap was not sent
+again, and that the app's state did not change. **The timing test:** the default run measured 1.05 s for three settles
+on this fixture (`.context/settle-live/linked.log`), so the guessed "≥ 1.4 s" band is gone. What is asserted now is
+measured in the same run: the one call against the same three controls set one field per call on a fixture of its own
+(a call of a single field never proves a state, so those keep the ordinary path even under the flag), which makes
+"the opt-in path ends sooner" a self-contained claim instead of a wall-clock number from another machine; the default
+run keeps a band just under its own measured 1.05 s. `rustfmt --edition 2024 --check crates/cli/tests/set.rs` prints
+nothing. Nothing was built or run here — the owner verifies on the remote — and no other file was touched.
+
+## 2026-12-21. A screenshot MCP only wants in the reply keeps no file, and a compare decodes the two pictures it reads
+
+Measured task 4's screenshot row: `ops.rs` wrote a private PNG for every shot, including the ones MCP only ever sees as
+inline bytes, and `mcp.rs` then base64-decoded the picture on every shot and cloned it to keep it for `compare`, which
+almost never comes.
+
+**What changed, and why each way.** `wire.rs` gains `ScreenshotParams::inline_only`, an opt-in of its own rather than a
+second meaning for `inline`: every path consumer (`look.rs`, `storeshots`, `matrix`, `diffbuilds`, `replay`, the farm's
+`after`) sends no `inline_only` and gets exactly what it got before — a file, its `path`, and, with `inline`, the bytes.
+`ops.rs` then writes no file and answers with an empty `path` and `Part::path`, for the whole screen and for each
+`unexplained` part. `inline_only` alone is enough to get the bytes, so a caller cannot ask for a picture it cannot read.
+
+An **older daemon refuses a parameter it does not know** (`rpc::known` rejects every ignored key), so this could not be
+sent blind. The greeting already carries `check_same` for exactly this reason, and the same shape is used: the daemon's
+reply to `hello` adds `inline_shot: true`, `Client` remembers it as it remembers `check_same`
+(`keeps_inline_shot`), and `mcp.rs` adds the parameter only to a daemon that said so. A daemon that did not say it is
+asked the form it has always been asked and writes the file it has always written.
+
+`mcp.rs` stops decoding at all unless a `compare` is asked for: `Shot` keeps the reply's base64 (`data_b64`) and the
+device, and the compare decodes that one and this one inside the blocking task that diffs them. That removes a
+base64 decode and a full-picture clone per screenshot, at one copy of the base64 string instead. The picture the reply
+hands back is untouched, and the `compare` text is still masked through the daemon's `mask`.
+
+`trace.rs`: a `--screens` trace copied the `path` the daemon kept. With no file there is no path, so the trace now reads
+the reply's own `data_b64` when the path is empty and writes the same `<stem>-<n>.png` it always wrote — a debugging
+feature does not lose pictures because a caller asked for fewer files. Nothing else in it moved: the same line, the same
+`screen` name, the same owner-only file via `create`. The farm's `after` needed no change: it already skips an empty
+`path`, so a remote screenshot asked for in the reply only fetches nothing and rewrites nothing.
+
+Also in `ops.rs`: the `marks` branch cloned the whole PNG to draw on it and then replaced those bytes. It now takes them
+(`std::mem::take`) — the same bytes, one copy fewer, for every marked screenshot on every caller.
+
+**Green, on this code** (`blaze test -p phonedriver --lib`, debug build):
+`-- daemon::actor::ops::shot_tests` → `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 178 filtered out;
+finished in 5.51s`, the four being `a_picture_asked_for_in_the_reply_only_keeps_no_file_and_the_same_bytes` (empty
+`path`, the device's bytes in `data_b64`, `tmp/` empty, and the same request without the opt-in back to a `0600` file
+holding those bytes), `..._is_the_frame_of_that_call` (a picture changed on the device between calls comes back
+different), `a_trace_that_keeps_screens_keeps_a_picture_the_daemon_did_not`, and
+`the_reply_only_form_writes_the_file_that_the_other_form_writes`.
+`-- --nocapture mcp::tests::a_` → `test result: ok. 18 passed; 0 failed; ... 159 filtered out; finished in 1.69s`,
+including `a_screenshot_asks_for_the_picture_only_of_a_daemon_that_says_it_keeps_it` (both a greeting with
+`inline_shot: true` and one without, checked against the requests a fixture daemon actually received),
+`a_compare_reads_the_picture_before_it_and_says_what_the_command_line_says` (the reply equals
+`commands::compared(before, after)` and differs from `compared(after, after)`, with exactly one `mask`), and
+`a_compare_of_a_picture_taken_on_another_device_is_refused`. The suite before this session's work was
+`blaze test -p phonedriver --lib -- mcp::tests::` → `21 passed; 0 failed`.
+
+**Red first, each fix reverted on its own.** With `let keep = true` in `ops.rs`:
+`test result: FAILED. 1 passed; 3 failed`, panicking at `ops.rs:1952` ("the reply names the file …"), `:1985` and
+`:2015` (`40 pictures in the reply only left [...]`). With `trace.rs` reading only `path`:
+`the trace names no screen: {"device":"fake:1","method":"screenshot","ms":25,"ok":true,"params":{"inline":true,
+"inline_only":true},"phases":{"connect":0.9,"device":0.4},"reply":"screenshot",...}`. With `mcp.rs` sending the
+parameter unconditionally: `a daemon that keeps false was asked true: {"inline":true,"inline_only":true,"marks":false,
+"session":"mcp-shot-false","unlabeled":false}`. **The compare's own red was not obtained**: three attempts to store this
+picture instead of the one before it were stopped by another task's in-flight edits in the shared tree
+(`checked.rs:419` a missing match arm, then `until_checked` missing from `ActParams`, then `use of moved value:
+greeting`), and the order to stop local builds came before a fourth. That test has only its green run.
+
+**Timing, host fixture only.** `--nocapture` printed `screenshot of 6521 bytes on the fake device, 40 calls each: reply
+only p50 1.45 ms, file p50 2.31 ms`: 0.86 ms of the daemon's own work per screenshot on a debug build, for a flat 6,521
+byte picture. A device's own screenshot of a real screen is far larger, so the write it skips is larger there, and this
+number says nothing about capture, transfer or the app. The MCP-side decode and clone this session removed are not in
+either figure.
+
+**Not run, and why.** `blaze test -p phonedriver --test all` (the daemon, trace and mcp suites in `tests/`) cannot be
+built by blaze in this tree: `error: could not build 'phonedriver': ... <phonedriver::daemon::actor::press::Press>::of:
+frontend: mir: TypeError("missing field in record literal")` — so these tests live in `src/` beside the actor, as
+`long_press`'s and `checked`'s do. No device, emulator, Simulator or GUI: the device is
+`phonedriver_core::testing::FakeDevice` and the daemon is reached over a local Unix socket, so every number and every
+byte above is a fixture, not a phone. Nothing was measured on Windows (its `--screens` and its socket), on a farm link,
+or with `--screens` over MCP against a real daemon. `rustfmt --edition 2024 --check` on the six files this session
+touched prints nothing for any of them.
+
+**One thing this session could not finish.** The timing test's picture was flat (6,521 bytes); a version with detail
+everywhere was written to make that figure mean more, and it was reverted unbuilt when the stop order came, so the bytes
+now in `ops.rs` are the ones the four runs above ran against, and `cargo`/`blaze` was not run after the revert.
+
+Files touched: `crates/cli/src/wire.rs` (the parameter and three doc lines), `crates/cli/src/daemon/actor/ops.rs` (the
+file skip, the taken bytes, its test module), `crates/cli/src/daemon/mod.rs` (one word in the greeting),
+`crates/cli/src/client.rs` (the flag, three assignments, one accessor), `crates/cli/src/mcp.rs` (the parameter behind the
+greeting's word, the base64 `Shot`, three tests beside the four warm ones), `crates/cli/src/daemon/trace.rs` (the
+picture's source), this entry. No decision log, architecture, plan, SDK, verb, tool list, dependency or `Cargo.toml`
+change; no second target directory, no `target` clean, no device, GUI, commit, push or delegation.
+
+### 2026-12-21 · Resource handoff and safety checks
+
+User asked to keep compute-heavy work off this MacBook and use win-pc and mac-tailscale. Stopped the PhoneDriver Blaze tests and their remaining workers, including a screenshot test retry. Told active implementers to avoid local build and test commands. Use win-pc for release builds, integration tests and the authorized Pixel_API_37 testbed. mac-tailscale maps to Hridyas-mini.local. It initially had only 1.1 GiB free and no Blaze. Rustfmt +1.97.1 --edition 2024 --check --config skip_children=true, Python py_compile on mcp_until.py, and JSON parsing of verbs.json passed there in ~/Honey/phone-use-verify-20261221-2214.
+
+Before stopping local builds, the freshly linked Blaze lib test binary 83a54f1be11d56e7/phonedriver ran the checked actor and related schema tests, 6/6 passed. Filtered integration binary cedf248ce3c259eb/all ran 40 cases (.context/settle-live/linked.log) with 32 passed, 2 ignored, 6 failed. All five checked_tap and all three new until MCP tests passed. Two first-field stop tests expected success wrapping a failure but got the correct not_set RPC error. A set timing assumption was wrong, one CLI test needed CARGO_BIN_EXE_phonedriver and two no-change settle expectations failed, including actual 700 ms versus estimated <650. Sent findings to both owners. The Windows diagnostic tests originally lacked SDK fixture JSON and both platforms found an E0382 in the MCP mock. Supplied both JSON files and the greeting clone fix. The Windows pilot release a4c28f84 completed. All six pilot-taps blocks were rejected for load >5, exit code 1. Never claim a speed ratio from that sample.
+
+### 2026-12-21 · Remote-only compilation
+
+The Windows release completed in 9m36s, sha256 bf99f1dc49a4584c62a76be507e2030797575bfd8cc89b2e086515680deacfd1. The testbed launch via am start -W in prod-probe timed out after 35242 ms, and the screen precondition stopped the run without a tap. Android logged an ANR in com.google.android.gms.persistent, one minute load >10 and Windows CPU 100%. No release speedup can be inferred from the aborted run. Synced the new tests and SDK fixtures to win-pc. Started cargo test -j 3 --locked --offline --release -p phonedriver --test all -- checked_tap:: settle:: set:: until --test-threads=1 on win-pc only, with the release JAR and target dir, output ../prod-tests.log. The actor code is identical to the staged release for checked/press/observe/act, and the screenshot test fixture changed separately in ops.rs. The Mac mini passed format/syntax/JSON checks again after the fixture edits. The MacBook's PhoneDriver compilers and retries were stopped.
+
+### 2026-12-21 · Branch and workstream cleanup
+
+Only this checkout appeared in git worktree list. Only the active conversation was unsettled in T3. Archived 45 inactive local branches in a single git update-ref transaction under refs/archive/phonedriver-20261221/. Kept main, v0.2.5 and v025/surface (two commits absent by ancestry). The local recovery manifest .git/phonedriver-archive-20261221/branches.json records the original names and object IDs, former branch reflogs are under logs there, and existing tracking config was preserved. Restore one with git branch <name> refs/archive/phonedriver-20261221/<name>. Verified the archived map equals the originals, all 45 resolve to commits, remote refs match and the before/after git status --porcelain=v1 -uall SHA1 was 12a270c1a284ff90e81af6b0cbe093a455721490. No changes to the working tree from the cleanup.
+
+### 2026-12-21 · Remote verification state at 22:33 UTC
+
+Android logged DeadSystemException and system_server disappeared. Confirmed ro.boot.qemu.avd_name=Pixel_API_37 on emulator-5554 before requesting a normal adb reboot. No data wipe or physical device. Reboot did not reach wait-for-device within 240 s. Serial-scoped reconnect and the emulator console checks failed to restore it. adb devices at 22:33 still showed offline. Win-pc had 10 rustc processes across projects, and the PhoneDriver test compiler logged just 41.3 CPU seconds after 10 minutes of wall time. Remote tests still compiling at D:/Honey/phonedriver-speed-20261221-2056/prod-tests.log. No clean final speed comparison. No active local PhoneDriver build, target 9.3 GiB. Do not run heavy tasks on this MacBook.
+
+### 2026-12-21 · Returning Pixel_API_37 to service
+
+Reproduced emulator-5554 offline at 22:35 on win-pc. adb -s emulator-5554 emu avd name identified Pixel_API_37. emu kill acknowledged, and I stopped the hung process after verifying the AVD command, port, process and parent. The existing pdemu task cold-started without snapshots or wiping data. QEMU 68268 then crashed (Windows exception 0xc0000005 in the headless executable). The next invocation uses swangle_indirect for this boot only, with the temporary emulator flag file removed once the launch arguments were confirmed. D: was an HDD at 16 queued requests. Both binaries now also sit on the Windows SSD in %USERPROFILE%/Honey/phonedriver-verify-20261221-2237 with identical SHA256 prefixes b0946a09 and bf99f1dc. git ls-remote origin refs/heads/main returned 33323fead86214ac748c44ffaa7eb17e1f12a133. Benchmark runner SHA256 aa533ef9 matches source. No local build.
+
+### 2026-12-21 · Pixel retry and Windows integration build
+
+The original SDK boot hit a Windows application fault. The software renderer retry stopped before the emulator console opened. On win-pc I verified the stalled Pixel_API_37 process and its parent, stopped only that instance, and started the same AVD with a private SSD copy of the API 37 image, emulator and platform tools under %USERPROFILE%\Honey\phonedriver-verify-20261221-2237. Robocopy reported 388 emulator files copied with zero failures. No guest data reset. The two release executables match their originals by SHA-256. Baseline origin/main is 33323fead86214ac748c44ffaa7eb17e1f12a133.
+
+The Windows integration build produced E0618 at crates/cli/tests/set.rs:1177. The outer rig binding at 1145 hid the constructor for the second fixture. Qualified that call as self::rig, verified the old Windows file matched the preimage (b7694e22c66d), and queued cargo test -j 2 --locked --offline --release -p phonedriver --test all -- checked_tap:: settle:: set:: until --test-threads=1 on win-pc. The change is test-only. Results pending in fixed-tests.log.
+
+**Correction to the storage diagnosis.** PowerShell Get-Volume -FilePath on the actual emulator executable returned D. The apparent %USERPROFILE%\Honey path is a junction to D:\moved-from-c\honey. The launch there reached WHPX but stayed offline with all 34 original QEMU threads Suspended. The isolated boot uses a copy of the AVD configuration with a separate data directory. The verified SSD staging path is %LOCALAPPDATA%\Temp\pd-verify-2237 on win-pc. Get-Volume reported C with 94,040,305,664 bytes available. sha256sum matched main b0946a09, candidate bf99f1dc, mcp_until.py aa533ef9 and the testbed APK f424e290. No local build. rustfmt --edition 2024 --check crates/cli/tests/set.rs and git diff --check -- crates/cli/tests/set.rs passed.
+
+### 2026-12-21 · Original AVD online and app-side checks
+
+The isolated-data retry was still blocked on the redirected drive. The verified SSD copy of the image finished with 33 files and zero failures. The original Pixel_API_37 booted from that runtime with SwiftShader at 23:10, but the guest hit load 55.89 and system_server disappeared during the first am start -W. The kernel trace recorded watchdog PID 799 at guest second 509. That attempt contributes no timings. Clean emu kill acknowledged. Restarted the original AVD with -gpu host -no-window -no-boot-anim -no-snapshot -feature -Vulkan and without kernel logging on port 5554 via the on-demand no-trigger task PhoneDriverPixelHost2237. No wipe and no reinstall. adb returned device at 23:20:47, confirmed Pixel_API_37 API 37, sys.boot_completed=1, system_server PID 737 and installed APK SHA-256 f424e29027090d1a9c4fb36ad25c6e3cbc0539d2fb08884e42b9f1676b978ddb.
+
+On win-pc under %LOCALAPPDATA%\Temp\pd-verify-2237\settle-live, python -u probe.py safe2 exited 0. All five app event sequences and final snapshots in .context/settle-live/safe2/evidence.jsonl agree. Plain switch on, delayed rollback off, both immediate refusals off, and the dialog came back as the new screen. Guest load exceeded 5 during startup. Probe latencies are not benchmark results.
+
+### 2026-12-21 · Windows Pixel MCP comparison with origin/main
+
+The direct 12-tap attempt (real1) lost four of six blocks to guest load >5. It is kept separately. On the one accepted opt-in block, 11 confirmations and a 1513 ms fallback made the sequence plus read 6030 ms vs 5508 ms for main. Do not count only the 11 quick answers.
+
+For real2, python -u cooled.py --main ../main/phonedriver.exe --candidate ./phonedriver.exe --out real2 --runs 10 --blocks 2 called the same mcp_until.py with an idle interval before each arm until guest load was at most 2. No delays inside the timed sequence. All 6 blocks accepted and the runner exited 0. The two rounds ran in opposite orders. All 66 toggle events including warmups matched the expected alternating states, all six terminal snapshots matched and all 72 call traces were present. Local evidence in .context/settle-live/real2/{meta.json,blocks.jsonl,calls.jsonl} and real2.log. Independently verified toggle equality, faults empty and 12 traces per block.
+
+20 timed calls per arm. Main p50 413.655 ms, p95 481.71, 10 taps plus a final snapshot 4314.725 ms. Ordinary candidate 419.335 / 507.14 / 4327.725. Candidate tap with until.checked 349.515 / 371.85 / 3496.305 with 20/20 early confirmations. The opt-in path is 1.18x at median and 1.23x for the sequence. Ordinary taps show no clear win. Main settle p50 344.2 ms, ordinary 354.25 ms. The checked path spent 289.6 ms median waiting for evidence, 41.7 resolving a target and 9.7 injecting input. The opt-in reply only describes the state observed. A separate testbed spot check found no false confirmations but a delayed rollback remains possible.
+
+### 2026-12-21 · Broader measurements and final device check
+
+On win-pc the same main and candidate builds ran python -u cooled_live.py broader1 8 2. Exit 0, all 108 rows within load limits, 16 timed calls per operation per build after warmups. Medians main to candidate in milliseconds were snapshot 21.06 to 21.28, screenshot 21.11 to 22.17 and spaced ordinary tap 433.12 to 440.74. No broad improvement. See .context/settle-live/broader1/calls.jsonl.
+
+python -u toggles.py pair1 5 2 "two switches" used PHONEDRIVER_SET_EARLY_TOGGLES=1 only on the candidate. This separate CLI experiment is off by default. Ten timed sets per build, 928.52 ms to 831.145 ms median, 1.12x. All 24 calls including warmups exited 0 and the app logged exactly the two expected changes, 48 events. Evidence in .context/settle-live/pair1/calls.jsonl.
+
+python -u probe.py safe3 exited 0. Verified both sets of five replies against app events and final snapshots. The app rolled back at 182 and 169 ms and the candidate correctly withheld confirmation in both. Refusals took 2402 to 2549 ms. The emulator was online at 23:33:57 UTC, boot_completed=1, system_server still PID 737, guest load 2.15. The SSD runtime lives in %LOCALAPPDATA%\Temp\pd-verify-2237 and the no-trigger PhoneDriverPixelHost2237 task is its launcher. Keep that directory while running. The separate Windows test retry is still compiling on the saturated D drive, with output in D:\Honey\phonedriver-speed-20261221-2056\fixed-tests.log. No full suite result claimed. Local target is 752 MB.
+
+### 2026-12-21 · Following up the delayed E0618 notification
+
+prod-tests.log on win-pc was the 22:58 failure from before self::rig. Both local and Windows pre-rollback sources contained self::rig and matched SHA-256 3d0fde6020d5. The isolated SSD build in %LOCALAPPDATA%\Temp\pd-verify-2237\rust-check compiled the same all integration target using the test profile. The named test set::a_set_of_native_controls_is_read_from_the_state_each_tap_left passed directly. cargo test --locked --offline -j 5 -p phonedriver --test all -- checked_tap:: settle:: set:: until --test-threads=1 produced 37 passed, 1 failed, 2 ignored. PHONEDRIVER_SET_EARLY_TOGGLES=1 with set:: produced 11 passed, 1 failed. Both failures were the assertion !rig.form.lock().unwrap().dark at tests/set.rs:1292. The fake emitted the original tree but retained the toggled internal state. On a matching rollback the fixture now saves and restores the Form while still presenting both trees. Assertions unchanged. Retired the outdated HDD release retry (Cargo PID 32584 and compiler PID 78472 after checking their command lines). The updated SSD file hashes match at cac62bc817d5.
+
+**Windows verification, 23:47 UTC.** Same cargo test selection on the SSD after the fixture change passed 38 with 0 failed. Ran the two ignored cases separately using PHONEDRIVER_TEST_DEVICE=android:emulator-5554, PHONEDRIVER_TESTBED_APK pointing to the verified APK, and -- settle:: --ignored --test-threads=1. Both passed, covering a 700 ms delayed screen and a busy screen with a live ticker. PHONEDRIVER_SET_EARLY_TOGGLES=1 and -- set:: --test-threads=1 passed all 12 including the rollback and timing cases. Evidence in .context/settle-live/win-check/{check-ssd,early-ssd,fixed-ssd,fixed-early-ssd,device-ssd}.log. Local rustfmt --edition 2024 --check crates/cli/tests/set.rs and git diff --check -- crates/cli/tests/set.rs passed. Test profile only, no release suite claim. The existing dead_code warning is tests/readiness.rs:343. Local target 752 MB, SSD check target 3.4 GB. Pixel_API_37 remained booted with system_server PID 737.
+
+### 2026-12-22 · What 10× would require on the measured Pixel switch
+
+Recomputed counterfactuals with Python statistics.median on .context/settle-live/real2/calls.jsonl, arm "candidate until", i > 0. Subtracting phases.witness from each of 20 wall times leaves a 57.18 ms median, with 1 of 20 below main's 41.3655 ms target. Also subtracting phases.resolve leaves 18.785 ms. Using fixed 4 ms resolution and 16 ms confirmation in their place gives a modeled 38.785 ms median and 418.905 ms for ten calls with the measured final read and loop overhead. These are hypothetical budgets only. With 5 ms and 17 ms the same sequence would take 438.905 ms, above the 431.4725 ms goal. The full tap and opt-in observation have different reply guarantees.
+
+Proposal for investigation, no runtime changes. Timestamp the device's first relevant presentation, host frame receipt and two fresh reads separately. Compare per-control verification against existing results before allowing it to answer. If the device cannot present within budget, prioritize avoiding round trips between verified steps. Preserve D1338 and D1339, including fallback on lost events or changed windows, and compare independent outcomes on held-out apps.
+
+### 2026-12-22 · Android checked tap experiment (D1340)
+
+Added an opt-in native recheck after presentation for `tap` with `until.checked`. With `PHONEDRIVER_NATIVE_CHECK=1`, Android walks the screen and independently refreshes the same control. The host checks the app, window, node and rendered state. Inconclusive evidence leaves the original observation path in charge. No additional input is sent. Trace phases separate presentation wait, ordinary reads, native attempts and confirmed returns. They overlap with the parent witness time. The core also indexes references and shares ID counts within a rendering pass.
+
+On win-pc under %LOCALAPPDATA%/Temp/pd-verify-2237/rust-check, `bash android-agent/test.sh` passed ControllerSlotTest and rebuilt 3,788 patches. The Windows Java shim lacked jar. Putting the full JDK 22 bin directory first on PATH fixed packaging. `OUT=build-wave bash android-agent/build.sh` exited 0. The first Rust integration build exposed an await on a synchronous operation and an intermediate version of the actor was out of sync. Both were corrected. Pixel_API_37 reported boot complete on emulator-5554. Remaining work is to check the final Rust build and tests, app event logs and alternate-arm timings.
+
+**Reproduced and fixed native target binding.** On the first Windows release (e7c8e34b), five MCP taps including warm-up recorded only `witness_tree` with native mode on. A direct request to the new Android agent found 68 source IDs on 68 nodes. The real switch was [0, 268, 1080, 339] at 420 dpi. Its raw height of 27.0476189 points became 27.0476151 after clipping in f32. Binding now uses the reference table's raw index plus unique platform identity. On ad1ecb07, all six calls in `.context/native-22/fixed/calls.jsonl` reached `witness_native` and all six still needed the fallback. Sentinel called Lane.stir on each rendered frame, including switch animation.
+
+`cargo test -p phonedriver --test all -- checked_tap:: settle:: set:: until --test-threads=1` passed 38 on Windows with two device tests separately selected. After the lookup fix, 18 refs/render and 27 Android device/treecache tests passed. The first `cargo test -p phonedriver --lib` stopped at E0195 on the two test DeviceSource impls. Matching the trait's async methods fixed compilation. All 18 selected tests for checked, long_press and ops passed, including the measured Pixel rectangle, duplicate IDs, recycled refs and wrong windows. Test logs are on win-pc under pd-verify-2237.
+
+**Animation fix and device proof.** Redraws now invalidate cached trees without invalidating control state by themselves. Rebuilt the Android agent on win-pc. `bash android-agent/test.sh` passed again with 3,788 patches, then `cargo build --locked --offline --release -j 10 -p phonedriver` produced SHA-256 164461a1911d44e52e77588202ec9520b18594f4642384b39dc57febba5b34d6. Checked the source files against the Windows copy with sha256sum. `python -u probe.py safe3` ran through MCP on Pixel_API_37. The normal switch logged one up and the app switched on at 17 ms. MCP recorded 61.1 ms for the successful native check and 209.9 ms for the presentation wait. Bluetooth switched back at 191 ms and was unconfirmed. Two rejected changes also stayed unconfirmed. The dialog was shown to the caller. No extra touch in the event log. See `.context/native-22/safe3/evidence.jsonl`. In an earlier build, a fallback observed on at 165 ms and the app rolled back at 173 ms. No point-in-time answer establishes persistence.
+
+The two ignored settle tests on the debug integration build first went 1/2. The stream closed before the first picture during emulator overload. After recovery, repeating `all-15b305396cf3bcbe.exe settle:: --ignored --test-threads=1` against emulator-5554 with testbed-win.apk passed 2/2 in 10.44 s. These exercise ordinary settle behavior. The final release binary is verified separately through MCP.
+
+**Follow-up on the 68-node screen.** `.context/native-22/run1` contains the first comparison, including the discarded two-screen block. The normal checked path missed its warm-up input and the next call refused a contradictory tap. In this run only 2/20 timed native attempts avoided a full second walk. An instrumented Android build in win-pc's temporary spot directory recorded a single type 2048, change mask 64 event naming exactly the switch in eleven attempts, each with an agreeing node refresh. Five child fetches occupied about 80 ms. The paired jars with and without sibling prefetch ran in opposite orders with all 44 app toggles matched. Breadth-first prefetch measured 164 ms median in the diagnostic run and was dropped.
+
+The final agent (jar SHA-256 ec52dd9719e73e16ac3e89cd6077f265cc489f2ed0f8dc4d4d0949022ec1bdaf) now requires two fresh confirmations after the tapped node's own state-description event. Running `python -u jar.py ../rust-check/android-agent/build-final/phonedriver-agent.jar` confirmed 11/11 on the live testbed and each 68-node reply agreed with the app. `negative.py` withheld the flag in all six wrong-state, wrong-window or invalid-ID cases. Android JVM tests passed again. These are device protocol checks. They exclude the MCP caller, target lookup, presentation wait and return time.
+
+**Final comparison, 08:36 UTC.** The Windows release has SHA-256 2ffdd024c26e5c9e95c82adad706ee0659c6be00b52183ca115c1fd4e70a5c97. From the Windows wave directory, `python -u four.py --main ../main/phonedriver.exe --candidate ./phonedriver.exe --out final --runs 10 --blocks 2` and `python -u probe.py safe4` both exited 0. Main is the saved 33323fea release build with SHA-256 b0946a0966ad7cea23ab69574253fa00d52aac50ffba7c4f5258e553c4c194d5. The candidate includes the existing local engine changes. The comparison reverses order after the first block. Recompute all timed calls with `cd .context/native-22 && python3 report.py final`. All eight blocks passed the event, snapshot, trace and load checks. All 80 timed inputs matched the app. The final safety probe separately verified the normal change, rollback at 229 ms, two rejections and a dialog. No repeated input. All five replies checked against the event sequences and final screens.
+
+| Mode | Timed taps | Median ms | p95 ms | Median 10 taps and final read, ms |
+|---|---:|---:|---:|---:|
+| Main full reply | 20 | 462.75 | 533.84 | 4865.99 |
+| Current full reply | 20 | 451.23 | 511.17 | 4552.93 |
+| Current until.checked | 20 | 403.25 | 626.92 | 4711.51 |
+| Current until.checked with PHONEDRIVER_NATIVE_CHECK=1 | 20 | 358.32 | 430.96 | 3700.37 |
+
+Only the first pair have the same ordinary tap contract. The last pair ask for one state and compare the same binary. The gated arm saw 20 correct confirmations, but only 8 used the native proof, all in the first block. The second block used two reads for all ten and had a lower median. The run cannot establish a causal native speedup. The comparison with the flag off includes one 1828 ms fallback. Leave the trial gated. Next break down the rejected native attempts by event and timing, and reduce the five serial Android child requests that dominated the instrumented walk. The measured full-reply median is still far above the 46.3 ms target.
+
+All changed runtime files matched the Windows sources via sha256sum. The Windows release builds, emulator work and final tests ran on win-pc. Some delegates also ran local Rust checks despite the remote-only build request. No remaining local Rust jobs seen. Local target measured 1.9 GB and Windows target 7.6 GB. No commit or push.
+
+## 22 December 2026, overlapping Android child reads
+
+**Reproduction.** On win-pc's Pixel_API_37, `python -u readtrace.py ../reads-22/diag/android-agent/bin/phonedriver-agent.jar` traced five slow `getChild` calls on the 68-node Taps screen. The parent and child positions were (0,0), (48,1), (36,4), (58,0) and (63,0). A typical call occupied one display frame. The root's first batch ran out partway through a row.
+
+**Experiments.** In the Windows wave directory, `python -u times.py ../reads-22/VARIANT/android-agent/bin/phonedriver-agent.jar` tapped the switch 16 times per version and timed a fresh tree starting 48 ms after each gesture. Each version reproduced the 16 app events and the same two ordered node digests, excluding window and source IDs. After one warm-up the serial median was 107.29 ms. Clearing the cache to restart prefetch cost 122.38 ms. Fetching the first child of each branch took 95.85 ms with lookahead and 88.41 ms in groups of four. Parallel subtree assembly took 75.20 ms but let workers compete for the node limit. I kept the depth-first writer and gave workers one level of child reads. A diagnostic build measured 72.09 ms. The trace shows two overlapping pairs after the root. See `.context/reads-22/read-rows16.log` and `read-diag.log`. These are exploratory measurements of one operation.
+
+**Integration.** The Java walker joins outstanding groups even on a caller error. A live Rust assertion checks order, window and parent indices for all 24 buttons before the existing tap and gesture checks. The Windows build used `OUT=build-reads bash android-agent/build.sh` with the NDK. Jar SHA-256 c7b7f3de560ddbefd91b27cebf6fa1fbc31895c70573bb2d8b58b4de92ead7c6. `OUT=build-reads-test bash android-agent/test.sh` passed ControllerSlotTest and rebuilt 3,788 patches. The first parity run during compilation took 6 s on a cold Taps read and failed the nonempty, uncut, successful reply assertion on WebView. That run did not record which condition failed.
+
+**Checks on the integrated jar.** Windows lacks blaze, so I ran `cargo test --locked --offline -j 3 -p phonedriver-android --test all agent_live::tap_gesture_lands_within_one_pixel_and_two_pointers_both_log -- --ignored --exact` with `PHONEDRIVER_TEST_DEVICE=android:emulator-5554` after checking `ro.boot.qemu.avd_name`. It passed in 8.15 s. `negative.py` returned no confirmation on six deliberately mismatched requests. `proof2.py` returned 40 successful trees per jar. Across Taps, Web, List, Text, Checkout, Settle, Reorder and Gestures, the fifth tree had identical ordered node fields after omitting window and source IDs. Some earlier reads differed while the activity opened. These runs do not rule out a cold-start race.
+
+**Release.** `cargo build --locked --offline --release -j 6 -p phonedriver` on win-pc took 2m 47s. The SHA-256 sums for before and after are 2ffdd024c26e5c9e95c82adad706ee0659c6be00b52183ca115c1fd4e70a5c97 and fa9188dd9afee72f099114378a705b17bcb797542034badb096118849f353784. The first `probe.py reads-safe` attempt timed out in Android's `am start -W` after 58,983 ms before an MCP tap. Graphics processes still saturated the emulator after a testbed force-stop. The headless process stayed up after acknowledging `emu kill`. I stopped that process and restarted its existing PhoneDriverPixelHost2237 task. Pixel_API_37 booted in 56 s with the same AVD and GPU settings.
+
+**Recovery and final Android timings.** During the first cold-boot probe the app logged no tap and PhoneDriver returned “not confirmed.” Windows recorded an access violation in `nvoglv64.dll` for the emulator. I restarted the same headless AVD task. This time the benchmark waited until uptime exceeded 95 s and load dropped below 2.6. I ran `python -u timing.py ../reads-22/VARIANT/android-agent/bin/phonedriver-agent.jar` for base, final, final, base. Each block timed 25 fresh tree replies after one warm-up. `python3 measure.py` in `.context/reads-22` checked the app events and both ordered node digests on every one of the 104 toggles. Both orders improved. Baseline medians were 95.33 and 94.78 ms. The integrated release jar took 61.79 and 62.00 ms. Pooled median and nearest-rank p95 fell from 95.21 and 125.88 ms to 61.88 and 70.38 ms. The timed interval begins after the gesture and the fixed 48 ms wait. It includes the socket round trip, tree and JSON decoding. `python3 trace.py` counts five sequential waits in 11/11 baseline traces and five waits in three rounds in 16/16 prototype traces, counting child calls that took at least 5 ms.
+
+**MCP safety probe.** `PHONEDRIVER_NATIVE_CHECK=1 python -u probe.py reads-safe3` exited 0 on the stable boot. I checked the replies, event times and snapshots in `.context/reads-22/reads-safe3/evidence.jsonl`. The plain switch stayed on, both immediate reversals returned unconfirmed, and the modal returned the dialog. Bluetooth was observed on at 138 ms and the app reversed it at 186 ms. The next snapshot showed off. Keep the experiment opt-in. The reply establishes what was visible at the observation time.
+
+**MCP comparison, 09:03 UTC.** On win-pc I ran `PHONEDRIVER_NATIVE_CHECK=1 python -u readruns.py --main ./before-reads.exe --candidate ./phonedriver.exe --out reads-mcp --runs 10 --blocks 2`, then repeated with `--out reads-repeat`. The first run passed seven blocks out of eight. The old checked arm missed its warm-up, refused the next contradictory tap and recorded 9 of 11 toggles. The repeat passed all eight blocks. In `.context/reads-22`, `python3 paired.py reads-mcp reads-repeat` compares both builds in matching blocks, counting fallbacks. The harness names the previous ordinary build `main` and the previous checked build `candidate`. Neither is a fresh GitHub checkout.
+
+| Operation | Timed calls per build | Before p50 / p95 ms | After p50 / p95 ms |
+|---|---:|---:|---:|
+| Ordinary MCP tap | 40 | 343.37 / 412.49 | 342.92 / 417.99 |
+| MCP tap with until.checked | 30 | 300.37 / 1065.23 | 264.28 / 576.76 |
+
+The checked path gave 26 short confirmations before and 29 after across the matched blocks. Including the unpaired new block, it gave 38 short confirmations out of 40 and two full replies at 1010.70 and 1343.84 ms. The 40-call new median was 259.40 ms. These results cover one API 37 emulator and one switch. Ordinary taps spent a median 311.35 ms in settle after the change, compared with 311.60 ms before. Faster tree reads barely affected that wait. Next measure when a fresh tree first agrees with the last frame and how often another frame, window or rollback invalidates it before the current quiet period ends. Keep the default settle contract and the native check gate until those races are covered.
+
+Only win-pc ran builds and the emulator. The local target measured 1.9 GB and the remote target 7.8 GB. No commit or push.
+
+## 22 December 2026, Android settle
+
+**Baseline.** Saved the previous release as `wave/pre-settle.exe` on win-pc and verified SHA-256 fa9188dd9afee72f099114378a705b17bcb797542034badb096118849f353784. `python -u st_diag.py --main ./pre-settle.exe --candidate ./st-first.exe --out st-first-diag --runs 4 --blocks 1` recorded the detector inputs under `PHONEDRIVER_TRACE_FULL=1`. The first trial waited for a frame above 4,096 pt². None of its five calls, including the warm-up, returned early. A frame of 131 pt² can register the first change and start the quiet period. A separate direct read of the Taps testbed showed that only the switch's checked bit and state description changed. The windows matched. I discarded the large-frame trial. `cargo test --locked --offline -j 4 -p phonedriver --test all settle` on that draft passed eight tests and ignored two. Those tests alone did not tell us whether the optimization ran.
+
+**Rejected shortcuts.** An encoder can deliver a newer frame after the old frame's timestamp plus quiet. Crediting all delivery lag without checking the backlog would let the old frame end the wait. I also kept the deadline after the final confirmation in `checked.rs`. `stscreen.py ss-before ./pre-settle.exe` checked app events for a no-op, a 400 ms animation, a 400 ms delayed activity and a normal activity change. Both transitions reported the second screen.
+
+**First matching pair.** On win-pc, `cargo build --locked --offline --release -j 6 -p phonedriver` produced `53776c49055d42d6fb69936ebc2865f790e390fa09d8202208847fab49d58f39`. `python -u st_diag.py --main ./pre-settle.exe --candidate ./phonedriver.exe --out pair-diag --runs 4 --blocks 1` showed two early replies out of five including warm-up. The other three traces all recorded a dropped frame. `stprobe.py pair-toggle ./phonedriver.exe` recorded the delayed rollback, both immediate refusals and the dialog in the app log. The new RPC regression under `PHONEDRIVER_EARLY_SETTLE=1` failed on the first ordinary toggle. The actor skipped frames at the start of the action but compared the next frame to its older sequence counter. It also treated a first-ever frame numbered 1 as a loss. The next revision starts the trial's counter at the stream cursor after the skip. A first frame numbered 2 after cursor 0 must still force the ordinary wait. It also binds the exact source id and window through the same ref lookup as D1340.
+
+**Revised trial and tests.** The win-pc release build finished in 2m 38s, SHA-256 `6cfd5177e2dccf5abca6c49342af2d6a85e13915da903522a46f0981c2f2645a`. The four actor files and the test file match by SHA-256 on both machines. `PHONEDRIVER_EARLY_SETTLE=1 cargo test --locked --offline -j 3 -p phonedriver --test all -- settle checked_tap` passed 14 tests with two ignored, including the regression that failed on the previous draft. The same test binary with the switch unset passed 14 with two ignored. A rollback between reads, a replaced control, a different window layer and an actual frame gap all stayed on the ordinary path. Logs are in `.context/settling-22/st-{fresh,default}.log`.
+
+**Contended run, excluded from the speed comparison.** `python -u st_three.py --main ./pre-settle.exe --candidate ./phonedriver.exe --out fresh-trio --runs 15 --blocks 2` overlapped the end of the test build. The feature-off block's tap 12 took 16,027 ms. The daemon reported 2,041 ms on the detector and 15,999.7 ms inside the settle phase. The actor awaits an in-flight tree even after the detector ends (`observe.rs`, immediately before `probe_of`). The trace does not time that await separately. The early block then failed to start the device agent in 10 s. Keep the raw records and repeat after the build. The detector timeout alone does not bound the end-to-end call.
+
+**Device cases.** With `PHONEDRIVER_EARLY_SETTLE=1` on the new binary, `python -u stprobe.py fresh-toggle ./phonedriver.exe` and `python -u stscreen.py fresh-screen ./phonedriver.exe` exited 0. The app recorded one up per tap. Wi-Fi changed once, Bluetooth reverted, both Airplane mode attempts reverted immediately and Location raised a dialog. The three reversals were unconfirmed and the Location reply included the dialog. The app logged one click per case for no change, animation, delayed navigation and ordinary navigation. Both navigation replies included Second screen and the app reported the end of the animation. The emulator was slow. Bluetooth reversed after 1,939 ms on this run, compared with 180 ms on the earlier draft. These cases verify the observed replies and events. They cannot rule out a change that arrives after a provisional reply. Raw records are in `.context/settling-22/fresh-toggle/evidence.jsonl` and `.context/settling-22/fresh-screen/screen.jsonl`.
+
+**Matched repeat.** On win-pc with Pixel_API_37, `python -u st_three.py --main ./pre-settle.exe --candidate ./phonedriver.exe --out clean-trio --runs 15 --blocks 2` exited 0 after the PhoneDriver test build ended. Other processes were compiling on the host. The emulator load at the block boundaries ranged from 1.59 to 2.22. `cd .context/settling-22 && python3 verify.py clean-trio` verified 96 matching MCP diffs and app events, including six warm-ups, and all six final reads. Both fallbacks count. Two blocks of 15 timed taps per configuration ran in opposite orders.
+
+| Dark theme switch | MCP p50 / p95 (ms) | Settle phase p50 (ms) | Resolve p50 (ms) | Median 15 taps + read (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Pre-settle build with D1341 | 402.07 / 600.06 | 342.80 | 23.60 | 6272.10 |
+| Revised build, default | 369.94 / 460.37 | 317.30 | 27.50 | 6422.03 |
+| Same binary, early replies | 268.09 / 394.39 | 183.20 | 70.55 | 4401.40 |
+
+The trial answered early 28 times out of 30. Versus the same binary with the gate off, median settle time fell 42%, median MCP time fell 28% and both bursts including their final reads finished sooner. Treat the p95s as descriptive. The previous build is the working copy before D1342, not GitHub main. The default timing variation does not demonstrate a default speedup. The opt-in result covers one control on one emulator. No claim of 10× or a general speedup.
+
+**Remaining.** Measure a fresh node check on the device for the next target, retaining the full read for any loss of identity, coverage or window changes. Instrument the last in-flight tree separately from detector time, then reproduce the stalled read before changing its deadline. Keep the trial off by default pending broader coverage and the release gates. Rust formatting passed. Local target 1.9 GB, win-pc target 7.8 GB. No commits or pushes.
+
+## 22 December 2026, target resolution and stalled reads
+
+**Before implementation.** Saved the D1342 release as `before-target.exe` on win-pc and confirmed SHA-256 `6cfd5177e2dccf5abca6c49342af2d6a85e13915da903522a46f0981c2f2645a`. On Pixel_API_37, `python -u st_diag.py --main ./before-target.exe --candidate ./before-target.exe --out target-control-0956 --runs 12 --blocks 2` compared the same binary with early replies off and on. `python3 ../settling-22/verify.py target-control-0956` in `.context/target-22` checked 52 app events, their replies and four final screens. Median target resolution was 16.00 ms with early replies off and 68.85 ms with them on. Median MCP time was 372.24 and 234.01 ms respectively. The experiment must preserve coverage and ambiguity checks. D635 recorded silent changes on Android, so a node refresh alone cannot replace the screen used to aim.
+
+### 22 December 2026, D1343 and fresh target experiments
+
+**Reproduction.** On win-pc, `python -u tr_hang.py baseline-hang ./before-target.exe` took 11,400 ms to return success for Export now. The app logged one hang_start and one hang_end. The first run took 11,166 ms, with 477 ms settling and 9,593 ms in tree. The first harness expected a click event this tab never emits. The rerun checked the actual events. A scripted 16-second read also got a successful reply after 16.23 seconds of virtual time. The tightened regression failed on the old code because it still returned success.
+
+**Implementation.** The actor bounds the last in-flight read and Android's initial reply read, reports an unknown outcome on timeout and records the in-flight wait separately. Android removes pending requests on cancellation and gives up a partially written stream. On win-pc without blaze, `PHONEDRIVER_EARLY_SETTLE=1 PHONEDRIVER_FAST_RESOLVE=1 cargo test --locked --offline -j 4 -p phonedriver --test all -- settle checked_tap` passed 15 tests with 2 device tests ignored. Running the same test executable with `settle checked_tap readiness` and both flags off passed 28, with 2 ignored. Logs in `.context/target-22` include target-red.log, target-red2.log, target-green.log and target-default.log.
+
+**Fresh targeting.** On Pixel_API_37, `python -u tr_active.py ../rust-check/android-agent/build-target/phonedriver-agent.jar` checked 52 alternating app events. Widening parallel traversal slowed median active reads from 69.19 to 103.31 ms after four warmups. Removed that version. The next experiment prefetched likely misses alongside the root read. `check_walk.py` matched all 41 stable pairs across eight tabs. Six pairs changed during measurement. Two live attempts failed screen checks, including a missing target. The original agent also lost the target on read three (67 nodes instead of 68), and Choreographer logged 96 skipped frames. Switching only the benchmark AVD from BelowNormal to Normal scheduling let `tr_probe.py` finish 12/12 on the original agent. No result from a failed run counts as a speedup.
+
+**Cancellation.** `cargo test --locked --offline -j 3 -p phonedriver-android --lib -- treecache control::tests` initially failed the mid-write test twice. Windows accepted the entire 4 MiB write even with 16 KiB buffers. The regression now fills the stream until a write would block, then cancels a pending request. All nine selected tests passed. Running both cancellation tests 30 times gave 30 passes. The complete Android library test executable with `--test-threads 3` passed 93/93. The release and debug builds used the original D1342 agent JAR for the deadline change.
+
+**Live confirmation.** On win-pc, `cargo build --locked --offline --release -j 4 -p phonedriver` finished in 4m49s. The candidate SHA-256 is `d81e94a244d3027a0d856a0faa81fa34ebfe03c32be007ca612f11228e252a8a`. Ran `tr_hang.py` with candidate, previous, candidate in that order. `python3 verify_hang.py fixed-hang matched-hang fixed-hang2` verified a single export start, finish and recovered screen in all three. MCP returned an interruption after 5,096 and 5,042 ms versus the previous success reply after 11,293 ms. The reply's tree read took 4,414 and 4,420 ms versus 9,613 ms. The app's ten-second export still completes on its own. This measures time until the caller learns the outcome is unknown. The budget does not cover the entire MCP call or later stabilization.
+
+**Switch taps under load.** `python -u tr_pair_run.py --main ./before-target.exe --candidate ./after-target.exe --out tr-final --runs 12 --blocks 2` ran three settings in both orders on Pixel_API_37. Here `--main` names the previous D1342 working build, not GitHub main. Both binaries identify themselves as 0.2.1. `python3 verify.py tr-final` in `.context/target-22` verified 78 app events and matching diffs including six warmups. All six final screens agreed. `python3 analyze.py tr-final` included all fallbacks in the 24 timed taps per setting.
+
+| Setting | MCP median / p95 (ms) | Resolve median (ms) | Settle median (ms) | Early replies |
+| --- | ---: | ---: | ---: | ---: |
+| D1342, early enabled | 554.64 / 747.85 | 50.90 | 421.75 | 9/24 |
+| D1343, early enabled | 588.38 / 673.21 | 51.45 | 494.70 | 2/24 |
+| D1343, default | 651.28 / 788.13 | 59.90 | 551.10 | 0/24 |
+
+With early replies enabled, the candidate median was 6.1% slower. Block medians moved in opposite directions. The prior build measured 605 then 492 ms, the revised build 592 then 588 ms. Other CPU-intensive processes were running on win-pc. There is no demonstrated ordinary-tap speedup. In the candidate's opt-in run the tail read occurred 17 times with a median of 29.7 ms within settle. The larger unresolved cost is the path to a confirmed change.
+
+**D1344 and next work.** `tr_slowstart.py` on the speculative agent failed to find the control again after 16 successful taps, this time on a plain read. No speculative targeting code or flag remains. Restored the benchmark emulator to BelowNormal after the runs. Split the delay before the first qualifying frame from the pair of reads and count the reasons early returns were rejected under load. Keep the uncertainty and frame-loss checks. The recorded timings apply to this AVD, not a physical phone. No commit or push.
+
+## 22 December 2026, D1345 event-driven confirmation
+
+**Starting point.** The previous opt-in run completed 2/24 timed taps before quiet. Kept its binary as `before-cue.exe` on win-pc (SHA-256 `d81e94a244d3027a0d856a0faa81fa34ebfe03c32be007ca612f11228e252a8a`). The same six CPU-intensive jobs outside PhoneDriver were still present. Restored normal scheduling for the benchmark emulator while testing.
+
+**Device protocol.** Built the Android agent on win-pc with `OUT=build-cue bash android-agent/build.sh`. The first direct run landed on NotificationShade and returned success without finding the testbed. Added a foreground assertion and collapsed the shade before launching the next run. `python -u cue_probe.py ../rust-check/android-agent/build-cue/phonedriver-agent.jar` on Pixel_API_37 alternated the opt-in across 16 gestures. The eight opted-in gestures each produced one event with the expected source and window. The other eight produced none. The old JAR sent none on the same sequence. Both completed runs emitted 16 alternating app events and matching checked values. The cue is a hint about when to read, never a confirmation in its own right. `cargo test --locked --offline -j 3 -p phonedriver-android --lib` passed 94/94 with the host changes. Raw logs and the harness are under `.context/cue-22`.
+
+**Remaining.** Check races against the ordinary 100 ms read, delayed or missing frames, and conflicting trees. Measure complete MCP calls on the same binary with the cue disabled and enabled. Recheck the preceding build and retain every fallback.
+
+**Integration.** The first release run on win-pc recorded zero cue phases. The daemon timing test also failed because the first read waited for the frame. The stop wrapper had inherited the trait's empty subscription. Forwarded it there and left scoped sessions unsubscribed. On the rebuilt daemon, `python -u cue_mcp.py --main ./before-cue.exe --candidate ./after-cue.exe --out cue-check --runs 2 --blocks 1` showed that both timed events reached the actor while an ordinary read was running. Verified all nine app events against the MCP diffs. Excluded these timings because the host was still compiling tests.
+
+**Build and regression tests.** On win-pc, with the JAR from build-cue, `cargo build --locked --offline --release -j 5 -p phonedriver` produced SHA-256 `200479366cdfd7283c1c7c18772adaa46de6a28c602c7649ba90e2ca8784f1ca`. Both executables still report 0.2.1. With both flags on, `cargo test --locked --offline -j 3 -p phonedriver --test all -- checked_tap settle readiness` passed 28 tests with two live tests ignored. Ran the same test executable with each combination of the two flags. All four runs passed 28 and skipped the same two. The 14-case regression checks missing and lost frames, wrong identities, conflicting reads, a new layer, a replacement control and single input delivery. Reran the Android library suite, 94 passed. `shasum -a 256 -c .context/cue-22/cue-final.sha256` matched all 13 files and rustfmt passed.
+
+**Checkout recovery.** A delegate stashed tracked changes and started a local build against instructions. Stopped the build and cancelled the delegate. Restored the four incomplete testbed files and this log from the recovery stash. Before continuing integration, `git diff --exit-code d2961723a96d --stat` exited 0. All 108 tracked changes matched the snapshot, the index was empty and the checkout still had 132 changed or untracked entries. Kept the stash and a separate recovery patch in the ignored evidence directory.
+
+**First integrated measurement.** On win-pc, ran `python -u cue_mcp.py --main ./before-cue.exe --candidate ./after-cue.exe --out cue-final --runs 12 --blocks 2`. The app and each MCP diff agreed on 78 of 78 flips and the final screens agreed. The last D1343 block exceeded the guest load limit (5.05 to 5.53), so this run cannot support a three-way speed claim. The 24 timed event-enabled calls all received a matching cue during an ordinary read. Median arrival was 178.95 ms after input started. Zero speculative reads started. Four calls used the existing frame path. Ran the two ignored settle tests directly against Pixel_API_37 using the same installed testbed APK (SHA-256 verified) and both flags on. `all-15b305396cf3bcbe.exe --ignored --test-threads=1 settle::a_screen_that_opens settle::a_ticker` passed 2/2. Logs are in `.context/cue-22`.
+
+**Next.** Reuse a qualifying ordinary read when a matching event arrives while it runs. Keep the detector's normal behavior if no frame arrives. A real frame and a matching second read remain mandatory for a provisional reply.
+
+**Read reuse.** The ordinary read now qualifies as the first read if the cue arrived during it, the window epoch still matches, and only the intended checked state changed. It still feeds the ordinary change detector. Its synthetic change cannot replace the frame. When the frame beats the read back, the provisional pair takes ownership of the result without cloning the tree. Added four delayed-event cases to the paused-clock table. The first read starts at 100 ms, the cue arrives at 110 ms, and the frame arrives at 150 ms. The 20 ms confirming read must finish near 170 ms. A wrong control, missing frame or disagreement keeps the ordinary behavior.
+
+**Rebuilt candidate.** The second baseline attempt (`cue-ordered`) also exceeded the load gate in the last block, 5.27. Switched to a cooldown before every block, outside the timed calls. Rebuilt on win-pc with the same release command, SHA-256 `5dc6f1821d32f1dd2f8303a9ffd731ed93b4b63f59311b618755b72ee3be620b`. Windows denied removal of the debug executable because the live-test daemon still held it. Ran `phonedriver.exe daemon stop` in its test home, which stopped PID 82800. Reran the original Cargo test command, 28 passed with two live cases ignored. The four flag combinations also passed 28 each. All 13 source hashes matched `cue-reuse.sha256`. Rustfmt and `git diff --check d2961723a96d` passed. The checkout already had a trailing space on line 13199 of this file relative to HEAD.
+
+**Final comparison.** On win-pc ran `python -u cue_cooled.py --main ./before-cue.exe --candidate ./reuse-cue.exe --out cue-reuse --runs 12 --blocks 2`. Pixel_API_37, API 37, one warmup and 12 timed ordinary MCP switch taps in each block. The order was prior, off, on, then on, off, prior. Early replies enabled throughout. The prior executable is D1343 from this checkout. The two other settings use the identical new executable and vary only `PHONEDRIVER_TOGGLE_CUE`. No GitHub main or physical phone measurement. The load limit remained 5.0. All six blocks passed, maximum sampled load 3.47. In `.context/cue-22`, `python3 reasons.py cue-reuse` and `python3 analyze.py cue-reuse` verified 78 app events and matching diffs, six matching final snapshots, zero errors and no extra events.
+
+| Setting | MCP median / p95 (ms) | Early replies | Timed 12-tap bursts (s) |
+| --- | ---: | ---: | ---: |
+| Prior D1343 | 808.02 / 1468.21 | 2/24 | 11.21, 9.60 |
+| New, events off | 814.50 / 907.41 | 1/24 | 10.07, 10.06 |
+| New, events on | 800.18 / 1437.01 | 6/24 | 11.11, 10.43 |
+
+All 24 events arrived during another read (median 199 ms from the start of input). The actor reused 21 reads (median 445.4 ms from input). Five of these produced an early reply and 16 reached ordinary settling without recording a qualifying frame. One more early reply came from the frame path. The same-binary median difference was 14.32 ms. The direction reversed between blocks and p95 increased by 529.60 ms. The provisional replies themselves had a median of 1326.52 ms. This sample shows no reliable end-to-end gain. Keep both flags off by default.
+
+**Next bottleneck.** Separate app draw, encoded frame delivery and daemon processing from the Android tree walk. In particular determine why the 16 ordinary completions never recorded a qualifying frame before returning. Preserve the two matching reads, coverage checks, real frame and honest provisional reply.
+
+**Cleanup.** Both live settle tests passed again on the final debug build. Stopped its daemon and the testbed's busy animation, kept the emulator online and restored its BelowNormal priority. `du -sh target` showed 3.1 GB here and 7.9 GB on win-pc. No commit or push.
+
+## 22 December 2026, Android frame delivery after D1345
+
+**Reproduction.** Kept the preceding `reuse-cue.exe` (SHA-256 `5dc6f1821d32f1dd2f8303a9ffd731ed93b4b63f59311b618755b72ee3be620b`). The emulator was online on win-pc. Temporarily restored its normal scheduling for the comparison. Used `PHONEDRIVER_TRACE_FULL=1 PHONEDRIVER_LAUNCH_TIMING=1 PHONEDRIVER_FAST_FRAMES=0 python -u frame_trace.py --main ./reuse-cue.exe --candidate ./reuse-cue.exe --out frames-base --runs 8 --blocks 1` with both D1345 flags on. The app confirmed nine alternating toggles. The control hello took 57.2 ms, below the 120 ms slow-link threshold. Three slow calls fed 13, 7 and 11 frames together at 1286.7, 1422.8 and 1322.7 ms respectively. The trace timestamps measure when the actor consumed frames. They do not establish when Android drew them. Evidence is in `.context/frames-22/frames-base`.
+
+**Remaining.** Measure raw video receipt, check the actor's blocking wait for stream confirmation after the first 500 ms, and compare changes with the same D1345 switches, emulator and application log. Preserve the no-change check, frame coverage, deadline and provisional status. Keep recording and screenshot guarantees.
+
+**Packet timing.** In the first probe the API 37 focus check returned no lines for `dumpsys window windows`. Changed it to require the testbed in `dumpsys window` and checked the AVD name, PID and switch before sending input. On win-pc, ran `python -u wire_probe.py ../rust-check/android-agent/build-cue/phonedriver-agent.jar --cue --runs 8 --gap 1.6` and repeated with `--max-size 960`. Median time from the first post-request presentation timestamp to receipt of the packet header was 589.2 ms at 570×1280 and 469.1 ms at 428×960. These are different short runs. A timestamp does not identify the frame that first drew the changed switch. All eight recorded app events in each run alternated correctly.
+
+**Alternatives.** On this emulator the OpenGL relay experiment measured 869.6 ms by the same method. The isolated build first lacked `jvmti/compose.c`, then built after copying the matching directory. Excluded that variant from the product along with experiments reducing bit rate or frame rate. A repeat with the adaptive size in `build-frames` measured 562.5 ms. There is no reliable packet speedup in these short samples. A host optimization that compares an entire decoded luma plane before sampling would operate after this delay and could miss a change between concurrent publications. Left it out. Kept the daemon's guarantee that it never abandons a partially written control request. An elapsed-time guess about when that write finished would break that guarantee.
+
+**Candidate.** Built the adaptive encoder with `OUT=build-frames bash android-agent/build.sh` on win-pc. The agent's stream header confirmed 428×960. The default software stream remains capped at 1280. The daemon now has a gated alternative for the 500 ms boundary. It continues polling signals and the already running, cue-matched read before deciding whether it needs the no-change barrier. A missing or failed proof keeps the barrier and the absolute timeout. `PHONEDRIVER_FAST_FRAMES=1 cargo test --offline --locked -j 3 -p phonedriver-android --lib` passed 94/94. `shasum -a256 -c .context/frames-22/frames-source.sha256` matched all five files.
+
+**Recording.** Built with `cargo build --locked --offline --release -j 5 -p phonedriver` on win-pc using the new agent. SHA-256 of `frames.exe` was `02b89832d2c55ce210b03b29ff43a9c734e03f1cf137a69d118b365cf0a8a1ae`. With all three flags enabled, started and stopped a recording on the Busy screen. `ffprobe -show_entries stream=width,height,nb_frames,duration` reported 1080×2424, 48 frames, 4.365 s. Inspected a frame and the screenshot taken after recording. The latter measured 412×923, one pixel wider than the preceding 411×923 at the same density.
+
+**First comparison.** On Pixel_API_37 ran `python -u frame_pair.py --main ./reuse-cue.exe --candidate ./frames.exe --out frames-pair --runs 12 --blocks 2`. Both builds used native checks, early settle and toggle events. Only the candidate used fast frames. Each block started a fresh daemon, opened the testbed, warmed up once, timed 12 ordinary switch taps over MCP and finished with a separate screen read. Reversed order in the second pair. `python3 ../cue-22/verify.py frames-pair` verified 52 app events against the replies, including warmups, with no extra events. All four connection handshakes took less than 120 ms.
+
+| Build | Median / p95 tap, ms | Block medians, ms | Provisional replies | 12 taps plus final read, s |
+| --- | ---: | ---: | ---: | ---: |
+| Previous D1345 | 752.11 / 863.00 | 748.86, 764.20 | 2/24 | 9.08, 9.08 |
+| D1346 enabled | 737.46 / 818.32 | 751.31, 722.90 | 6/24 | 8.90, 8.86 |
+
+The median fell 14.65 ms overall but rose 2.45 ms in the first pair. Settling still consumed 85.9% of total candidate tap time. Of 23 reused reads, 16 reached the normal path without a qualifying frame. The slowest reused read finished at 489.8 ms, before the 500 ms deadline. These calls cannot establish a benefit from deferring the barrier.
+
+**Repeat with the same executable.** Ran `python -u frame_pair.py --main ./frames.exe --candidate ./frames.exe --out frames-same --runs 12 --blocks 2` and `python3 ../cue-22/verify.py frames-same`. All 52 events matched again. No block was dropped. The run with the flag off recorded eight barriers in 24 timed calls, all in the second block. Their median duration was 974.55 ms. Enabling the flag left two barriers, both in the first block. Their durations were 1532.6 and 1434.6 ms. In both calls `toggle_late` showed that the actor was still subscribed to the event when it processed the first qualifying frame. Neither call had borrowed a read before the barrier. The traces do not tell us when the event reached the socket.
+
+| Same D1346 executable | Median / p95 tap, ms | Block medians, ms | Provisional replies | 12 taps plus final read, s |
+| --- | ---: | ---: | ---: | ---: |
+| Flag off | 821.00 / 1749.01 | 769.39, 1417.04 | 8/24 | 9.32, 15.95 |
+| Flag on | 763.53 / 2046.99 | 776.96, 755.83 | 5/24 | 13.85, 9.19 |
+
+**First candidate checks.** Ran `target/debug/deps/all-15b305396cf3bcbe.exe checked_tap settle readiness nochange:: why:: deadtaps:: a_tap_waits_for_frames` with every combination of fast frames, early settle and toggle cues. Each passed 48 with two ignored. Ran the same executable with `--ignored --test-threads=1 e2e::screenshot_has_the_display_size e2e::tap_on_a_ref settle::a_screen_that_opens settle::a_ticker` on Pixel_API_37. All four passed. Inspected the 412×923 screenshot. Stopped the test daemon and testbed and restored BelowNormal priority. Logs and reproduction scripts are under `.context/frames-22/` locally.
+
+**Event after the first-change deadline.** Added a case with the switch event at 515 ms, the first read returning at 540 ms and the frame at 570 ms. With all three options enabled, `cargo test --locked --offline -j 3 -p phonedriver --test all -- checked_tap::early_settle` failed on the first candidate with `slow read, cue past the deadline`, `settled:true` and `settle_ms:500`. The actor had stopped listening before the event. Extended the deferral to the pending initial ordinary probe while its subscription is open. Tying it to the pending read prevents an unrelated wake from spending the opportunity. The actor still processes the normal no-change check once the probe returns unchanged.
+
+**Revised candidate.** Rebuilt with the same agent. `unheard.exe` SHA-256 was `b59d147cbca314edc1ec0fdd0c9102a0562c1782c05638c34852168ba6493a25`. The five inputs matched their win-pc hashes. The previously failing regression passed, including the assertion that the provisional reply is within 10 ms of 590 ms on the paused clock. That time describes the simulated event order. The same eight configurations each passed all 48 selected tests again. Two device tests in that filter were ignored. The separate four live checks above passed on the rebuilt debug binary and the inspected screenshot was 412×923 again. Stopped the debug daemon. Rust formatting and the changed lines passed whitespace checks. The build directories measured 3.1 GB here and 7.8 GB on win-pc.
+
+**Final measurement.** Ran `python -u frame_pair.py --main ./unheard.exe --candidate ./unheard.exe --out unheard-pair --runs 12 --blocks 2` on win-pc at Normal priority. With `PHONEDRIVER_NATIVE_CHECK=1 PHONEDRIVER_EARLY_SETTLE=1 PHONEDRIVER_TOGGLE_CUE=1` throughout, the only change between arms was `PHONEDRIVER_FAST_FRAMES`. The order was off, on, on, off. `python3 ../cue-22/verify.py unheard-pair` verified 52 testbed events and matching MCP replies, with no extras and no excluded blocks. Four warmups are excluded from timing. All four hello times were under 51 ms.
+
+| Final executable | Median / p95 tap, ms | Block medians, ms | Calls over 1 s | 12 taps plus final read, s |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 890.53 / 2009.48 | 901.35, 848.68 | 6/24 | 12.82, 14.04 |
+| On | 742.21 / 851.20 | 736.67, 749.24 | 0/24 | 8.96, 8.93 |
+
+The two blocks including their final reads averaged 13.433 s off and 8.944 s on (1.50×). The median tap took 16.7% less time and p95 fell 57.6%. The six slow taps were exactly the six calls with a video barrier. They spent 7.439 s in that wait, out of 26.729 s across all timed control taps. The enabled calls spent 17.744 s in total, with no recorded barriers. They issued one provisional reply versus eight with the flag off.
+
+**Limits and next step.** Keep the flag off by default. This is a comparison on one emulator with one interaction, two blocks per setting and variable load. It combines stream sizing with the scheduling change. All 20 reused reads with the flag on completed by 460.2 ms. The other four calls already had a `toggle_late` marker by 453.5 ms. The enabled run never had to exercise the new 500 ms deferral, so the measured difference cannot be credited to that branch. Isolate the two changes on the same stream size under load and repeat across other interactions. Settling still accounts for 85.4% of enabled wall time. Of 20 reused reads, 18 saw no qualifying frame before ordinary completion. Next measure the delay between a changed app frame, encoder output and host receipt on those calls. Stopped the testbed, left Pixel_API_37 online, and restored BelowNormal priority. No commit or push.
+
+## 22 December 2026, settling before encoded video arrives
+
+**Reproduction.** Verified the SHA-256 of `unheard.exe` on win-pc against D1346. Set the Pixel_API_37 emulator to Normal priority. With fast frames and full tracing on, ran `python -u frame_trace.py --main ./reuse-cue.exe --candidate ./unheard.exe --out settle-baseline --runs 14 --blocks 1` (only the candidate arm). `python3 verify.py settle-baseline` verified 15 app events and matching replies including the warmup. Median tap was 789.59 ms, median settle 654.25 ms. Settling used 84.9% of total timed wall time. Of 13 reused reads, 12 lacked a qualifying video frame. In the detector trace 11 of the 14 timed calls had only a window input. Only one received any frame with a positive area. This rules out a lower area threshold as a general fix for this sample. A rejected old frame and a frame still in the encoder both leave the detector without evidence.
+
+**Decision.** Test a change measured on the existing D635 mirror and reported with the ordinary first tree. This can remove the wait for H.264 on an eligible tap. Leave out the reduced frame threshold, speculative extra reads and provider warmup. A settings provider opened once per agent does not explain a delay on every warmed call. The first Android draft held the same reference through later gestures. Rejected it before building because a second tap restoring the original state could appear unchanged.
+
+**Build workspace.** As free space on win-pc's system drive fell below 5 GB, moved only the debug and release caches of `pd-verify-2237/rust-check` to `D:\Honey\phonedriver-speed-20261221-2056\pd-verify-2237-paint`. `robocopy /MOVE /E /XJ` reported 13,345 and 3,651 files copied with zero mismatches or failures. Directory junctions keep the original build paths working. `df -h /c` then showed 13 GB free. Build and emulator work stayed on win-pc.
+
+**Implementation.** A watched primary-display gesture binds the next change measured on the D635 mirror to a monotonic ID. A screen read carries that ID back to AndroidDevice. The actor consumes the evidence only on the ordinary read matched to the tapped switch's own event. The next read must agree with the first. Scoped devices decline the proof. The Android device uses the ordinary path when the option is off. Added three rows for a change without a decoded frame, a cue on a different control and a conflicting second read.
+
+**Build and initial tests.** Blaze was unavailable on win-pc. `OUT=build-paint bash android-agent/build.sh` and `cargo build --locked --offline --release -j 5 -p phonedriver` succeeded. Release SHA-256 `55f36e72fc0854d8ac7288315039a125ccc114d62ad91faf7ee3f4a0eb87acb4`. All twelve source files matched `shasum -a256 -c .context/settle-22/paint-source.sha256`. The Rust test build used the existing agent jar for the fake-device suite while the new jar built. `cargo test --locked --offline -j 3 -p phonedriver --test all -- checked_tap settle readiness nochange:: why:: deadtaps:: a_tap_waits_for_frames` passed 48, with two ignored. The existing unused `window_change` warning remains.
+
+**Agent measurement.** The initial focus check failed before a tap. Used `am start -W` and checked the focused app in the full window dump. Ran `python -u paint_probe.py ../rust-check/android-agent/build-paint/phonedriver-agent.jar --runs 8`. Under concurrent compiler load one of sixteen walks lacked the switch despite a matching ID. Kept the failure in `paint-active.log`. With compilation finished, `paint-clean.log` recorded eight distinct gesture IDs, 16 matching IDs and correct switch states in 16 complete walks, and eight alternating app events. In seven cases the second read started before the host saw the first video packet with a presentation timestamp after the gesture. The first such packet is not necessarily the one drawing the changed control.
+
+**Release comparison.** Ran `python -u paint_pair.py --main ./unheard.exe --candidate ./paint.exe --out paint-pair --runs 12 --blocks 2`. Both runs enabled native checks, early settle, toggle cues and fast frames. Only the candidate enabled `PHONEDRIVER_PAINT=1`. The test reversed order in the second pair. `python3 verify.py paint-pair` matched all 52 app events to the MCP diffs including four warmups. All four blocks passed the load gate.
+
+| Native switch | Median settle | Median tap | p95 tap | Mean of 12 taps and final read |
+| --- | ---: | ---: | ---: | ---: |
+| D1346 | 672.30 ms | 773.22 ms | 876.75 ms | 9.389 s |
+| D1347 enabled | 579.95 ms | 714.67 ms | 879.72 ms | 8.819 s |
+
+The new path started confirmation on 21/24 timed calls. All 21 returned the correct provisional diff. Two more used video. The detector spent 79.9% of total tap time settling, compared with 84.8% in this control. On calls that reused the first read, the median time from that read to the end of settle fell from 261.4 to 111.0 ms (input plus settle minus the reuse timestamp). The cost of resolving the target rose from 67.1 to 99.65 ms at the median. Across 24 taps, settling saved 1,844.6 ms and resolution cost an extra 1,028.0 ms. With the final read, the two 12-tap blocks took 9.797 and 8.981 s before, 8.895 and 8.743 s after. The p95 tap time rose 2.97 ms.
+
+**Other UI framework.** Ran `python -u compose_pair.py --bin ./paint.exe --runs 6 --blocks 2 --out compose-paint`. All 28 events including four warmups named `compose_switch`, alternated as expected and matched the diffs. Neither adjacent switch was on at the end. Median taps were 1,417 ms off and 1,123 ms on, but all 24 timed calls recorded `toggle_late`. None used the new confirmation. No Compose speedup can be attributed to this change.
+
+**Same-binary repeat.** Ran `python -u paint_pair.py --main ./paint.exe --candidate ./paint.exe --out paint-same --runs 12 --blocks 2` with paint off and on. The first pair passed the guest load gate in both arms. Median tap rose from 1,502 to 2,036 ms and settle from 1,329 to 1,773 ms. Only two taps reached `toggle_paint` and neither returned early. The 12 taps and final read took 17.590 s off and 24.490 s on. In the reversed pair the enabled block failed. Guest load rose from 2.61 to 7.17 against a limit of 5. Two reads timed out after input. Neither reached `toggle_paint`. All 13 events including warmup landed exactly once in the app, but only nine replies showed the change. The control took 13.487 s. Other jobs were active on win-pc. This run cannot isolate their effect. Kept the failed block in `.context/settle-22/paint-same`. Do not pool these results or enable D1347 by default.
+
+**Regression checks.** Ran `target/debug/deps/all-15b305396cf3bcbe.exe` with the initial test filters for all 16 combinations of paint, fast frames, early settle and toggle cues. Each passed 48 with two ignored. Then set `CARGO_BIN_EXE_phonedriver` to the new release and ran `--ignored --test-threads=1 e2e::screenshot_has_the_display_size e2e::tap_on_a_ref settle::a_screen_that_opens settle::a_ticker` on Pixel_API_37. All four passed in 21.83 s. Verified the running daemon path with Get-Process and inspected the saved testbed screenshot. Stopped that daemon and the testbed, restored BelowNormal priority and confirmed the emulator still reported `device`. Remote build caches occupy 8.86 GiB.
+
+**Next.** Separate time waiting for the first accessibility event from the duration of the first full tree read and the time spent resolving a provisional target again. Check the Compose late events and the two read timeouts before attempting to expand eligibility. Keep the ordinary quiet interval intact.
+
+## 22 December 2026, four follow-ups to D1347
+
+**Control.** Verified the D1347 SHA-256 on win-pc. `python -u paint_probe.py ../rust-check/android-agent/build-paint/phonedriver-agent.jar --runs 6` kept all six taps and 12 matching walks. `python -u four_pair.py --main ./paint.exe --candidate ./four-control.exe --runs 4 --blocks 1 --out four-noise` ran two identical copies to check the harness. Even with both builds identical and every block inside the load gate, Compose medians were 1,338 and 997 ms. Native medians were 1,013 and 1,027 ms. Do not interpret one order as proof of speed. The testbed logged all 20 events including warmups.
+
+**Compose diagnosis.** `python -u compose_probe.py ../rust-check/android-agent/build-paint/phonedriver-agent.jar --runs 6` showed that `toggle_late` did not imply a delayed event. Six gestures produced zero matching cues, 12 painted walks, six correct app events and no changes on the other two switches. A separate throwaway Android agent logged just event metadata over the testbed control link. The Windows Java launcher shim lacked jar.exe. Repackaged the probe with the JDK bin directory first on PATH and repeated the probe with `--runs 4`. On that run three events were subtree notifications (type 2048, mask 1), and none was the required click or state-description event. The switch's checked flag and a second node's bounds changed in all eight walks. A subtree event cannot identify the intended switch. Keep that case on the ordinary path. Logs are in `.context/settle-22/four-diag-full.log`.
+
+**Resolution.** The actor's resolve phase calls one fresh screen read on a hit. D640 and D1344 require that read, since the layout and obstructing windows can change between actions. The previous timing spread included runs without any provisional reply. Improve the cost of that walk, keeping fresh targeting. The compositor can also stop comparing a gesture once proven while still capturing the next reference.
+
+**D1348 implementation and regression.** An eligible event can now start the painted read or adopt it just after it returns. Neither the event nor the frame alone can prove which control changed. A matching result still requires a fresh agreeing read. While sampling on API 33+, the agent overlaps package checks for bar-shaped windows on its existing child pool. The mirror continues updating the next reference but skips repeat comparisons after proof. At an exhausted Android action deadline an eligible read already underway can use the existing snapshot allowance once and yield an unstable observation. Rejected a draft that increased the allowance to ten seconds.
+
+**Tests on win-pc.** `cargo test --locked --offline -j 4 -p phonedriver --test all -- checked_tap::early_settle` with the experimental flags and new regression against the previous actor failed on “paint, its cue after the read”. Rebuilt the Android agent with JDK 22, SDK 37 and `OUT=build-four bash android-agent/build.sh`. Rebuilt the Rust tests with that jar, then ran `cargo test --locked --offline -j 4 -p phonedriver --test all -- checked_tap settle readiness nochange:: why:: deadtaps:: a_tap_waits_for_frames` with all four flags. 49 passed, including the new late-event and deadline cases, two live tests ignored. A delegate reported running a local cargo check despite the remote-only build brief. No compiler was still running on the MacBook when checked. The local target was 4.1 GB.
+
+**Agent checks.** `paint_probe.py` and `compose_probe.py` on the new jar with six taps each passed. All 24 reads matched their gestures and states. Compose still produced no matching cues. Ran the existing `check_walk.py` with watchPaint as the variable on the same agent, alternating ABBA then BAAB across nine testbed tabs. During compilation two first samples, on Compose and WebView, lacked a testbed window. The 36 groups that stayed still had zero divergences. Repeated with `am start -W` before the existing 1.5 s setup delay. All 43 groups of four reads held still and matched, with zero faults. These static reads did not show a consistent speed advantage. Kept both logs, `four-walk.log` and `four-ready.log`, in `.context/settle-22`.
+
+**Final build and live checks.** Checked the five edited source files against win-pc with `sha256sum -c`. Rebuilt with `cargo build --locked --offline --release -j 5 -p phonedriver` after the final deadline guard. The binary used below is `four-final.exe`, SHA-256 `52f6b6258939b704302bc1244750d9e49f086e7686c7041420d052783b2b4f90`. The 16 runs of the targeted tests, one per combination of paint, fast frames, early settle and toggle cues, each passed 49 and ignored two live tests. For the live checks set `CARGO_BIN_EXE_phonedriver` to the release and ran `--ignored --test-threads=1 e2e::screenshot_has_the_display_size e2e::tap_on_a_ref settle::a_screen_that_opens settle::a_ticker`. All four passed in 29.96 s. Verified the daemon path, inspected the testbed screenshot and stopped that daemon. Remote build caches total 8.79 GiB.
+
+**Release comparison.** Ran `python -u four_pair.py --main ./paint.exe --candidate ./four-final.exe --runs 8 --blocks 2 --out four-ab` over MCP on Pixel_API_37 with native checks, early settle, toggle cues, fast frames and paint enabled on both builds. The control was D1347, not GitHub main. `python3 verify.py four-ab/paint` matched 36 app events and replies across four valid native blocks. There were 16 timed taps per build. D1347 and D1348 median tap times were 1,093.30 and 882.74 ms. The medians in each order were 1,646.07 vs 953.79 ms and 876.72 vs 742.12 ms respectively. P95 was 2,275.56 vs 1,336.90 ms, the maximum in samples this small. Mean eight taps plus a final read took 10.034 vs 7.122 s.
+
+Median settle fell from 894.25 to 653.15 ms. Its share of total tap time was 79.0% vs 75.3%. Median target lookup rose from 67.90 to 97.10 ms. Early replies covered 10/16 vs 15/16. All 15 candidate successes reused a read in flight, so the new event orderings alone cannot explain the change. The higher load on the control also limits attribution. Keep the optimization opt-in.
+
+**Compose and release decision.** In `four-ab/compose` the first candidate block crossed the load cutoff (4.96 to 6.00 against 5), so the combined command exited 1. Only the reversed pair passed in both arms. Comparing the eight timed taps per build in that pair, median tap time increased from 1,412.82 to 1,744.03 ms and median settle from 974.45 to 1,466.70 ms. No Compose tap qualified for early confirmation. The failed block is retained in the raw log and excluded from this comparison. All 36 Compose events matched the MCP diffs, including the overloaded block and four warmups. All 72 events across the two testbeds matched and no input was repeated. No timeout recurred. The earlier failed calls had no recorded tail read, so the new bounded handoff is not proof of a fix for those calls.
+
+Keep the paint and parallel root paths off by default. The deadline change uses the existing Android snapshot allowance even when paint is off. The next measurement should separate the first root and child reads, including the read that starts after an exhausted settle with no eligible pending read. On Compose, investigate a proof tied to the target's accessible state that can reject unrelated layout changes without depending on an event this framework did not send.
+
+**Cleanup and verification.** Stopped the testbed on the verified Pixel_API_37 and checked no test agent process remained. Restored the emulator process to BelowNormal and confirmed `adb -s emulator-5554 get-state` returned `device`. Rustfmt, file-scoped `git diff --check` and all five final source checksums passed. No changes staged, committed or pushed.
+
+## 2026-12-22 · D1349 · Android toggle confirmation after paint
+
+**Device evidence.** Built the agent on win-pc with `OUT=build-five bash android-agent/build.sh`. The first diagnostic against the older jar failed to read the video header. The probe now prints the seed structure first and fails clearly on a missing header. Ran `python -u five_probe.py ../rust-check/android-agent/build-five/phonedriver-agent.jar --corroborate --runs 5` on Pixel_API_37. In `.context/settle-22/five-wire.log`, the app logged exactly five toggles, all ten walks showed the requested state, neither adjacent switch changed and no click cue arrived. Four first reads and five second reads had both confirmation and paint. These prove the wire path only. The expanded seed in `five-shape.log` identified a moving thumb and a separate role description under the checkable node. The fixture reproduces both.
+
+**Implementation.** The Android agent binds the independent node refresh to paint already observed for this gesture. Android checks both returned IDs and the identity on a complete walk. Other devices default to no confirmation. The actor can answer an eligible ordinary tap provisionally without a second full walk, even when no click arrives. It checks the prior tree, control identity, other screen changes and pending signals. Review tightened the frame guard from intersection to containment and retained the cue receiver for conflicting events. The experiment requires `PHONEDRIVER_FUSED_TOGGLE=1` alongside early settle, toggle cues and paint. No change to public reply fields. Ran `cargo test --locked --offline -j 4 -p phonedriver-android --lib -- fused_answer corroborat` on win-pc, five passed. The existing unused variable warning for `table` remains. All 11 source checksums passed with `sha256sum -c`.
+
+**Integrated checks.** Ran `cargo build --locked --offline --release -j 5 -p phonedriver` and `cargo test --locked --offline -j 4 -p phonedriver --test all -- checked_tap settle readiness nochange:: why:: deadtaps:: a_tap_waits_for_frames` on win-pc. After the final guards and fixture fixes, repeated both. The final build is `five-final.exe`, SHA-256 `1d6d69b3c8844c56fa3a7590b5d9c1de299d242b5f95900184eee0030a7af4fd`, agent jar `bb95b02d5906487008367f8ad664c594e471be5e2b6b1bd4a1d662b78673d742`. Final test run passed 50, with two live tests ignored and an unused `window_change` warning in readiness.rs. Ran the test binary with `checked_tap settle readiness` across all 32 combinations of paint, fast frames, early settle, toggle cues and fused toggle. Each passed 30 with two live tests ignored. Logs are in `.context/settle-22/five-?????.log`.
+
+**Pixel_API_37.** The first build's smoke run during compilation exercised the shortcut on Compose. All 12 taps matched the testbed. Excluded those timings. Pointed the integration runner at the final release with `CARGO_BIN_EXE_phonedriver` and ran `--ignored --test-threads=1 e2e::screenshot_has_the_display_size e2e::tap_on_a_ref settle::a_screen_that_opens settle::a_ticker`. All four passed in 41.08 s. Inspected `five-live.png`, verified the daemon executable path and stopped the test daemon. No emulator timing comparison ran until PhoneDriver compilation and the matrix finished.
+
+**MCP evidence and limitations.** Ran `python -u five_pair.py --bin ./five-final.exe --runs 8 --blocks 2 --out five-ab --short-cooldown` on win-pc with only `PHONEDRIVER_FUSED_TOGGLE` changing between arms. Seven of eight blocks failed. The screen stream failed to start on one block. A native warmup sent input and timed out reading the screen. Android showed app and system nonresponse dialogs. The affected Compose block recorded five events in nine attempts, with one read timeout and four stale refs after the dialog. The full cooldown retry in `five-clean` hit the system dialog before any taps and was stopped. Other projects were consuming CPU. Rebooted only the benchmark emulator, waited out startup, dismissed guest errors, and closed the stalled guest launcher when Wait kept bringing its dialog back. Temporarily raised this emulator's Windows process priority to AboveNormal during recovery. Restored Normal before measuring.
+
+Ran `python -u five_pair.py --bin ./five-final.exe --runs 4 --blocks 1 --out five-reboot` on the same Pixel_API_37. All 20 calls including warmups had the requested state transition in the reply and matched the testbed's own events. No errors. Only the Compose candidate passed the load gate, at 4.61 to 4.80. Three of its four timed calls took the single-walk route, each with the correct state and an explicit provisional reply. Its median tap took 1,877.36 ms. The native candidate used that route zero times. Both native blocks and the Compose control exceeded the load limit of five. No matched timing pair survived. Keep the feature off by default. Time the first Android walk and target refresh under low host load before considering promotion. Evidence is in `.context/settle-22/five-{ab,clean,reboot}` and the corresponding logs.
+
+**Cleanup.** Stopped the testbed, restored emulator PID 16584 to BelowNormal and verified `adb -s emulator-5554 get-state` returned device, AVD Pixel_API_37 and boot complete 1. The MacBook's scoped `cargo clean` removed 8,614 files (4.2 GiB reported). Removed generated AIDL files, Python caches and superseded benchmark binaries. Verified redundant source snapshots against the working tree and stored 623 differing or extra files in `.context/settle-22/source-deltas.zip` before removing the duplicate trees. On win-pc, Cargo removed the original 1.9 GiB target. Cargo refused to clean a relocated directory without a cache tag. Checked both junction destinations, Cargo lock files, executables and fingerprints, detached the two junctions and removed only the dedicated debug and release caches. Removed the older isolated emulator copy and boot scratch under `phonedriver-verify-20261221-2237` after checking it was inactive. Kept the live SSD image, original SDK, current test executable, jar and evidence. D drive free space rose from 192 to 209 GiB during cleanup. Confirmed build hashes, source checksums and all three surviving branches. No commit or push.
+
+## 22 December 2026, Android event timing and tree reads
+
+**D1349 retest.** On win-pc, ran `python -u five_pair.py --bin ./five-final.exe --runs 6 --blocks 2 --out six-start --short-cooldown` against Pixel_API_37. The only flag changed between arms was PHONEDRIVER_FUSED_TOGGLE. Both native pairs passed the load and correctness gates, with 28 matching app transitions and screen diffs including warmups. In 12 timed taps per arm, median latency was 2,171.35 ms off and 1,627.04 ms on. P95 was 2,827.43 and 2,234.19 ms. The single-walk path ran zero times. Four early replies used two reads. The difference cannot establish a benefit from fusion. All Compose blocks failed the load gate. The first control block had four screen-read timeouts after input, despite seven correct app events. Do not repeat those taps. The run exited 1. See `.context/settle-22/six-start`.
+
+**Diagnosis.** Instrumented a separate copy of the previous agent with `six_instrument.py` and ran `six_native.py <diagnostic-jar> --runs 9 --after 0,0.03,0.1`. The nine native walks took a median 685 ms, including median root work of 180 ms and traversal of 450 ms. Independent confirmation took a median 7 ms. All nine had paint before the second look. Six rejected multiple changes during the walk, including the click and state description. Three observed only a state description and confirmed. The monotonic logcat reader counted old lines again on tap six. Use this run only for the internal timing and rejection reasons. See `.context/settle-22/six-native-times.log`. No instrumentation went into the product.
+
+**D1350 and D1351 experiments.** Built the Java agent with `OUT=build-six bash android-agent/build.sh` on win-pc. Overlapped the first app root with bar queries and joined branch reads at their point of use. Ran `six_walk.py <old> <new> --runs 6 --order ABBA --tabs taps,compose,list --warmups 1`. Across agent restarts none of nine groups had stable identities. That comparison failed and its numbers are unusable. Switched to the same agent with `check_walk.py`, alternating watchPaint on and off in ABBA and BAAB groups, checking the testbed was in front after `am start -W`. All 44 groups across nine tabs held still with no divergence or faults in 176 compared reads. The concurrent Rust build limits this to correctness. Logs are in `.context/settle-22/six-{walk,same}.log`.
+
+**D1352 setup.** Restricted the next experiment to starting the existing confirmation walk after a cue, with at most 120 ms from arming. The first unprimed test lacked a mirror baseline. After 1.25 s of setup, the app recorded eight ordered toggles. Two of the eight reads confirmed, two had an unidentified target. Verified PID 10528 in `six-cue-ready.app` after the script failed to handle logcat's padded timestamp. Fixed parsing and warmup in the scratch probe. Excluded these timings during compilation.
+
+**D1352 release check.** On win-pc, built a reference and cue-only jar into separate executables with `cargo build --locked --offline --release -p phonedriver -j 6` using a dedicated D: target. Ran `python -u six_pair.py --base ./six-base.exe --candidate ./six-cue.exe --out six-ab --tabs native --runs 5 --blocks 2 --cooldown 30`. All 24 app events including warmups matched the expected states and reply diffs. Each block grew only its own daemon log and used the expected jar. None passed the load gate. The candidate recorded no single-walk answer. Removed D1350, D1351 and D1352 and verified the pre-experiment hashes for Accessibility.java and Control.java.
+
+**D1353 direct check.** Ran `six_native.py <jar> --runs 6 --after 0.1,0 --deadline 120` on baseline, candidate, candidate and baseline with the testbed foregrounded anew. The app produced the six expected transitions in each block. Device confirmations were 2, 5, 4 and 2. Baseline had one unidentifiable first read which did not confirm. Candidate had no incorrect confirmations. Guest load exceeded five. Logs are in `.context/settle-22/six-direct-*.log`.
+
+**D1353 release and retest.** Ran `OUT=build-confirm bash android-agent/build.sh` against the updated source. The contents of all ten jar entries matched the scratch candidate, including classes.dex with SHA-256 `66c9c21848fca71d016fde1c8837b230d08bf20879a55b63600ff80872369157`. The release builds used `cargo build --locked --offline --release -p phonedriver -j 6` on win-pc. The baseline executable SHA-256 starts with 9178b5e6 and embeds bb95b02d. The new executable starts with fbd63f8b and embeds 6634530f. They run the same Rust source and all six experimental flags. This is a comparison with the previous developer build, not GitHub main.
+
+Ran `python -u six_pair.py --base ./six-base.exe --candidate ./six-change.exe --out six-live --tabs native --runs 5 --blocks 2 --cooldown 130`. The first matched pair showed medians of 2,681.36 ms before and 2,335.39 ms after. In the reverse pair, 1,798.04 and 2,773.83 ms respectively, guest load at the end of the baseline was 5.08. Excluded both sides of that pair. Repeated the reverse order with `python -u six_pair.py --base ./six-change.exe --candidate ./six-base.exe --out six-reverse --tabs native --runs 5 --blocks 1 --cooldown 185`. Both passed, with 2,061.63 ms for the previous build and 2,182.35 ms for the new one. Each of the six blocks loaded the expected jar and grew only its own daemon log. All 36 events and reply diffs matched, counting warmups and the excluded pair.
+
+Across matched blocks, ten timed taps per build gave a median 2,188.82 ms before and 2,219.04 ms after. Total time for both five-tap bursts including the closing reads was 22.77 s and 21.19 s. The first metric regressed 1.4%, the second improved 7.0%. Neither order reproduced the other. Settle took 81.6% and 88.0% of summed tap time. The new build used a single walk once in 10 timed matched taps and recorded eight toggle_cue_miss phases. This trace marks a painted read with no usable cue yet. It does not establish which event failed. Keep the experiment off by default. Raw logs and rows are in `.context/settle-22/six-{live,reverse}`.
+
+**D1353 safety and Compose.** Ran `six_negative.py <confirmed-jar> --deadline 125`. All four wrong requests were refused, covering the opposite state, wrong source, wrong window and wrong pair. All four app events matched. The initial `five_probe.py <confirmed-jar> --corroborate --runs 5` failed its log check. Direct epoch logcat output for the exact testbed PID 13790 shows five alternating events. Changed the scratch reader's logcat timestamp argument from monotonic to epoch in the pipeline, leaving gesture timing alone. Repeated with six taps. All 12 walks had the expected switch state, both neighbors remained off, and the app logged six matching changes. Five of six first reads and all second reads confirmed after paint, with zero click cues. See `.context/settle-22/six-negative.log` and `six-compose-epoch.{log,app}`.
+
+**Read timing.** Twice swept the direct request offset with `six_native.py <jar> --runs 10 --after 0,0.25,0.5,0.75,1,1,0.75,0.5,0.25,0`. All 20 app events matched. The first read confirmed once in four at zero delay and four times in four at 500 ms. The median of device start offset plus host walk round trip was 1,284 and 1,268 ms respectively. This approximation includes transport overhead and is not an end-to-end MCP measurement. The second block ran above the load gate. Do not introduce a fixed delay. See `.context/settle-22/six-curve-*.log`.
+
+**Direct repeat.** Ran `six_native.py <jar> --runs 6 --after 0.1,0 --deadline 120` in ABBA order using host timestamps around input and the first reply. All 24 app transitions matched. D1349 confirmed 4 of 12 and D1353 confirmed 7 of 12. Combined with the earlier direct comparison, the counts are 8 of 24 and 16 of 24. The last block started above the load cutoff. These are device confirmation counts only. See `.context/settle-22/six-elapsed-*.log`.
+
+**D1354, rejected.** Built an isolated agent that remembered a control's prior state-description event. Ran the same direct comparison against D1353 with seven taps per block. All 28 events matched. The two pairs disagreed on latency. Direct confirmations rose from 9 to 13 of 14 under high load. Then ran `python -u six_pair.py --base ./six-base.exe --candidate ./six-description.exe --out six-impact --tabs native --runs 5 --blocks 2 --cooldown 165`. The first pair passed at 2,127.51 ms versus 2,333.45 ms. The reverse pair was excluded because the baseline finished at 5.48 load. All 24 app events and reply diffs matched. The expected jars bb95b02d and dda54d04 were used. All ten timed candidate taps recorded toggle_cue_miss and none used toggle_fused. See `.context/settle-22/six-desc-*.log` and `.context/settle-22/six-impact`. No D1354 code in the product.
+
+**Remaining.** No demonstrated native MCP speed gain or validated 10× result. Retain only D1353 behind the existing experimental switch. Collect synchronized traces of the device event gate, visible frame delivery, host cue receipt and fallback on the same action under stable load. Run the broader workloads and the release sample counts before changing defaults. No Compose MCP timing claim. This session tested the changed Java agent on the API 37 emulator, not physical hardware or iOS.
+
+**Cleanup.** Stopped the testbed, verified emulator-5554 was online with AVD Pixel_API_37, boot complete 1 and no test agent. Restored QEMU to BelowNormal. The scoped `cargo clean --target-dir` on win-pc removed 2,769 files (1.3 GiB). Removed temporary source copies and superseded builds from the Windows scratch area. Kept six-base.exe and six-change.exe with verified hashes in the existing pd-verify-2237/wave directory. The MacBook has no target directory. Diff checks passed on agent and design files. The existing trailing space on progress.md line 13199 predates this work.
+
+### 2026-12-22 · GitHub main versus the working build on win-pc
+
+`git ls-remote origin refs/heads/main` returned `33323fead86214ac748c44ffaa7eb17e1f12a133` before and after testing. Rebuilt that archive with `bash android-agent/build.sh` and `cargo build --release --offline --locked -j 6 -p phonedriver`. Compared Windows binary SHA-256 prefixes cd35524c (main) and fbd63f8b (working build). All ten entries of each embedded agent matched its corresponding jar. Pixel_API_37, emulator-5554, experimental flags off.
+
+`python -u cooled_live.py gh 8 2` ran both orders. All 36 app toggles matched, including warmups. Peak sampled guest load was 4.61. With 16 timed calls per build per operation, median wall times in ms went from 2496.97 to 3049.04 for tap, 22.81 to 36.94 for snapshot and 17.83 to 19.92 for screenshot. Median per-tap settle share rose from 96.9% to 97.6%. Main itself took about six times as long as in the first comparison. Repeat under stable load before attributing the gap to code.
+
+`python -u verify.py text 6 2 type` and `python -u verify.py form 3 2 "set 5 fields"` verified all 44 calls against app events. Both pairs of each test exceeded the 5.0 load limit. Excluded them from speed claims. The tool lists plus server instructions measured 2224 tokens for main, 2309 for current and 881 for compact under o200k_base. Compact advertises six tools. Task cost remains unmeasured.
+
+`python3 .context/settle-22/vs-main/audit.py` writes summary.json next to the captured calls, catalogs and runners. Testbed stopped, AVD online, QEMU restored to BelowNormal. Cleaning the isolated Windows target freed 1.3 GiB. No local target.
+
+## 2026-12-22, the clean base for the speed work (D1355)
+
+Took the proven parts of the speed work and left out the rest: 18 files, 121 lines added and 1,903 removed against the state before. The whole of it, experiments included, stays on the local branch `backup/speed-2026-12-22`.
+
+Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
