@@ -73,7 +73,7 @@ impl Actor {
     ) -> Option<(State, Probe)> {
         let device = self.device().ok()?;
         let first = cfg.expect_change.unwrap_or_default();
-        let mut held: Option<(RawTree, Duration, u64)> = None;
+        let mut held = self.launched_on.take();
         let from = self.now();
         let mut changed: Option<Duration> = None;
         loop {

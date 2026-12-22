@@ -308,10 +308,19 @@ impl RawTree {
             return None;
         }
         let mut tree = self.clone();
+        let within =
+            |r: Rect| r.x >= -1.0 && r.y >= -1.0 && r.x + r.w <= w + 1.0 && r.y + r.h <= h + 1.0;
         for &(id, x, y) in &off {
+            // The parts of a tree are read one after the other, so a page can land between its root and its rows.
             let back = |r: &mut Rect| {
-                r.x -= x;
-                r.y -= y;
+                let landed = Rect {
+                    x: r.x - x,
+                    y: r.y - y,
+                    ..*r
+                };
+                if within(landed) || !within(*r) {
+                    *r = landed;
+                }
             };
             tree.nodes
                 .iter_mut()
@@ -797,6 +806,10 @@ mod tests {
             let landed = slid(by).at_rest().expect("it slides");
             assert!(landed.agrees(&rest) && !slid(by).agrees(&rest), "{by}");
         }
+        let mut landing = slid(360.0);
+        landing.nodes[1..].clone_from_slice(&rest.nodes[1..]);
+        let landed = landing.at_rest().expect("its root is still away");
+        assert!(landed.agrees(&rest), "the rows were read after it landed");
         let mut dialog = slid(40.0);
         dialog.nodes[0].bounds.h -= 200.0;
         assert_eq!(dialog.at_rest(), None);

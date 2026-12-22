@@ -746,7 +746,8 @@ impl Actor {
         leaving: Option<&AppId>,
         bound: Duration,
     ) -> Result<bool, Error> {
-        app_content(&*self.device()?, self.screen_size(), leaving, bound).await
+        let seen = app_content(&*self.device()?, self.screen_size(), leaving, bound).await?;
+        Ok(seen.is_some())
     }
 
     pub(super) async fn until_screen(
@@ -1850,7 +1851,7 @@ impl Actor {
                 let mut crashed = None;
                 let gone_before =
                     !prompted && elsewhere(&*device, &found.id, &front, empty_counts).await;
-                if !drawn && !gone_before && !prompted {
+                if drawn.is_none() && !gone_before && !prompted {
                     summary = format!(
                         "{summary}, but {} has not drawn its first screen after {} s: `snapshot` reads it once it has",
                         found.name,
@@ -1866,7 +1867,7 @@ impl Actor {
                 // Observed on the API 37 emulator: 8 of 20 cold launches of the Flutter testbed read its tree before
                 // Flutter listed anything, after the launch's drawing had gone quiet (D289).
                 if follows
-                    && drawn
+                    && drawn.is_some()
                     && !gone_before
                     && !prompted
                     && front.as_ref().is_none_or(|f| *f == found.id)
@@ -1880,11 +1881,13 @@ impl Actor {
                 }
                 cfg.timeout += self.now().saturating_sub(started);
                 // The app's own window is listed by now, so any screen that holds still is its first.
-                self.before = (drawn
-                    && !gone_before
-                    && !prompted
-                    && device.info().id.starts_with("android:"))
-                .then(RawTree::default);
+                if let Some((tree, read_at)) = drawn.filter(|_| {
+                    !gone_before && !prompted && device.info().id.starts_with("android:")
+                }) {
+                    self.before = Some(RawTree::default());
+                    let at = self.now().saturating_sub(read_at.elapsed());
+                    self.launched_on = Some((tree, at, self.windows_heard));
+                }
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
                     .await?;
@@ -4135,7 +4138,7 @@ async fn app_content(
     screen: Size,
     leaving: Option<&AppId>,
     bound: Duration,
-) -> Result<bool, Error> {
+) -> Result<Option<(RawTree, Instant)>, Error> {
     // Observed on API 26 and 37: input sent as soon as the screen is on and unlocked is rejected
     // by the dispatcher until a window has input focus again, and on API 26 the tree lists only
     // system windows, then part of the app, until the app's window is back. A cold-started Settings
@@ -4149,6 +4152,7 @@ async fn app_content(
     // shows the app is enough here; a second matching read cost about 200 ms per launch on the emulator.
     let needed = if frames_flow(device) { 0 } else { 3 };
     while started.elapsed() < bound {
+        let read_at = Instant::now();
         let tree = device.tree().await?;
         equal_reads = if tree.nodes.len() == last_len {
             equal_reads + 1
@@ -4185,11 +4189,11 @@ async fn app_content(
             && !page_pending
             && device.screen_state().await?.focused
         {
-            return Ok(true);
+            return Ok(Some((tree, read_at)));
         }
         tokio::time::sleep(launch_step(device)).await;
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Waits up to `LAUNCH_DRAW_WAIT` for an application window of another app than `before` with something visible to

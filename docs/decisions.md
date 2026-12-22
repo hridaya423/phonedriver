@@ -13120,3 +13120,15 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 ## D1365. An app is launched without its opening animation (Android, 2026-12-22)
 
 **Choice.** The agent's `launch` adds `FLAG_ACTIVITY_NO_ANIMATION` to the intent. It changes no setting of the phone, and Android may ignore it: a launcher's own animation still runs. It was measured only together with the other changes of this day (the `launch` row in `progress.md`), not alone.
+
+## D1366. A session's first launch waits for less, and a launch's reads count from the one that found the app (Android, 2026-12-22)
+
+**Found.** On an Honor X8 the first launch of a session spent about 255 ms on the app list, nearly all of it reading each app's name, and its first touch 70 ms on the system's gesture areas. After every launch, the read that had just found the app was thrown away and the screen's hold began again.
+
+**Choice.** The agent reads the app names once on a thread of its own while it starts. Android keeps them in the agent's process, so the list a launch asks for is still made fresh, and is quick. The gesture areas are read while the connection waits for its first picture, and dropped if the picture comes first. The reply after a launch starts its hold from the read that found the app.
+
+**A page read as it lands.** The parts of a tree are read one after the other, so a root can still be a screen away while its rows have arrived. `RawTree::at_rest` moved those rows a screen to the left, and the hold began again. A node stays where it is when it is on the screen and taking the offset off would put it outside.
+
+**Rejected.** Letting a screen count as still while it moved less than 8 points. An easing animation spends 100 to 250 ms on its last few points, and a reply names no places. But in 1 of 2 runs Clock's stopwatch was answered with an unnamed button and without `Lap`: the controls were still coming in while the dial eased.
+
+**Also measured.** Pages open as fast with phonedriver's video and event stream on as with it off (12 page openings each way: displayed after 190 and 185 ms), so there is nothing to gain there.

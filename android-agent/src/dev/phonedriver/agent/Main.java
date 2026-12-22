@@ -62,6 +62,9 @@ public final class Main {
         }
         owner = read(OWNER);
         Workarounds.apply();
+        Thread names = new Thread(() -> Apps.list(false), "app-names");
+        names.setDaemon(true);
+        names.start();
         try {
             Accessibility.connect();
         } catch (IllegalStateException e) {

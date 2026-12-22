@@ -10,6 +10,7 @@ impl Actor {
         self.drawn_before = std::mem::take(&mut self.drawn_idle);
         self.bars_touched = false;
         self.before = None;
+        self.launched_on = None;
         let now = self.now();
         self.moving_before = self
             .moved_idle_at

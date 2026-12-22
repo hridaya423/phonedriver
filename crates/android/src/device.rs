@@ -500,14 +500,23 @@ impl AndroidDevice {
         };
         let hidden = device.hidden_display.is_some();
         let waiting = timing.as_ref().map(|_| std::time::Instant::now());
-        first_picture(
+        let picture = first_picture(
             &device.video,
             &device.info.id,
             FIRST_FRAME_WAIT,
             LATE_FRAME_WAIT,
             async { Ok(hidden || !device.screen_state().await?.on) },
-        )
-        .await
+        );
+        // The first touch asks for these, and they are read by the time the picture is here.
+        let zones = async {
+            device.gesture_zones().await;
+            std::future::pending().await
+        };
+        tokio::select! {
+            biased;
+            picture = picture => picture,
+            never = zones => never,
+        }
         .inspect_err(|_| {
             eprintln!(
                 "the screen stream of {} did not start; the agent said: {}",

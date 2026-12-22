@@ -15915,6 +15915,16 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-22, a session starts sooner (D1366)
+
+**Measured** on the Honor X8 against the commit before (09338291), turn about, three rounds, MacBook load average near 6 on 14 cores (`.context/boom/phone_ab.py`, `honor/v12a`), medians in ms: first launch of a session 1,696 to 1,350 (3 each); launch of an app already running 543 to 454 (6 each). In the trace: `apps` 257 to 45, `settle` of that launch 133 to 66, `zones` of the first tap 67 to 0. Back, scroll, new screens, same-page taps and chained taps did not change beyond noise. The whole run: 14.1 to 13.8 s.
+
+**Dropped.** An 8 point tolerance while a screen holds still: one stopwatch reply left out `Lap` and the label of `Reset` (`honor/v11a`). The crash log is still read once when the first tap comes within about 2 s of connecting; a model takes longer than that.
+
+**Proof.** `cont1.py`: 0 wrong of 42 pages opened and left with no pause. `scrolls.py`: 8 of 8 moved. `crash.py`: a crash under a tap named 2 of 2 times, no `logcat` of ours left after the stop. win-pc, `cargo test --locked` on the three crates: 176, 529, 91, 7, 73 and 3 passed, 0 failed; clippy `--all-targets -- -D warnings`: finished, no warnings.
+
+**Not done.** Connecting still takes about 1.1 s: 650 ms to start the agent and 300 to 400 ms to the first picture. iPhones and Simulators are untouched.
+
 ## 2026-12-22, speed on a real phone (D1360 to D1365)
 
 The owner lent the Honor X8 (Android 13, no setting changed). Timing each read against Android's own log showed where a new screen's time went: the page was displayed 150 to 260 ms after the tap, and our first whole read of it ended at 500 to 860 ms.

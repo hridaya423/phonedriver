@@ -370,6 +370,7 @@ pub fn spawn(
         web_pages_waited: HashSet::new(),
         moving_before: false,
         before: None,
+        launched_on: None,
         action_began: None,
         drew: false,
         drawn_ms: None,
@@ -501,6 +502,8 @@ struct Actor {
     replied_early: Option<Duration>,
     /// The screen before the action's input, when its reply may be made from the content alone (`content.rs`).
     before: Option<RawTree>,
+    /// The read that found a launched app's first screen, which the reply's reads go on from.
+    launched_on: Option<(RawTree, Duration, u64)>,
     /// When the last action began. A frame the device showed before then is not news to anything that reads frames
     /// after it (decision D269).
     action_began: Option<std::time::Instant>,
