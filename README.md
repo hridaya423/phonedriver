@@ -18,6 +18,11 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
+<p align="center">
+  Sponsored by<br>
+  <a href="https://neon.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/neon-dark.svg"><img alt="Neon" src=".github/assets/neon-light.svg" height="52"></picture></a>
+</p>
+
 phonedriver gives an AI agent the controls of a phone, an Android phone or an iPhone, real or virtual. It reads the screen, taps a button, and reports what changed, and it asks you before it taps Pay. Use it through MCP with Claude Code, Codex or Cursor, or from the command line. The 2.7x is the token total on [nine phone jobs](#fewer-tokens), measured on 5 December 2026 with phonedriver 0.2.0 against mobile-mcp 1.0.21. On 10 November 2026 it was 6.9x, with 0.1.0 against mobile-mcp 1.0.16.
 
 Ask it to test your signup form. Change a setting buried three screens deep. Find the step where your app stops working.
