@@ -733,6 +733,20 @@ impl Actor {
         let heard = self.windows_heard;
         let device = self.device()?;
         let mut tree = device.tree().await?;
+        // The last reply may have gone out while its page was still sliding in, and one read of a moving page can hold
+        // its frame at rest and its buttons a screen away: a touch then went to x 1188 of 1080 (Honor X8, D1362).
+        if let Some(replied) = self.replied_early {
+            while self.now().saturating_sub(replied) < SLIDE_LANDS {
+                tokio::time::sleep(SLIDE_LOOK).await;
+                let again = device.tree().await?;
+                let still = !again.moving_in() && again.agrees(&tree);
+                tree = again;
+                if still {
+                    break;
+                }
+            }
+            self.replied_early = None;
+        }
         let shown_up = self
             .shown
             .lock()

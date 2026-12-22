@@ -111,6 +111,10 @@ pub(super) const CONTENT_WAIT: Duration = Duration::from_secs(2);
 /// that: the app's first frames of a sheet can come, then none for longer than the settle's quiet while it builds the
 /// rest, and the title is in the tree before the button (D361).
 pub(super) const CONTENT_HELD: Duration = Duration::from_millis(400);
+/// How long a sliding window is given to land before a touch on it. A page took 170 ms from its first whole read on an
+/// Honor X8.
+pub(super) const SLIDE_LANDS: Duration = Duration::from_millis(600);
+pub(super) const SLIDE_LOOK: Duration = Duration::from_millis(10);
 pub(super) const CONTENT_HELD_CAP: Duration = Duration::from_millis(1500);
 /// How long a reply waits for a web view's page to reach the tree, on a device whose pages lag their web views
 /// (`Device::web_page_lags`). The runner's first read after the testbed's web tab opened held the web view with

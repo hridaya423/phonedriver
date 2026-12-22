@@ -1153,6 +1153,7 @@ impl DeviceScreen for CoreDevice {
         };
         Ok(RawTree {
             screen_off: false,
+            arriving: false,
             unread: unread.map(|u| match u {
                 Unread::App { .. } => phonedriver_core::raw::Unread::App,
                 Unread::Stalled { .. } => phonedriver_core::raw::Unread::Stalled,

@@ -150,6 +150,7 @@ impl AppScope {
             cut: tree.cut,
             unread: tree.unread,
             screen_off: tree.screen_off,
+            arriving: tree.arriving,
         }
     }
 

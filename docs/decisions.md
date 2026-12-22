@@ -13074,3 +13074,49 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 **Choice.** The agent sends `live_ms`, how long its controller has been in place without a break, and coverage starts there. A break the host heard of still ends coverage, whatever the agent claims.
 
 **Limits.** It saves nothing on a physical phone, where the watch does not run and the log is still read.
+
+## D1360. A scroll's rest before the lift is stamped, not waited for (Android, 2026-12-22)
+
+**Found.** A scroll moves the finger for 250 ms and rests it for 150 ms, so that the list does not fling. The rest is there for the app's velocity tracker, which reads the events' times.
+
+**Choice.** `Device::scroll` sends `rested`. The finger still moves in real time, and every event is dated 150 ms earlier, so by the last move the rest has already passed. The app sees the same path, the same number of frames and the same speeds. `swipe`, `drag` and pinches are unchanged.
+
+**Rejected.** Sending the whole drag at once with past times. It scrolled 2 of 2 times in the first run and 0 of 6 in the next three: a list takes the first move it sees as the start of a drag and scrolls by the ones after it, and there were none after it.
+
+**Proof.** On an Honor X8 (Android 13), 24 scrolls in Settings, a native list, a React Native list and a Flutter list end on the same rows as 0.2.1's 24, and none left the list where it was. They took about 430 ms where 0.2.1 took about 900. The reply also comes from the content now (D1356).
+
+## D1361. The crash log is followed while a phone is held (Android, 2026-12-22, amends D682)
+
+**Found.** Where the crash watch cannot run (every physical phone), each action started `logcat` to ask whether the app had crashed: 55 to 105 ms on an Honor X8, 57 of them the start of a process.
+
+**Choice.** One `logcat -b crash` runs for as long as the device is held, and the question is answered from what it wrote. It answers only for a time it was followed for from start to end; anything earlier, or a log that stopped, is read as before.
+
+**Proof.** The testbed crashed under a tap 2 of 2 times is named in that tap's reply with its exception, as in 0.2.1. No `logcat` is left on the phone once the daemon stops.
+
+## D1362. A page that slides in is answered for where it will rest (2026-12-22, amends D1356)
+
+**Found.** Android moves the whole window during a page change: every node of an incoming page is one offset away (360 pt, then less) from the first read that has it, about 170 ms before it lands. The content did not change in that time, but its bounds did, so the hold began again at each read.
+
+**Choice.** A window whose root is as large as the screen rests at the origin, so its offset is taken off before trees are compared and before the reply is made (`RawTree::at_rest`). Two trees agree when they differ by a point at most, because the edges are rounded while they move.
+
+**A touch waits for the landing.** A chained tap goes only to a page at rest. The first touch within 600 ms of such a reply reads until two reads agree. One read is not enough: the page can move while it is read, and one held its frame at rest and its buttons a screen away, so the touch went to x 1188 on a screen 1080 wide and Android refused it (3 of 36 taps sent with no pause). With the rule, 0 of 42; 0.2.1 had 0 of 18.
+
+## D1363. The agent reads a quiet screen ahead of the next request (Android, 2026-12-22, amends D640)
+
+**Found.** The read a tap is aimed on cost 60 to 140 ms on an Honor X8, although the model had been thinking for seconds and nothing had moved: the last read was of a screen that had just changed, which D636 does not trust, and D640 has every acting call walk.
+
+**Choice.** Once the screen has been quiet for 300 ms the agent walks it, and again every 1.5 s, at most 40 times and for 60 s after the last request. A request for a fresh tree is answered from such a walk when it is under 2 s old, nothing was heard or drawn since, no input was sent since, and no app on screen is known to change silently (D637). Each walk is also a sample for D637.
+
+**Limits.** This gives up part of D640. A change that draws nothing and announces nothing, made in the 2 s before a tap by an app not yet caught doing so, is not seen by that tap or by the approval guard. The screen shows no such change to a person either.
+
+## D1364. The pages of a tree are read at once, and a window is read before Android lists it (Android, 2026-12-22)
+
+**Found.** On an Honor X8 Android reports a Settings page displayed 150 to 260 ms after the tap, and our first whole read of it ended at 500 to 860 ms. Two causes. One read made 8 to 15 requests in a row, and an app that is animating answers each between two of its frames, about 40 ms apart, so a read took 250 to 450 ms. And Android 13 gives out its window list only once no window has moved for a while, so the old page was read until about 510 ms.
+
+**Choice.** Every branch of the tree is asked for as soon as its parent is known, on eight threads, which replaces the two-level look-ahead. On Android 13 and later, when the window that has focus is not in the list, its root is read directly and it is reported as `arriving`; if it covers the screen it stands in for the listed app windows. A chained tap, and the first touch after a reply, wait until the window is listed.
+
+**Limits.** Older Android and hidden displays read the list alone. An app that is busy building its page answers nobody: Settings' Sounds page still takes about 900 ms.
+
+## D1365. An app is launched without its opening animation (Android, 2026-12-22)
+
+**Choice.** The agent's `launch` adds `FLAG_ACTIVITY_NO_ANIMATION` to the intent. It changes no setting of the phone, and Android may ignore it: a launcher's own animation still runs. It was measured only together with the other changes of this day (the `launch` row in `progress.md`), not alone.

@@ -22,6 +22,13 @@ final class TreeCache {
     private static final long WALK_HOLDS_NS = 10_000_000_000L;
     private static final int SAMPLE_EVERY = 32;
     private static final long LATE_EVENT_MS = 250;
+    /** How long after a request, and how many times, the screen is read ahead of the next one (D1363). */
+    private static final long AHEAD_FOR_NS = 60_000_000_000L;
+    private static final int AHEAD_READS = 40;
+    private static final long AHEAD_LOOK_MS = 50;
+    private static final long AHEAD_AGE_NS = 1_500_000_000L;
+    /** How old a walk may be and still answer a request for a fresh one, on a screen with nothing heard or drawn since. */
+    private static final long FRESH_NS = 2_000_000_000L;
     private static final Set<String> SILENT = new HashSet<>();
     private static final AtomicLong GENERATIONS = new AtomicLong();
 
@@ -44,16 +51,71 @@ final class TreeCache {
     private Walk held;
     private long generation;
     private int unchanged;
+    private JSONArray distrusted;
+    private volatile long askedAt;
+    private volatile int aheadLeft;
+    private Thread ahead;
+
+    /**
+     * Reads the screen once it has gone quiet, so the next request finds a tree it can trust instead of waiting for a
+     * walk: the last one a reply made was of a screen that had just moved.
+     */
+    private void readAhead(Lane lane) {
+        askedAt = System.nanoTime();
+        aheadLeft = AHEAD_READS;
+        if (ahead != null && ahead.isAlive()) {
+            return;
+        }
+        ahead = new Thread(() -> {
+            while (!lane.closed && System.nanoTime() - askedAt < AHEAD_FOR_NS) {
+                SystemClock.sleep(AHEAD_LOOK_MS);
+                try {
+                    refresh(lane);
+                } catch (Exception e) {
+                    System.err.println("read ahead: " + e);
+                    return;
+                }
+            }
+        }, "read-ahead");
+        ahead.setDaemon(true);
+        ahead.start();
+    }
+
+    private synchronized void refresh(Lane lane) throws Exception {
+        long now = System.nanoTime();
+        if (held == null || aheadLeft <= 0 || lane.dark || now - lane.stirredAt() < QUIET_NS
+                || held.at - lane.stirredAt() >= QUIET_NS && now - held.at < AHEAD_AGE_NS) {
+            return;
+        }
+        aheadLeft--;
+        boolean trusted = holds(lane, held);
+        Walk was = held;
+        Walk walk = walk(lane);
+        if (!walk.sameTree(was)) {
+            if (trusted && silently(lane, was, walk)) {
+                distrusted = distrust(was, walk);
+            }
+            generation = GENERATIONS.incrementAndGet();
+        }
+        unchanged = 0;
+        held = walk;
+    }
 
     synchronized JSONObject read(Lane lane, JSONObject q) throws Exception {
+        readAhead(lane);
         long have = q.optLong("have", -1);
         boolean audit = q.optBoolean("audit");
         boolean sample = false;
-        if (have == generation && held != null && holds(lane, held)) {
-            sample = q.optBoolean("fresh") || unchanged >= SAMPLE_EVERY - 1
-                    || System.nanoTime() - held.at > WALK_HOLDS_NS;
+        if (held != null && (have == generation || !audit) && holds(lane, held)) {
+            sample = unchanged >= SAMPLE_EVERY - 1
+                    || System.nanoTime() - held.at > (q.optBoolean("fresh") ? FRESH_NS : WALK_HOLDS_NS);
             if (!sample) {
                 unchanged++;
+                if (have != generation) {
+                    JSONObject r = Json.put(new JSONObject(), "gen", generation);
+                    whole(r, held);
+                    return r;
+                }
                 JSONObject r = Json.put(Json.put(new JSONObject(), "gen", generation), "same", true);
                 if (audit) {
                     long before = lane.stirs();
@@ -69,6 +131,10 @@ final class TreeCache {
         long wasGeneration = generation;
         boolean equal = was != null && walk.sameTree(was);
         JSONObject r = new JSONObject();
+        if (distrusted != null) {
+            r.put("distrusted", distrusted);
+            distrusted = null;
+        }
         if (sample && !equal && silently(lane, was, walk)) {
             r.put("distrusted", distrust(was, walk));
         }

@@ -19,6 +19,8 @@ pub struct RawTree {
     pub unread: Option<Unread>,
     /// The phone's own screen, which this tree was read from, was off.
     pub screen_off: bool,
+    /// Android does not list the window in front yet: it is still being moved into place (decision D1364).
+    pub arriving: bool,
 }
 
 /// Why an iPhone with nothing installed gave no elements: the accessibility service named the app in front and did
@@ -227,6 +229,8 @@ struct WireWindow {
     layer: i32,
     bounds: [f32; 4],
     title: Option<String>,
+    #[serde(default)]
+    arriving: bool,
 }
 
 #[derive(Deserialize)]
@@ -280,6 +284,70 @@ impl RawTree {
         out.push((i64::from(layer), window as usize));
         out.reverse();
         Some(out)
+    }
+
+    /// The tree with every window that is sliding in or out where it comes to rest: a window whose root covers the
+    /// screen's size rests at the origin, and the platform reports all of its nodes moved by one offset until then
+    /// (decision D1362). `None` when nothing is sliding.
+    pub fn at_rest(&self) -> Option<RawTree> {
+        let (w, h) = self
+            .windows
+            .iter()
+            .fold((0.0f32, 0.0f32), |(w, h), window| {
+                (w.max(window.bounds.w), h.max(window.bounds.h))
+            });
+        let off: Vec<(i32, f32, f32)> = self
+            .nodes
+            .iter()
+            .filter(|n| n.parent.is_none())
+            .filter(|n| (n.bounds.w - w).abs() <= 1.0 && (n.bounds.h - h).abs() <= 1.0)
+            .filter(|n| n.bounds.x.abs() > 1.0 || n.bounds.y.abs() > 1.0)
+            .map(|n| (n.window, n.bounds.x, n.bounds.y))
+            .collect();
+        if off.is_empty() {
+            return None;
+        }
+        let mut tree = self.clone();
+        for &(id, x, y) in &off {
+            let back = |r: &mut Rect| {
+                r.x -= x;
+                r.y -= y;
+            };
+            tree.nodes
+                .iter_mut()
+                .filter(|n| n.window == id)
+                .for_each(|n| back(&mut n.bounds));
+        }
+        Some(tree)
+    }
+
+    /// A window is still on its way to where it rests, and Android may not give it a touch.
+    pub fn moving_in(&self) -> bool {
+        self.arriving || self.at_rest().is_some()
+    }
+
+    /// The same content in the same places, to within a point: a sliding window's edges are rounded as it moves.
+    pub fn agrees(&self, other: &RawTree) -> bool {
+        let near = |a: Rect, b: Rect| {
+            [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)]
+                .iter()
+                .all(|(a, b)| (a - b).abs() <= 1.0)
+        };
+        self.windows.len() == other.windows.len()
+            && self
+                .windows
+                .iter()
+                .zip(&other.windows)
+                .all(|(a, b)| a.id == b.id && a.kind == b.kind)
+            && self.nodes.len() == other.nodes.len()
+            && self.nodes.iter().zip(&other.nodes).all(|(a, b)| {
+                near(a.bounds, b.bounds)
+                    && RawNode {
+                        bounds: b.bounds,
+                        own_width: b.own_width,
+                        ..a.clone()
+                    } == *b
+            })
     }
 
     /// A progress indicator is visible, or a web view has no children yet.
@@ -434,6 +502,7 @@ impl RawTree {
     }
 
     fn from_wire(wire: WireTree, scale: Scale, platform: Platform) -> Result<RawTree, ParseError> {
+        let arriving = wire.windows.iter().any(|w| w.arriving);
         let windows = wire
             .windows
             .into_iter()
@@ -485,6 +554,7 @@ impl RawTree {
             cut: wire.cut || over,
             unread: None,
             screen_off: false,
+            arriving,
         })
     }
 
@@ -711,6 +781,25 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&tree(MAX_NODES + 1)).unwrap();
         let big = RawTree::from_android_value(&value, Scale { density: 1.0 }).unwrap();
         assert_eq!((big.nodes.len(), big.cut), (MAX_NODES, true));
+    }
+
+    #[test]
+    fn a_page_that_slides_in_reads_as_it_will_rest_and_a_window_smaller_than_the_screen_stays_where_it_is()
+     {
+        let rest = settings();
+        let slid = |by: f32| {
+            let mut tree = rest.clone();
+            tree.nodes.iter_mut().for_each(|n| n.bounds.x += by);
+            tree
+        };
+        assert_eq!(rest.at_rest(), None);
+        for by in [360.0, -89.67] {
+            let landed = slid(by).at_rest().expect("it slides");
+            assert!(landed.agrees(&rest) && !slid(by).agrees(&rest), "{by}");
+        }
+        let mut dialog = slid(40.0);
+        dialog.nodes[0].bounds.h -= 200.0;
+        assert_eq!(dialog.at_rest(), None);
     }
 
     #[test]

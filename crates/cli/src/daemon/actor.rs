@@ -365,6 +365,7 @@ pub fn spawn(
         drawn_idle: false,
         drawn_before: false,
         moved_idle_at: None,
+        replied_early: None,
         bars_touched: false,
         web_pages_waited: HashSet::new(),
         moving_before: false,
@@ -496,6 +497,8 @@ struct Actor {
     moved_idle_at: Option<Duration>,
     /// Whether that came within a quiet window of this action's start (decision D260).
     moving_before: bool,
+    /// When `content` last answered, until the next touch has read the screen: its page may still be moving.
+    replied_early: Option<Duration>,
     /// The screen before the action's input, when its reply may be made from the content alone (`content.rs`).
     before: Option<RawTree>,
     /// When the last action began. A frame the device showed before then is not news to anything that reads frames

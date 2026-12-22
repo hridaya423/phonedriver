@@ -91,6 +91,7 @@ pub struct AndroidDevice {
     launched: std::sync::Arc<Launched>,
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
     net: devtools::Follower,
+    crashes: Option<crate::crashes::Tail>,
     trees: crate::treecache::TreeMemo,
     zones: crate::zones::Zones,
     /// How far down a hidden display's own status bar reached on the last tree read.
@@ -457,6 +458,8 @@ impl AndroidDevice {
             Some(lane) => profile::of_lane(&shell_of(adb, serial), lane).await?,
             None => None,
         };
+        let crashes = (!launched.crash_push)
+            .then(|| crate::crashes::Tail::follow(adb.clone(), serial.to_string()));
         let device = AndroidDevice {
             lane: lane.map(str::to_string),
             profile: std::sync::Mutex::new(has),
@@ -492,6 +495,7 @@ impl AndroidDevice {
             launched,
             settings: tokio::sync::OnceCell::new(),
             net: devtools::Follower::default(),
+            crashes,
             trees: Default::default(),
         };
         let hidden = device.hidden_display.is_some();
@@ -669,7 +673,7 @@ impl AndroidDevice {
             .map_err(console_failed)
     }
 
-    async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
+    async fn play(&self, g: Gesture, rest: bool, rested: bool) -> Result<()> {
         let length = g
             .fingers
             .iter()
@@ -678,6 +682,9 @@ impl AndroidDevice {
             .max()
             .unwrap_or(0);
         let mut request = map::gesture_request(&g, self.density, rest);
+        if rested {
+            request["rested"] = true.into();
+        }
         let aimed = self
             .aim
             .lock()
@@ -1169,7 +1176,7 @@ impl DeviceInput for AndroidDevice {
             windows.map(|w| (w, std::time::Instant::now()));
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        self.play(g, false).await
+        self.play(g, false, false).await
     }
     /// Long-presses `target`, the node of `app`'s screen a caller resolved, with the platform's own long click
     /// (`performAction(ACTION_LONG_CLICK)`) instead of a finger held for `tap`'s `long` milliseconds (decision D1328).
@@ -1224,10 +1231,10 @@ impl DeviceInput for AndroidDevice {
         fill_reply(&reply)
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
-        self.play(g, true).await
+        self.play(g, true, true).await
     }
     async fn drag(&self, g: Gesture) -> Result<()> {
-        self.play(g, true).await
+        self.play(g, true, false).await
     }
     fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         *self.keys_for.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1623,6 +1630,15 @@ impl DeviceObserve for AndroidDevice {
         package_name(&req.app)?;
         if let Some(pushed) = crate::faults::crash_since(&self.control.faults().borrow(), req) {
             return Ok(pushed);
+        }
+        if req.crashes
+            && let Some(log) = self.crashes.as_ref().and_then(|c| c.since(req.since))
+        {
+            return Ok(LogReply {
+                text: String::new(),
+                crash: logs::crash_of(&log, &req.app.0),
+                pid: logs::crashed_process(&log, &req.app.0),
+            });
         }
         let seconds = req.since.as_secs() + 1;
         let run = |command: String| async move {

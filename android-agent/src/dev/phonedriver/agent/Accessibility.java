@@ -23,7 +23,6 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -40,10 +39,9 @@ final class Accessibility {
     // The platform batches a limited number of nodes, so a parent's later children may still cost one IPC each; SIBLINGS
     // pulls them into the same batch. Only getChild asks for it: a root has no siblings to read.
     private static final int PREFETCH_CHILD = PREFETCH | AccessibilityNodeInfo.FLAG_PREFETCH_SIBLINGS;
-    // Android caps a prefetch at 50 nodes. Beyond that batch each cold branch can wait another display frame.
-    private static final int AHEAD_GROUP = 8;
-    private static final int AHEAD_BUDGET = 24;
-    private static final ExecutorService CHILD_READS = Executors.newFixedThreadPool(4, r -> {
+    // Android caps a prefetch at 50 nodes, and the app answers each request past it between two of its frames, 40 ms
+    // apart while a page slides in on an Honor X8: 8 to 15 requests in a row made a read of 350 ms (D1364).
+    private static final ExecutorService CHILD_READS = Executors.newFixedThreadPool(8, r -> {
         Thread t = new Thread(r, "phonedriver-child");
         t.setDaemon(true);
         return t;
@@ -583,14 +581,12 @@ final class Accessibility {
         private int[] windowIds = new int[8];
         private int[] counts = new int[8];
         private int windows;
-        private int ahead;
 
         private void start() {
             unmade.clear();
             webView = false;
             compose.clear();
             windows = 0;
-            ahead = AHEAD_BUDGET;
         }
 
         private void counted(int window, int nodes) {
@@ -792,7 +788,26 @@ final class Accessibility {
         int statusBar = 0;
         java.util.Set<Integer> bars = new java.util.HashSet<>();
         read.start();
-        for (AccessibilityWindowInfo w : displayWindows()) {
+        List<AccessibilityWindowInfo> listed = displayWindows();
+        AccessibilityNodeInfo arrived = arrived(listed);
+        boolean covers = false;
+        if (arrived != null) {
+            Rect b = new Rect();
+            arrived.getBoundsInScreen(b);
+            covers = b.width() == lane.screenW && b.height() == lane.screenH;
+            int layer = 0;
+            for (AccessibilityWindowInfo w : listed) {
+                if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    layer = Math.max(layer, w.getLayer());
+                }
+            }
+            if (covers) {
+                b.offsetTo(0, 0);
+            }
+            window(windows, nodes, lane, read, arrived.getWindowId(), "application", null, layer + 1, b, arrived);
+            Json.put(windows.optJSONObject(0), "arriving", true);
+        }
+        for (AccessibilityWindowInfo w : listed) {
             Rect b = new Rect();
             w.getBoundsInScreen(b);
             if (isEdgeBar(w, b)) {
@@ -802,25 +817,13 @@ final class Accessibility {
                 bars.add(w.getId());
                 continue;
             }
+            if (covers && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                continue;
+            }
             AccessibilityNodeInfo root = Build.VERSION.SDK_INT >= 33
                     ? w.getRoot(PREFETCH)
                     : w.getRoot();
-            JSONObject wj = new JSONObject();
-            Json.put(wj, "id", w.getId());
-            Json.put(wj, "type", windowType(w.getType()));
-            if (root != null && root.getPackageName() != null) {
-                Json.put(wj, "package", root.getPackageName().toString());
-            } else if (w.getTitle() != null) {
-                Json.put(wj, "title", w.getTitle().toString());
-            }
-            Json.put(wj, "layer", w.getLayer());
-            Json.put(wj, "bounds", rect(b));
-            windows.put(wj);
-            int from = nodes.length();
-            if (root != null) {
-                walk(root, -1, nodes, lane, read, null);
-            }
-            read.counted(w.getId(), nodes.length() - from);
+            window(windows, nodes, lane, read, w.getId(), windowType(w.getType()), w.getTitle(), w.getLayer(), b, root);
         }
         lane.barWindows = bars;
         JSONObject tree = Json.put(Json.put(new JSONObject(), "windows", windows), "nodes", nodes);
@@ -828,6 +831,47 @@ final class Accessibility {
             Json.put(tree, "cut", true);
         }
         read.tree = statusBar > 0 ? Json.put(tree, "bar", statusBar) : tree;
+    }
+
+    private static void window(JSONArray windows, JSONArray nodes, Lane lane, Read read, int id, String type,
+            CharSequence title, int layer, Rect bounds, AccessibilityNodeInfo root) {
+        JSONObject wj = new JSONObject();
+        Json.put(wj, "id", id);
+        Json.put(wj, "type", type);
+        if (root != null && root.getPackageName() != null) {
+            Json.put(wj, "package", root.getPackageName().toString());
+        } else if (title != null) {
+            Json.put(wj, "title", title.toString());
+        }
+        Json.put(wj, "layer", layer);
+        Json.put(wj, "bounds", rect(bounds));
+        windows.put(wj);
+        int from = nodes.length();
+        if (root != null) {
+            walk(Branch.of(root), -1, nodes, lane, read);
+        }
+        read.counted(id, nodes.length() - from);
+    }
+
+    /**
+     * The root of the window that has input focus while Android's window list does not hold it yet. Android 13 gives
+     * the list out once no window has moved for 35 ms, or after 450 ms: a page that slid in was on the Honor X8's
+     * screen at 170 ms and in the list at 510 ms (D1364).
+     */
+    private static AccessibilityNodeInfo arrived(List<AccessibilityWindowInfo> listed) {
+        if (Build.VERSION.SDK_INT < 33 || Hidden.active() || listed.isEmpty()) {
+            return null;
+        }
+        AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+        if (root == null || root.getPackageName() == null || SYSTEM_UI.contentEquals(root.getPackageName())) {
+            return null;
+        }
+        for (AccessibilityWindowInfo w : listed) {
+            if (w.getId() == root.getWindowId()) {
+                return null;
+            }
+        }
+        return root;
     }
 
     // Status and navigation bars are full-width system windows of at most a tenth of the screen's longer side on the
@@ -871,6 +915,9 @@ final class Accessibility {
         if (!edgeBarShape(w, b)) {
             return false;
         }
+        if (Lane.here().barWindows.contains(w.getId())) {
+            return true;
+        }
         AccessibilityNodeInfo top = Build.VERSION.SDK_INT >= 33 ? w.getRoot(0) : w.getRoot();
         return top != null && top.getPackageName() != null && SYSTEM_UI.contentEquals(top.getPackageName());
     }
@@ -894,26 +941,17 @@ final class Accessibility {
     private static final int MAX_NODES = 10000;
     private static boolean tooLarge;
 
-    private static void walk(AccessibilityNodeInfo n, int parent, JSONArray nodes, Lane lane, Read read,
-            AccessibilityNodeInfo[] group) {
+    private static void walk(Branch b, int parent, JSONArray nodes, Lane lane, Read read) {
         int index = nodes.length();
         if (index >= MAX_NODES) {
             tooLarge = true;
             return;
         }
-        nodes.put(node(n, parent, index, lane, read));
-        int count = n.getChildCount();
-        AccessibilityNodeInfo[][] ahead = null;
-        if (group == null && Build.VERSION.SDK_INT >= 33 && count > 1 && read.ahead > 0) {
-            group = new AccessibilityNodeInfo[Math.min(count, AHEAD_GROUP)];
-            ahead = fetchBranches(n, group, read);
-        }
-        for (int i = 0; i < count; i++) {
-            AccessibilityNodeInfo child = group != null && i < group.length ? group[i] : childAt(n, i);
-            AccessibilityNodeInfo[] grand = ahead != null && i < ahead.length ? ahead[i] : null;
-            if (child != null) {
+        nodes.put(node(b.node, parent, index, lane, read));
+        for (Branch kid : b.kids) {
+            if (kid != null) {
                 int before = nodes.length();
-                walk(child, index, nodes, lane, read, grand);
+                walk(kid, index, nodes, lane, read);
                 if (nodes.length() > before) {
                     read.hasChild(index);
                 }
@@ -921,26 +959,80 @@ final class Accessibility {
         }
     }
 
-    private static AccessibilityNodeInfo[][] fetchBranches(AccessibilityNodeInfo n, AccessibilityNodeInfo[] group,
-            Read read) {
-        AccessibilityNodeInfo[][] branches = new AccessibilityNodeInfo[group.length][];
-        List<CompletableFuture<?>> tasks = new java.util.ArrayList<>(group.length);
-        try {
-            for (int i = 0; i < group.length; i++) {
-                AccessibilityNodeInfo child = childAt(n, i);
-                group[i] = child;
-                if (child != null && child.getChildCount() > 0 && read.ahead > 0) {
-                    int at = i;
-                    read.ahead--;
-                    tasks.add(CompletableFuture.runAsync(() -> branches[at] = firstChildren(child), CHILD_READS));
+    /** A node and what is under it, every branch asked for at once, so a read waits for the depth of a page and not
+     * for each of its rows in turn. */
+    private static final class Branch {
+        final AccessibilityNodeInfo node;
+        final Branch[] kids;
+
+        private Branch(AccessibilityNodeInfo node) {
+            this.node = node;
+            this.kids = new Branch[node.getChildCount()];
+        }
+
+        static Branch of(AccessibilityNodeInfo root) {
+            Branch top = new Branch(root);
+            Growth growth = new Growth();
+            growth.grow(top);
+            growth.join();
+            return top;
+        }
+    }
+
+    private static final class Growth {
+        private final java.util.concurrent.Phaser open = new java.util.concurrent.Phaser(1);
+        private final java.util.concurrent.atomic.AtomicInteger nodes = new java.util.concurrent.atomic.AtomicInteger();
+        private volatile RuntimeException failed;
+
+        void grow(Branch b) {
+            Branch last = b;
+            while (last != null) {
+                Branch at = last;
+                last = null;
+                for (int i = 0; i < at.kids.length && nodes.incrementAndGet() <= MAX_NODES; i++) {
+                    AccessibilityNodeInfo child = childAt(at.node, i);
+                    if (child == null) {
+                        continue;
+                    }
+                    Branch kid = new Branch(child);
+                    at.kids[i] = kid;
+                    if (kid.kids.length == 0) {
+                        continue;
+                    }
+                    if (last != null) {
+                        spawn(last);
+                    }
+                    last = kid;
                 }
             }
-        } finally {
-            if (!tasks.isEmpty()) {
-                CompletableFuture.allOf(tasks.toArray(new CompletableFuture<?>[0])).join();
+        }
+
+        private void spawn(Branch b) {
+            if (Build.VERSION.SDK_INT < 33) {
+                grow(b);
+                return;
+            }
+            open.register();
+            CHILD_READS.execute(() -> {
+                try {
+                    grow(b);
+                } catch (RuntimeException e) {
+                    failed = e;
+                } finally {
+                    open.arriveAndDeregister();
+                }
+            });
+        }
+
+        void join() {
+            open.arriveAndAwaitAdvance();
+            if (nodes.get() > MAX_NODES) {
+                tooLarge = true;
+            }
+            if (failed != null) {
+                throw failed;
             }
         }
-        return branches;
     }
 
     private static AccessibilityNodeInfo childAt(AccessibilityNodeInfo n, int i) {
@@ -951,15 +1043,6 @@ final class Accessibility {
             // integrity check (AccessibilityInteractionClient) for about a second after the app starts.
             return null;
         }
-    }
-
-    private static AccessibilityNodeInfo[] firstChildren(AccessibilityNodeInfo n) {
-        int count = Math.min(n.getChildCount(), AHEAD_GROUP);
-        AccessibilityNodeInfo[] kids = new AccessibilityNodeInfo[count];
-        for (int i = 0; i < count; i++) {
-            kids[i] = childAt(n, i);
-        }
-        return kids;
     }
 
     private static void putText(JSONObject o, String key, CharSequence value) {

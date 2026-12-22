@@ -53,7 +53,7 @@ final class Apps {
     }
 
     private static void start(Intent intent, Integer user) throws ReflectiveOperationException {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         Bundle options = onOurDisplay();
         int result = user == null
                 ? ServiceManager.getActivityManager().startActivity(intent, options)

@@ -15915,6 +15915,31 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-22, speed on a real phone (D1360 to D1365)
+
+The owner lent the Honor X8 (Android 13, no setting changed). Timing each read against Android's own log showed where a new screen's time went: the page was displayed 150 to 260 ms after the tap, and our first whole read of it ended at 500 to 860 ms.
+
+**Measured** against the published 0.2.1, turn about, three rounds, the MacBook's load average near 9 on 14 cores for both builds, medians in ms (`.context/boom/phone_ab.py`, `honor/v10a`):
+
+| action | 0.2.1 | now | n each |
+|---|---|---|---|
+| back | 824 | 323 | 12 |
+| scroll | 1,135 | 599 | 6 |
+| launch, app already running | 970 | 532 | 6 |
+| tap, same page | 617 | 360 | 21 |
+| tap, new screen | 1,144 | 834 | 9 |
+| three chained taps | 3,264 | 2,504 | 3 |
+| launch, app not running (testbed) | 1,682 | 1,313 | 3 |
+| first call of a session | 1,998 | 1,641 | 3 |
+
+The whole run went from 22.5 to 14.3 s of phone time. No errors in either build. The late reads flagged only Clock's seconds and lines of a screen the reply had called "back".
+
+**Proof.** `cont1.py`: 42 pages opened and left with no pause, 0 wrong (3 of 36 before the rule in D1362). `scrolls.py`: 24 scrolls in four kinds of app end on 0.2.1's rows. `crash.py`: a crash under a tap is named 2 of 2 times, and no `logcat` stays on the phone. win-pc, `cargo test --locked` on the three crates: 176, 529, 91, 7, 73 and 3 passed, 0 failed; clippy on the same, `--all-targets -- -D warnings`: clean. Two rounds on the API 37 emulator against 955d1b4e: 0 missed, 0 errors; it had just booted and ran at half its usual speed, so its times are not quoted. The release build runs on macOS (built on the mini), which also closes that gap of the entry below.
+
+**A test changed.** `a_dialog_that_closes_is_told_as_the_screen_being_back_not_as_a_new_screen` fed one tree per read, so it broke when the daemon read less. The screen now changes when the tap lands; what it asserts is the same.
+
+**Not done.** iPhones and Simulators are untouched. `type` with its check still waits for the settle. The first call of a session still takes 1.2 s to connect. The rest of a new screen's time is the app building its page and Android's 300 ms slide; turning animations off would take the slide away, but it changes a setting of the phone and needs its owner's yes.
+
 ## 2026-12-22, replies from content, one-request forms (D1356 to D1359)
 
 On top of the clean base (D1355): the content reply, launch polling, chained taps, `fill`, the lookup that asks adb alone, the crash watch's `live_ms`, and three phases (`confirm`, `after_the_press`, `await_toggle`) in the trace. The numbers against `main` are in D1356 and D1357; the raw calls are in `.context/boom/run-183310.jsonl` and `run-183634.jsonl`, made with `ab.sh` and scored with `score.py` there.

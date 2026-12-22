@@ -3249,27 +3249,19 @@ async fn a_dialog_that_closes_is_told_as_the_screen_being_back_not_as_a_new_scre
             "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
         ])
     };
-    let mut trees = vec![screen()];
-    trees.extend((0..4).map(|_| dialog_tree()));
-    trees.extend((0..4).map(|_| screen()));
-    let (source, fake) = FakeSource::with(trees);
+    let (source, fake) = FakeSource::with(vec![screen()]);
     let (d, _home) = daemon(source);
     ok(&d, "default", "snapshot", json!({})).await;
-    let pusher = tokio::spawn({
-        let fake = fake.clone();
-        async move {
-            for seq in 1..=2 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                fake.push_frame(big_frame(seq));
-                tokio::time::sleep(Duration::from_secs(3)).await;
-            }
-        }
+    let (open, taps) = (fake.clone(), std::sync::atomic::AtomicU64::new(0));
+    fake.on_gesture(move |_| {
+        let tap = taps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        open.push_frame(big_frame(tap));
+        Some(vec![if tap == 1 { dialog_tree() } else { screen() }])
     });
     let open = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
     let shown = open["observation"]["text"].as_str().unwrap();
     assert!(shown.contains("Force stop?"), "{shown}");
     let close = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
-    pusher.abort();
     let text = close["observation"]["text"].as_str().unwrap();
     assert_eq!(close["observation"]["kind"], "diff", "{close}");
     assert_eq!(

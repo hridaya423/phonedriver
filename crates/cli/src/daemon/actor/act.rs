@@ -3735,7 +3735,9 @@ impl Actor {
             .guard_touch(s, consent, &first, false, Some(&now), None)
             .await?;
         let Some(until) = until else {
+            let before = self.before_the_input(s, settle).await;
             let started = self.begin_action();
+            self.before = before;
             let t = Instant::now();
             device.scroll(first).await?;
             self.lap("gesture", t);

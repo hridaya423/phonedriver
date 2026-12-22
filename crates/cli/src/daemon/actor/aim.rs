@@ -28,6 +28,10 @@ impl Seen {
     pub(super) fn held(&self, heard: u64) -> Option<&RawTree> {
         (self.heard == heard).then_some(&self.tree)
     }
+
+    pub(super) fn read_since(&self, from: Duration) -> bool {
+        self.at >= from
+    }
 }
 
 /// How long the Simulator's log is waited for. `log show` over the last seconds took 0.9 to 1.7 s on the Mac mini.

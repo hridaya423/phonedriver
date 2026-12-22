@@ -19,6 +19,8 @@ const FOLLOWED: Duration = Duration::from_millis(1500);
 /// keyboard's window came 324 ms after a tap on Clock's `Add city` whose page was whole at 160 ms (API 37 emulator).
 const KEYBOARD: Duration = Duration::from_millis(600);
 
+/// How old the read a tap was aimed on may be and still be the screen before it. A read took 50 to 80 ms on an Honor X8.
+const JUST_READ: Duration = Duration::from_millis(150);
 /// A large change this long after the last input, with none of ours to answer for it, is the screen's own.
 const OURS: Duration = Duration::from_secs(1);
 /// How long a screen has shown no change of its own before one that follows an input is taken for its answer.
@@ -36,8 +38,20 @@ impl Actor {
             .device()
             .ok()
             .filter(|d| d.info().id.starts_with("android:") && frames_flow(&**d))?;
-        let tree = device.tree().await.ok()?;
+        let tree = match self.just_read() {
+            Some(tree) => tree,
+            None => device.tree().await.ok()?,
+        };
         (whole(&tree) && !paged(&tree)).then_some(tree)
+    }
+
+    /// The read this call aimed on, when it is recent enough to be the screen the input goes to.
+    fn just_read(&self) -> Option<RawTree> {
+        let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.as_ref()
+            .filter(|seen| seen.read_since(self.now().saturating_sub(JUST_READ)))
+            .and_then(|seen| seen.held(self.windows_heard))
+            .cloned()
     }
 
     fn moves_by_itself(&self) -> bool {
@@ -64,27 +78,34 @@ impl Actor {
         let mut changed: Option<Duration> = None;
         loop {
             let (at, heard) = (self.now(), self.windows_heard);
-            let tree = self.watching(device.tree()).await.ok()?;
+            let read = self.watching(device.tree()).await.ok()?;
+            // A page that slides in has its whole content from the first read that has any of it (decision D1362).
+            let rest = read.at_rest();
+            let moving = read.moving_in();
+            let tree = rest.unwrap_or(read);
+            let mut pause = PAUSE;
             let spent = self.now().saturating_sub(from);
             let followed = if tree.loading() {
                 LOADING_WAIT
             } else {
                 FOLLOWED
             };
-            if tree != *before {
+            let same = tree.agrees(before);
+            if !same {
                 changed.get_or_insert(self.now());
             }
             let since_change = changed.map_or(Duration::ZERO, |at| self.now().saturating_sub(at));
             if spent >= cfg.timeout || since_change >= followed || !whole(&tree) || paged(&tree) {
                 return None;
             }
-            if tree == *before {
+            if same {
                 // Pixels that changed and went quiet, or no change at all, are the settle's to judge.
                 if spent >= first || self.drew_and_went_quiet(cfg) {
                     return None;
                 }
                 held = None;
-            } else if let Some((_, since, heard)) = held.as_ref().filter(|(t, ..)| *t == tree) {
+            } else if let Some((_, since, heard)) = held.as_ref().filter(|(t, ..)| t.agrees(&tree))
+            {
                 let hold = if tree.loading() {
                     HELD_LOADING
                 } else if same_windows(before, &tree) {
@@ -93,7 +114,9 @@ impl Actor {
                     HELD_NEW
                 };
                 let keyboard = keyboard_due(before, &tree) && spent < KEYBOARD;
-                if at.saturating_sub(*since) >= hold && !keyboard {
+                let stood = at.saturating_sub(*since);
+                pause = hold.saturating_sub(stood).clamp(PAUSE, HELD_NEW);
+                if stood >= hold && !keyboard && !(moving && next.is_some()) {
                     let heard = *heard;
                     let now = self.rendered(s, &tree, None);
                     let diff = s.last.as_ref().map(|prev| diff(prev, &now));
@@ -119,13 +142,14 @@ impl Actor {
                             heard,
                             stable: true,
                         };
+                        self.replied_early = Some(self.now());
                         return Some((st, probe));
                     }
                 }
             } else {
                 held = Some((tree, at, heard));
             }
-            self.watching(tokio::time::sleep(PAUSE)).await;
+            self.watching(tokio::time::sleep(pause)).await;
         }
     }
 

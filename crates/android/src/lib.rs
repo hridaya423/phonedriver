@@ -7,6 +7,7 @@ pub mod avd;
 mod compose;
 pub mod console;
 pub mod control;
+mod crashes;
 mod demo;
 pub mod device;
 mod devtools;

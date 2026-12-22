@@ -231,7 +231,11 @@ final class Input {
         return new ArrayList<>(ids);
     }
 
-    static void gesture(JSONArray pointers) throws JSONException {
+    /**
+     * With `rested`, the finger moves in real time and its rest before the lift is only stamped, not waited for: every
+     * event is dated earlier by the rest's length, so the app reads the same path and speed (decision D1360).
+     */
+    static void gesture(JSONArray pointers, boolean rested) throws JSONException {
         TreeSet<Integer> times = new TreeSet<>();
         Pointer[] ps = parse(pointers, times);
         if (ps.length == 1 && ps[0].t.length == 2 && ps[0].t[0] == 0 && ps[0].t[1] >= 0) {
@@ -242,10 +246,11 @@ final class Input {
         List<Pointer> active = new ArrayList<>();
         long downTime = 0;
         try {
-            long start = SystemClock.uptimeMillis();
             int lastT = times.last();
+            int rest = rested ? lastT - lastMove(ps[0]) : 0;
+            long start = SystemClock.uptimeMillis() - rest;
             for (int t : times) {
-                long wait = start + t - SystemClock.uptimeMillis();
+                long wait = t > lastT - rest ? 0 : start + rest + t - SystemClock.uptimeMillis();
                 if (wait > 0 ? Stop.waitUnlessStopped(wait) : Stop.stopped) {
                     Stop.refuseIfStopped();
                 }
@@ -257,7 +262,7 @@ final class Input {
                     p.curY = p.y[0];
                     active.add(p);
                     if (active.size() == 1) {
-                        downTime = SystemClock.uptimeMillis();
+                        downTime = SystemClock.uptimeMillis() - rest;
                         // React Native's Android list flings by the velocity of the touches' event times: moves the agent
                         // sent late and back to back, stamped when sent, read as thousands of points a second, and the
                         // list went on past a screen or back after the finger held still (testbed, API 37 emulator,
@@ -303,6 +308,15 @@ final class Input {
             lift(active, downTime);
             FINGERS_MARK.delete();
         }
+    }
+
+    /** When the finger last moved: a rest's samples shake by half a pixel. */
+    private static int lastMove(Pointer p) {
+        int k = p.t.length - 1;
+        while (k > 0 && Math.abs(p.x[k] - p.x[k - 1]) <= 1 && Math.abs(p.y[k] - p.y[k - 1]) <= 1) {
+            k--;
+        }
+        return p.t[k];
     }
 
     /**
