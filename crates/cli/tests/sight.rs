@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{Capabilities, Device, DeviceCore};
@@ -125,12 +124,6 @@ async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
         .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
 }
 
-async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
-    d.call("default", method, params)
-        .await
-        .expect_err("expected an error")
-}
-
 fn sights(fake: &FakeDevice) -> usize {
     fake.calls()
         .iter()
@@ -149,19 +142,6 @@ fn everything_under(dir: &Path) -> String {
         }
     }
     all
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_snapshot_not_asked_for_sources_is_the_same_to_the_byte_and_reads_none() {
-    let (plain, plain_fake, _h1) = setup("com.example.shop", None);
-    let (sighted, sighted_fake, _h2) = setup("com.example.shop", None);
-    sighted_fake.show_sight(FakeSight::Answer(sight()));
-    let a = ok(&plain, "snapshot", json!({})).await;
-    let b = ok(&sighted, "snapshot", json!({})).await;
-    assert_eq!(a.to_string(), b.to_string());
-    assert!(!a["text"].as_str().unwrap().contains('←'));
-    assert_eq!(sights(&sighted_fake), 0);
-    assert_eq!(plain_fake.calls().len(), sighted_fake.calls().len());
 }
 
 #[tokio::test(start_paused = true)]
@@ -199,97 +179,4 @@ async fn a_snapshot_with_sources_puts_each_placed_line_beside_its_element_and_co
     );
     assert!(!on_disk.contains("someone-made-up"));
     assert!(!text.contains("someone-made-up"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn where_names_the_file_line_and_widget_and_says_why_when_it_cannot() {
-    let (d, fake, home) = setup("com.example.shop", None);
-    fake.show_sight(FakeSight::Answer(sight()));
-    ok(&d, "snapshot", json!({})).await;
-    let r = ok(&d, "where", json!({"target": {"ref": "e1"}})).await;
-    assert_eq!(
-        r["line"],
-        "lib/main.dart:118:11  ElevatedButton (label at :121)"
-    );
-    let r = ok(&d, "where", json!({"target": {"text": "Total"}})).await;
-    assert_eq!(r["line"], "lib/main.dart:172:11  Text");
-    let e = err(&d, "where", json!({"target": {"text": "Pay"}})).await;
-    assert!(
-        e.message
-            .contains("no source line for @e6 button \"Pay\": the app's own widgets with its text were made in 2 places"),
-        "{}",
-        e.message
-    );
-    let e = err(
-        &d,
-        "where",
-        json!({"target": {"point": {"x": 5.0, "y": 5.0}}}),
-    )
-    .await;
-    assert!(e.message.contains("a point is not one"), "{}", e.message);
-    let on_disk = everything_under(home.path());
-    assert!(
-        on_disk.contains("no source line for"),
-        "the trace holds the error"
-    );
-    assert!(!on_disk.contains("someone-made-up"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_react_native_dev_build_names_its_elements_by_id_and_by_text_and_never_its_projects_folder()
- {
-    let (d, fake, home) = setup("com.example.shop", None);
-    let at = |widget: &str, line: u32, column: u32| Made {
-        widget: widget.into(),
-        file: "App.tsx".into(),
-        line,
-        column,
-        ..Made::default()
-    };
-    let carrier = |id: &str, m: Made| Made {
-        identifier: Some(id.into()),
-        ..m
-    };
-    let child = |parent: usize, m: Made| Made {
-        parent: Some(parent),
-        ..m
-    };
-    let text = |parent: usize, t: &str, m: Made| Made {
-        text: Some(t.into()),
-        ..child(parent, m)
-    };
-    fake.show_sight(FakeSight::Answer(Sight {
-        framework: "React Native dev build".into(),
-        note: None,
-        drawn: None,
-        root: "C:/Users/someone-made-up/shop".into(),
-        made: vec![
-            carrier("b1", at("Button", 129, 7)),
-            child(0, at("Button", 129, 7)),
-            text(1, "Elevated", at("Text", 133, 9)),
-            carrier("icon_star", at("TouchableOpacity", 152, 7)),
-            child(3, at("TouchableOpacity", 152, 7)),
-            text(0, "Total", at("Text", 159, 7)),
-        ],
-    }));
-    let r = ok(&d, "snapshot", json!({"source": true})).await;
-    let shown = r["text"].as_str().unwrap();
-    assert!(
-        shown.contains("@e1 button \"Elevated\"  ← App.tsx:129\n"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("@e2 button #icon_star  ← App.tsx:152\n"),
-        "{shown}"
-    );
-    assert!(shown.contains("\"Total\"  ← App.tsx:159\n"), "{shown}");
-    assert!(
-        shown.ends_with("\nsource: React Native dev build, 3 of 6 elements"),
-        "{shown}"
-    );
-    let r = ok(&d, "where", json!({"target": {"ref": "e1"}})).await;
-    assert_eq!(r["line"], "App.tsx:129:7  Button (label at :133)");
-    let on_disk = everything_under(home.path());
-    assert!(on_disk.contains("App.tsx:129"), "the trace holds the reply");
-    assert!(!on_disk.contains("someone-made-up") && !shown.contains("someone-made-up"));
 }

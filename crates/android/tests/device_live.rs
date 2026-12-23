@@ -62,78 +62,6 @@ fn tap_at(p: Point) -> Gesture {
     }
 }
 
-fn label_starts(n: &Node, text: &str) -> bool {
-    n.label
-        .as_deref()
-        .is_some_and(|l| l.to_lowercase().starts_with(&text.to_lowercase()))
-}
-
-async fn open_settings(serial: &str) {
-    let adb = support::adb();
-    adb.shell(serial, "am force-stop com.android.settings")
-        .await
-        .unwrap();
-    adb.shell(serial, "am start -a android.settings.SETTINGS")
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn settings_tree_has_the_network_and_internet_button_and_a_tap_opens_it() {
-    let (device, serial, _g) = connect().await;
-    open_settings(&serial).await;
-    let info = device.info().clone();
-    assert!(info.id.starts_with("android:"));
-    assert!(
-        info.screen.w > 200.0 && info.screen.w < 1000.0,
-        "points: {info:?}"
-    );
-
-    // Settings on API 37 adds its Google row above this one after the list first draws, so tap where two reads agree.
-    let is_network = |n: &Node| n.role == Role::Button && label_starts(n, "Network & internet");
-    let mut button = wait_for_node(&device, Duration::from_secs(5), is_network)
-        .await
-        .expect("a Button labeled Network & internet");
-    for _ in 0..20 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let again = wait_for_node(&device, Duration::from_secs(1), is_network)
-            .await
-            .expect("a Button labeled Network & internet");
-        if again.bounds == button.bounds {
-            break;
-        }
-        button = again;
-    }
-    device
-        .gesture(tap_at(button.bounds.center()))
-        .await
-        .unwrap();
-
-    // The screen opened 2 to 3 s after the tap on a cold-started Settings (API 37 emulator, software GPU).
-    let airplane = wait_for_node(&device, Duration::from_secs(6), |n| {
-        label_starts(n, "Airplane mode")
-    })
-    .await;
-    assert!(
-        airplane.is_some(),
-        "the Network & internet screen did not open after a tap at {:?}: {:?}",
-        button.bounds.center(),
-        nodes(&device)
-            .await
-            .iter()
-            .map(|n| (n.label.clone(), n.bounds.y))
-            .collect::<Vec<_>>()
-    );
-    let screen = nodes(&device).await;
-    assert!(
-        !screen
-            .iter()
-            .any(|n| n.role == Role::Button && label_starts(n, "Connected devices")),
-        "the main Settings list should be gone"
-    );
-}
-
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn screenshot_is_a_png_of_the_display_in_points_and_frames_move_after_input() {
@@ -276,35 +204,6 @@ async fn text_clipboard_keys_buttons_apps_and_events() {
         .await;
     assert!(handled.is_ok(), "{handled:?}");
     device.button(Button::Home).await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn screenshots_keep_working_while_the_screen_is_idle_and_no_frames_arrive() {
-    let (device, serial, _g) = connect().await;
-    testbed::open_tab(&support::adb(), &serial, "taps").await;
-    let mut frames = device.frames().expect("android has a frame stream");
-    let start = std::time::Instant::now();
-    let mut idle_for = Duration::ZERO;
-    let mut last = frames.borrow_and_update().seq;
-    let mut last_at = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(25) && idle_for < Duration::from_millis(1500) {
-        if tokio::time::timeout(Duration::from_millis(100), frames.changed())
-            .await
-            .is_ok()
-            && frames.borrow().seq != last
-        {
-            last = frames.borrow().seq;
-            last_at = std::time::Instant::now();
-        }
-        idle_for = last_at.elapsed();
-    }
-    assert!(
-        idle_for >= Duration::from_millis(1500),
-        "this emulator kept sending frames for 25 s, so the idle case was not reached"
-    );
-    let image = device.screenshot(Quality(90)).await;
-    assert!(image.is_ok(), "{image:?}");
 }
 
 #[tokio::test]

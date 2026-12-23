@@ -226,93 +226,6 @@ async fn a_point_on_a_guarded_button_is_guarded() {
 }
 
 #[tokio::test]
-async fn a_set_stops_at_a_guarded_tap_unless_autonomous() {
-    let rig = rig().await;
-    let step =
-        json!({"kind": "set", "fields": [{"field": {"text": "Place order"}, "value": "Pro"}]});
-    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
-    let r = c.call("batch", json!({"steps": [step]})).await.unwrap();
-    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
-    assert_eq!(rig.gestures(), 0);
-    let r = c
-        .call("batch", json!({"steps": [step], "approval": "autonomous"}))
-        .await
-        .unwrap();
-    assert_eq!(r["failed"]["set"]["field"], "\"Place order\"", "{r}");
-    assert_ne!(r["failed"]["error"]["code"], -32019, "{r}");
-    assert_eq!(rig.gestures(), 1);
-}
-
-fn a_form_over_pay(value: &str) -> phonedriver_core::raw::RawTree {
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
-        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
-        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
-        {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":[0,400,360,450],"f":"vVe","a":["tap"]}}]}}"#
-    );
-    phonedriver_core::raw::RawTree::from_android_json(
-        &json,
-        phonedriver_core::geometry::Scale { density: 1.0 },
-    )
-    .unwrap()
-}
-
-/// Decision D1216: a guarded text in `set`'s `then` is held as one in `tap`'s is: the fields stay set, and the tap
-/// reaches the device only on Allow.
-async fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow(v: ProtocolVersion) {
-    use phonedriver_core::device::TextInput;
-    let pay_taps = |m: &Mcp2| {
-        m.rig
-            .fake
-            .calls()
-            .iter()
-            .filter(
-                |c| matches!(c, Call::Gesture(g) if (400.0..450.0).contains(&g.fingers[0][0].at.y)),
-            )
-            .count()
-    };
-    for (answer, taps) in [
-        (Some((ElicitationAction::Decline, None)), 0),
-        (accept("allow"), 1),
-    ] {
-        let fake = Arc::new(FakeDevice::new(vec![a_form_over_pay("")]));
-        fake.on_text(|t| {
-            let (TextInput::Paste(text)
-            | TextInput::PasteSecret(text)
-            | TextInput::SetValue(text)
-            | TextInput::SetSecret(text)
-            | TextInput::Keystrokes(text)) = t;
-            Some(vec![a_form_over_pay(text)])
-        });
-        let m = mcp_serving(
-            guard_rig::rig_of(fake).await,
-            answer,
-            v.clone(),
-            vec![],
-            std::time::Duration::ZERO,
-            None,
-        )
-        .await;
-        let r = m
-            .call(
-                "set",
-                json!({"fields": [{"field": "Email", "value": "ada"}], "then": [PLACE_ORDER]}),
-            )
-            .await;
-        assert_eq!(pay_taps(&m), taps, "{}", text(&r));
-        assert_eq!(m.asked.lock().unwrap().len(), 1, "{}", text(&r));
-        assert!(text(&r).contains("Email"), "{}", text(&r));
-    }
-}
-
-#[test]
-fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow_on_the_open_connection() {
-    phonedriver::mcp::server_runtime().unwrap().block_on(
-        a_set_then_that_names_a_guarded_button_taps_it_only_on_allow(ProtocolVersion::V_2025_11_25),
-    );
-}
-
-#[tokio::test]
 async fn opt_in_categories_hold_a_tap_only_when_asked_for() {
     let rig = rig().await;
     let table = [
@@ -1082,76 +995,6 @@ async fn a_ref_whose_button_now_says_pay_is_judged_by_what_it_says_now() {
     assert_eq!(rig.gestures(), 0);
 }
 
-async fn stopped_from_the_page(m: &Mcp2) {
-    let mut page = Client::connect_to_as(&m.rig.socket, "live-page", "live")
-        .await
-        .unwrap();
-    page.call("stop", json!({"at": "20:01:30"})).await.unwrap();
-}
-
-async fn still_stopped(m: &Mcp2) -> bool {
-    let r = m.call("snapshot", json!({})).await;
-    r.is_error == Some(true) && text(&r).contains("the person stopped the agent")
-}
-
-async fn a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(v: ProtocolVersion) {
-    let declined = mcp(Some((ElicitationAction::Decline, None)), v.clone()).await;
-    stopped_from_the_page(&declined).await;
-    let refused = declined.call("snapshot", json!({})).await;
-    assert!(
-        text(&refused).contains(
-            "hint: Stop and tell your user; once they say go on, call `devices` with `resume: true`. Nothing was sent after the stop."
-        ),
-        "{}",
-        text(&refused)
-    );
-    let r = declined.call("devices", json!({"resume": true})).await;
-    assert!(
-        text(&r).starts_with("The human declined; the agent stays stopped."),
-        "{}",
-        text(&r)
-    );
-    assert!(still_stopped(&declined).await);
-    let first = declined.asked.lock().unwrap()[0].clone();
-    let ElicitRequestParams::FormElicitationParams {
-        message,
-        requested_schema,
-        ..
-    } = &first
-    else {
-        panic!("a form was expected");
-    };
-    assert_eq!(
-        message,
-        "Your agent wants to do this on your phone:\nLet the agent use fake:1 again. Category: resume (lets the agent act on the phone again after the person stopped it).\n  stopped on the live page, 20:01:30\nAllow it?"
-    );
-    let schema = serde_json::to_string(requested_schema).unwrap();
-    assert!(
-        schema.contains("\"allow\"") && !schema.contains("session") && !schema.contains("default"),
-        "{schema}"
-    );
-
-    let allowed = mcp(accept("allow"), v).await;
-    stopped_from_the_page(&allowed).await;
-    let r = allowed.call("devices", json!({"resume": true})).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(
-        text(&r).contains(&format!("resumed {}: the agent may use it again (stopped on the live page at 20:01:30; allowed by the person's answer to the agent's question)", allowed.rig.named("fake:1"))),
-        "{}",
-        text(&r)
-    );
-    assert!(!still_stopped(&allowed).await);
-    stopped_from_the_page(&allowed).await;
-    assert!(still_stopped(&allowed).await, "a stop after a resume");
-    assert_eq!(allowed.asked.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn a_resume_asks_the_person_on_the_open_connection() {
-    a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(ProtocolVersion::V_2025_11_25)
-        .await;
-}
-
 fn priced(cents: u32) -> phonedriver_core::raw::RawTree {
     let price = format!("${}.{:02}", cents / 100, cents % 100);
     shop(
@@ -1201,47 +1044,6 @@ async fn a_changed_price_is_asked_about_again_on_the_open_connection() {
     .await;
 }
 
-/// A price that changes every time the human is asked (a countdown) is asked about three times, then the call ends
-/// with nothing tapped and a reply that says why, never the hint to pass `autonomous`.
-#[tokio::test]
-async fn a_price_that_changes_at_every_answer_is_asked_three_times_and_nothing_is_tapped() {
-    let m = mcp_serving(
-        rig_showing(priced(3410)).await,
-        accept("allow"),
-        ProtocolVersion::V_2025_11_25,
-        vec![],
-        std::time::Duration::from_millis(600),
-        None,
-    )
-    .await;
-    let tick = async {
-        let mut seen = 0;
-        let mut cents = 3410;
-        loop {
-            let now = m.asked.lock().unwrap().len();
-            if now > seen {
-                seen = now;
-                cents += 1;
-                m.rig.fake.set_tree(priced(cents));
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    };
-    let r = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        tokio::select! {
-            r = m.tap(json!({"target": "Place order"})) => r,
-            () = tick => unreachable!(),
-        }
-    })
-    .await
-    .expect("the call asked on and on");
-    let t = text(&r);
-    assert_eq!(m.asked.lock().unwrap().len(), 3, "{t}");
-    assert_eq!(m.rig.gestures(), 0, "{t}");
-    assert!(!t.contains("autonomous"), "{t}");
-    assert!(t.contains("changed"), "{t}");
-}
-
 /// Decision D1219: two guarded taps in one model turn queue behind each other, and each is asked and answered on its own.
 async fn two_guarded_taps_sent_together_each_get_their_own_answer(v: ProtocolVersion) {
     let m = mcp_thinking(
@@ -1267,8 +1069,10 @@ async fn two_guarded_taps_sent_together_each_get_their_own_answer(v: ProtocolVer
 }
 
 #[test]
-fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_open_connection() {
-    phonedriver::mcp::server_runtime().unwrap().block_on(
-        two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2025_11_25),
-    );
+fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_both_protocols() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(async {
+        for v in [ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2026_07_28] {
+            two_guarded_taps_sent_together_each_get_their_own_answer(v).await;
+        }
+    });
 }

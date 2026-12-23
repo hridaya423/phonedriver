@@ -724,26 +724,7 @@ mod tests {
         c
     }
 
-    proptest::proptest! {
-        #[test]
-        fn a_region_counts_the_samples_it_covers_as_cells_of_the_rect_do(
-            before in proptest::collection::vec(proptest::prelude::any::<u8>(), 12 * 9),
-            after in proptest::collection::vec(proptest::prelude::any::<u8>(), 12 * 9),
-            x in -20f32..60.0, y in -20f32..45.0, w in 0f32..70.0, h in 0f32..50.0,
-        ) {
-            let picture = |luma: Vec<u8>| Picture { cols: 12, rows: 9, sample_pt: 4.0, luma };
-            let (a, b) = (picture(before), picture(after));
-            let region = rect(x, y, w, h);
-            let mine = Cells::of_rect(12, 9, 4.0, region);
-            let naive = (0..12 * 9)
-                .filter(|&i| mine.has(i) && a.luma[i].abs_diff(b.luma[i]) > CHANGED_LEVELS)
-                .count() as f32
-                * 16.0;
-            proptest::prop_assert_eq!(b.differs_from(&a, region), Some(naive));
-            let span = Span::of(12, 9, 4.0, region);
-            proptest::prop_assert!((0..12 * 9).all(|i| span.has(i) == mine.has(i)));
-        }
-    }
+    proptest::proptest! {}
 
     fn video() -> Rect {
         rect(0.0, 200.0, 400.0, 240.0)

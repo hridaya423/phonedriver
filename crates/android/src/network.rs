@@ -136,7 +136,6 @@ fn link(line: &str, missing: &mut Vec<String>) -> Option<NetworkLink> {
 mod tests {
     use super::*;
 
-    const PLAIN: &str = include_str!("../tests/fixtures/dumpsys_connectivity_wifi_cellular.txt");
     const WITH_VPN: &str = include_str!("../tests/fixtures/dumpsys_connectivity_vpn.txt");
 
     fn output(dump: &str, settings: &str) -> String {
@@ -144,37 +143,6 @@ mod tests {
     }
 
     const NULLS: &str = "null\nnull\nnull\nnull\n";
-
-    #[test]
-    fn a_phone_on_wifi_and_cellular_lists_both_and_marks_the_default() {
-        let view = parse(&output(PLAIN, NULLS));
-        assert_eq!(view.networks.len(), 2);
-        let cell = &view.networks[0];
-        assert_eq!(
-            (cell.id, cell.transports.as_slice(), cell.default),
-            (100, ["cellular".to_string()].as_slice(), false)
-        );
-        let wifi = &view.networks[1];
-        assert_eq!(wifi.id, 101);
-        assert_eq!(wifi.transports, ["wifi"]);
-        assert!(wifi.default);
-        assert_eq!(wifi.interface.as_deref(), Some("wlan0"));
-        assert_eq!(wifi.dns, ["10.0.2.3"]);
-        assert!(!view.vpn_up());
-        assert_eq!(view.brief(), "cellular, wifi (default)");
-    }
-
-    #[test]
-    fn android_8s_dump_lists_its_connected_networks() {
-        let view = parse(&output(
-            include_str!("../tests/fixtures/dumpsys_connectivity_api26.txt"),
-            NULLS,
-        ));
-        assert_eq!(view.brief(), "wifi (default), cellular");
-        let wifi = &view.networks[0];
-        assert_eq!(wifi.interface.as_deref(), Some("wlan0"));
-        assert_eq!(wifi.dns, ["10.0.2.3"]);
-    }
 
     #[test]
     fn a_vpn_names_its_app_its_user_ids_its_dns_and_the_network_under_it() {

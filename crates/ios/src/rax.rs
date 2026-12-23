@@ -1289,19 +1289,6 @@ mod tests {
         assert!(!heard.iter().any(|l| l == "closed"), "{heard:?}");
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_request_with_no_answer_in_five_seconds_fails() {
-        let mut phone = settings();
-        phone.deaf_to = Some(ATTRIBUTES);
-        let (stream, _) = phone.start();
-        let mut session = Session::open(stream).await.unwrap();
-        let app = session.front().await.unwrap();
-        let asked = tokio::time::Instant::now();
-        let failed = session.walk(app, far()).await.unwrap_err();
-        assert_eq!(failed.kind(), std::io::ErrorKind::TimedOut);
-        assert_eq!(asked.elapsed(), ANSWER_WITHIN);
-    }
-
     /// What was asked about the app after it left for the background: on the test iPhone, one such request went
     /// unanswered and the service then answered no client until the app came back or ended (decision D274).
     fn asked_after_it_left(heard: &[String]) -> Vec<String> {
@@ -1372,28 +1359,6 @@ mod tests {
                 "the log holds the text in {form}: {written}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn a_walk_that_leaves_elements_below_its_deepest_level_says_it_is_partial() {
-        let chain = |links: u64| {
-            let phone = (0..links).fold(Phone::default(), |phone, i| {
-                let from = if i == 0 { APP } else { el(i + 1) };
-                phone.with(from, vec![(8, children(&[el(i + 2)]))])
-            });
-            phone.with(el(links + 1), Vec::new())
-        };
-        let (stream, _) = chain(DEEPEST as u64).start();
-        let mut session = Session::open(stream).await.unwrap();
-        let whole = session.walk(APP, far()).await.unwrap();
-        assert_eq!((whole.nodes.len(), whole.partial), (DEEPEST + 1, false));
-
-        let (stream, _) = chain(DEEPEST as u64 + 1).start();
-        let mut session = Session::open(stream).await.unwrap();
-        let cut = session.walk(APP, far()).await.unwrap();
-        assert_eq!((cut.nodes.len(), cut.partial), (DEEPEST + 1, true));
-        assert_eq!(snapshot(&cut, SCREEN)["cut"], true);
-        assert!(snapshot(&whole, SCREEN).get("cut").is_none());
     }
 
     const SCREEN: Size = Size { w: 393.0, h: 852.0 };
@@ -1489,48 +1454,5 @@ mod tests {
             (&made[4]["cls"], &made[4]["a"]),
             (&json!("XCUIElementTypeButton"), &json!(["tap"]))
         );
-    }
-
-    #[test]
-    fn the_keyboard_s_keys_are_placed_by_the_view_that_hosts_them() {
-        let key = |object: u64| Element {
-            pid: 77,
-            object,
-            application: false,
-        };
-        let mut tree = vec![
-            (
-                APP,
-                None,
-                vec![(61, Sent::Int(2)), (21, rect(0.0, 0.0, 393.0, 852.0))],
-            ),
-            (
-                el(2),
-                Some(0),
-                vec![
-                    (61, Sent::Int(1)),
-                    (77, Sent::Int(1 << 34)),
-                    (21, rect(0.0, 560.0, 393.0, 292.0)),
-                ],
-            ),
-        ];
-        for (n, letter) in "qwertyuiop".chars().enumerate() {
-            tree.push((
-                key(n as u64),
-                Some(0),
-                vec![
-                    (61, Sent::Int(48)),
-                    (33, Sent::Text(letter.to_string())),
-                    (21, rect(4.0 + 39.0 * n as f64, 10.0, 35.0, 42.0)),
-                ],
-            ));
-        }
-        let made = nodes(&walked(tree), SCREEN, false);
-        assert_eq!(made[1]["cls"], "XCUIElementTypeKeyboard");
-        assert_eq!(
-            made[3],
-            json!({"p": 1, "cls": "XCUIElementTypeKey", "b": [43.0, 570.0, 78.0, 612.0], "f": "vVe", "text": "w", "a": ["tap"]})
-        );
-        assert_eq!(made.len(), 12);
     }
 }

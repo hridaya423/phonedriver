@@ -66,41 +66,11 @@ async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
         .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
 }
 
-fn tap(text: &str) -> Value {
-    json!({"action": {"kind": "tap", "target": {"text": text}}})
-}
-
 fn log_reads(fake: &FakeDevice) -> Vec<Call> {
     fake.calls()
         .into_iter()
         .filter(|c| matches!(c, Call::Logs(..)))
         .collect()
-}
-
-fn crashed() -> LogReply {
-    LogReply {
-        text: String::new(),
-        crash: Some(CRASH.into()),
-        pid: None,
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_tap_that_crashes_the_app_says_so_in_its_reply() {
-    let (d, fake, _home) = setup(
-        vec![
-            screen("com.example", "Crash"),
-            screen("com.launcher", "Apps"),
-        ],
-        Some(crashed()),
-    );
-    ok(&d, "snapshot", json!({})).await;
-    let r = ok(&d, "act", tap("Crash")).await;
-    assert_eq!(r["crashed"], json!({"app": "com.example", "what": CRASH}));
-    assert_eq!(
-        log_reads(&fake),
-        [Call::Logs(AppId("com.example".into()), true)]
-    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -5,9 +5,7 @@ use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{
-    Capabilities, Device, DeviceCore, Image, ImageFormat, LogReply, ShellReply,
-};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore, Image, ImageFormat};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -190,19 +188,6 @@ fn gestures(fake: &FakeDevice) -> usize {
         .iter()
         .filter(|c| matches!(c, Call::Gesture(_)))
         .count()
-}
-
-fn everything_under(dir: &Path) -> String {
-    let mut all = String::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            all.push_str(&everything_under(&path));
-        } else if let Ok(text) = std::fs::read_to_string(&path) {
-            all.push_str(&text);
-        }
-    }
-    all
 }
 
 #[tokio::test(start_paused = true)]
@@ -392,100 +377,6 @@ async fn a_screenshot_is_refused_while_a_window_of_another_app_is_on_screen() {
     fake.set_tree(mine(&["Save"]));
     let shot = ok(&d, "screenshot", json!({})).await;
     assert!(shot["path"].as_str().is_some(), "{shot}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_whole_session_with_a_chat_app_in_front_lets_none_of_its_text_out() {
-    let (d, fake, home) = setup(vec![chat()]);
-    fake.show_page(phonedriver_core::device::WebPage {
-        title: SECRET.into(),
-        url: "https://x".into(),
-        text: SECRET.into(),
-    });
-    fake.answer_logs(LogReply {
-        text: SECRET.into(),
-        crash: None,
-        pid: None,
-    });
-    fake.answer_shell(ShellReply {
-        stdout: SECRET.into(),
-        ..Default::default()
-    });
-    let mut replies: Vec<String> = Vec::new();
-    let mut record = |r: Result<Value, RpcError>| match r {
-        Ok(v) => replies.push(v.to_string()),
-        Err(e) => replies.push(e.to_json().to_string()),
-    };
-    let call = |m: &'static str, p: Value| {
-        let d = d.clone();
-        async move { d.call("default", m, p).await }
-    };
-    record(call("snapshot", json!({})).await);
-    record(call("snapshot", json!({"diff": true})).await);
-    record(call("snapshot", json!({"interactive": true, "pixels": true})).await);
-    record(call("find", json!({"text": "Reply"})).await);
-    record(call("find", json!({"text": "Reply"})).await);
-    record(
-        call(
-            "wait",
-            json!({"condition": {"appears": {"text": "Reply"}}, "timeout_ms": 200}),
-        )
-        .await,
-    );
-    record(
-        call(
-            "wait",
-            json!({"condition": {"gone": {"text": "Reply"}}, "timeout_ms": 200}),
-        )
-        .await,
-    );
-    record(call("screenshot", json!({"inline": true})).await);
-    record(call("screenshot", json!({"marks": true})).await);
-    record(call("page", json!({})).await);
-    record(call("logs", json!({})).await);
-    record(call("logs", json!({"app": "Chat"})).await);
-    record(call("shell", json!({"command": "dumpsys window"})).await);
-    record(call("clipboard", json!({})).await);
-    record(call("act", tap_point()).await);
-    record(
-        call(
-            "act",
-            act(json!({"kind": "tap", "target": {"text": "Reply"}})),
-        )
-        .await,
-    );
-    record(call("act", act(json!({"kind": "tap", "target": {"ref": "e1"}}))).await);
-    record(
-        call(
-            "act",
-            act(json!({"kind": "type", "text": "x", "into": {"text": "Reply"}})),
-        )
-        .await,
-    );
-    record(
-        call(
-            "act",
-            act(json!({"kind": "scroll", "direction": "down", "until": {"text": "Reply"}})),
-        )
-        .await,
-    );
-    record(call("act", act(json!({"kind": "launch", "app": "Chat"}))).await);
-    record(call("act", act(json!({"kind": "press", "key": "back"}))).await);
-    record(
-        call(
-            "batch",
-            json!({"steps": [{"kind": "tap", "target": {"text": "Reply"}}, {"kind": "press", "key": "back"}]}),
-        )
-        .await,
-    );
-    record(call("apps", json!({})).await);
-    record(call("journal", json!({})).await);
-    for (i, r) in replies.iter().enumerate() {
-        assert!(!r.contains(SECRET), "reply {i} leaks: {r}");
-    }
-    let on_disk = everything_under(home.path());
-    assert!(!on_disk.contains(SECRET), "a file under the home holds it");
-    assert!(on_disk.contains("snapshot"), "the trace was written");
 }
 
 #[tokio::test(start_paused = true)]

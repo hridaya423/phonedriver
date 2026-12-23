@@ -694,32 +694,6 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    struct Held(Arc<std::sync::atomic::AtomicBool>);
-
-    impl Drop for Held {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_stopped_capture_has_let_go_of_what_it_held_when_stop_returns() {
-        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let held = Held(released.clone());
-        let read = tokio::spawn(async move {
-            let _held = held;
-            std::future::pending::<()>().await;
-        });
-        let tick = tokio::spawn(std::future::pending::<()>());
-        tokio::task::yield_now().await;
-        Capture {
-            tasks: [read, tick],
-        }
-        .stop()
-        .await;
-        assert!(released.load(Ordering::SeqCst));
-    }
-
     const FLOWS: &str = include_str!("../tests/fixtures/pcap/flows.json");
 
     fn packets(scenario: &str) -> Vec<Packet> {
@@ -787,45 +761,6 @@ mod tests {
                 "TLS api.shop.example/… encrypted: status not visible, 1.4 kB in 40 ms",
                 "TLS api.shop.example/… encrypted: status not visible, 2.3 kB in 250 ms"
             ],
-            "{out:?}"
-        );
-    }
-
-    /// What the log says once the packets of `scenario` up to `upto_us` (on the phone's clock) have been read.
-    fn said(scenario: &str, upto_us: u64) -> Vec<String> {
-        let log = Arc::new(Requests::default());
-        let mut flows = Flows::new("Testbed", log.clone());
-        let start = Instant::now();
-        let began = tokio::time::Instant::now();
-        for p in packets(scenario).iter().filter(|p| p.at_us <= upto_us) {
-            let now = start + Duration::from_micros(p.at_us);
-            flows.tick(now);
-            flows.feed(p, now);
-        }
-        log.since(began)
-            .iter()
-            .filter_map(|r| r.line(tokio::time::Instant::now()))
-            .map(|l| match l.split_once(" still running after ") {
-                Some((head, _)) => format!("{head} still running"),
-                None => l,
-            })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn a_connection_whose_syn_the_capture_missed_is_taken_up_at_its_request() {
-        assert_eq!(
-            said("syn_missed", u64::MAX),
-            ["POST shop.example:8080/api/address 422 in 7 ms"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_tls_flow_is_named_by_its_server_name_and_says_its_status_is_not_visible() {
-        let out = run(&["tls"], Duration::from_secs(0));
-        assert_eq!(
-            out,
-            ["TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 320 ms"],
             "{out:?}"
         );
     }

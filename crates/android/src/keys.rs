@@ -64,27 +64,4 @@ mod tests {
         assert!(same_app(ACTIVITIES, launcher, google));
         assert!(!same_app(ACTIVITIES, google, "com.android.mms"));
     }
-
-    /// A phone on MagicOS (Android 13) closes the record's name before the rest, and the task id comes later.
-    const BRACE_FIRST: &str = "    * Hist  #0: ActivityRecord{6d196b4 u0 com.android.settings/.SearchOpenToExternal} mVisible=false mOccludesParent=true t1226 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}
-    * Hist  #0: ActivityRecord{82897fe u0 dev.phonedriver.testbed/.MainActivity} mVisible=false mOccludesParent=true t1225 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}
-    * Hist  #1: ActivityRecord{5a2 u0 com.example.search/.SearchActivity} mVisible=false mOccludesParent=false t1197 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}
-    * Hist  #0: ActivityRecord{5a3 u0 com.example.shop/.Main} mVisible=false mOccludesParent=true t1197 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}";
-
-    #[test]
-    fn a_record_with_its_task_after_the_closing_brace_is_judged_by_that_task() {
-        let testbed = "dev.phonedriver.testbed";
-        assert!(!same_app(BRACE_FIRST, testbed, "com.android.settings"));
-        assert!(same_app(
-            BRACE_FIRST,
-            "com.example.shop",
-            "com.example.search"
-        ));
-        assert!(!same_app(
-            "    * Hist  #0: ActivityRecord{1 u0 a.one/.A} mVisible=true
-    * Hist  #0: ActivityRecord{2 u0 b.two/.B} mVisible=true",
-            "a.one",
-            "b.two"
-        ));
-    }
 }

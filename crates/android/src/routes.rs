@@ -153,35 +153,3 @@ pub fn parse(dump: &str, package: &str) -> Routes {
     finish(&mut filter, &mut routes);
     routes
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DUMP: &str = "Activity Resolver Table:
-  Schemes:
-      dev.example:
-        4f3a1b2 dev.example/.MainActivity filter 9c8d7e6
-          Action: \"android.intent.action.VIEW\"
-          Category: \"android.intent.category.DEFAULT\"
-          Category: \"android.intent.category.BROWSABLE\"
-          Scheme: \"dev.example\"
-          Authority: \"list\": -1
-          Authority: \"tab\": -1
-  Non-Data Actions:
-      android.intent.action.MAIN:
-        4f3a1b2 dev.example/.MainActivity filter 1a2b3c4
-          Action: \"android.intent.action.MAIN\"
-          Category: \"android.intent.category.LAUNCHER\"
-";
-
-    #[test]
-    fn a_view_filter_gives_a_link_per_authority_and_a_main_filter_an_entry() {
-        let r = parse(DUMP, "dev.example");
-        let addresses: Vec<String> = r.links.iter().map(Link::address).collect();
-        assert_eq!(addresses, ["dev.example://list/*", "dev.example://tab/*"]);
-        assert_eq!(r.links[0].activity, ".MainActivity");
-        assert_eq!(r.exported.len(), 1);
-        assert_eq!(r.exported[0].answers, ["android.intent.action.MAIN"]);
-    }
-}

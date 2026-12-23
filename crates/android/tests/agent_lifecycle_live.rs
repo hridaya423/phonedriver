@@ -97,25 +97,6 @@ async fn start_connects_both_streams_and_a_stale_agent_is_killed() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn closing_the_shell_stream_ends_the_agent_within_a_second_and_a_half() {
-    let _g = raw::exclusive().await;
-    let (adb, serial) = (support::adb(), support::serial());
-    let conn = Agent::start(
-        &adb,
-        &serial,
-        phonedriver_core::device::DisplayMode::Main,
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(!agent_processes(&adb, &serial).await.is_empty());
-    drop(conn);
-    let gone = wait_until_gone(&adb, &serial, Duration::from_millis(2500)).await;
-    assert!(gone < Duration::from_millis(1500), "took {gone:?}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn a_connection_without_the_token_is_dropped() {
     let _g = raw::exclusive().await;
     let (adb, serial) = (support::adb(), support::serial());

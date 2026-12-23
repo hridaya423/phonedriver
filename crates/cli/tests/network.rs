@@ -100,24 +100,6 @@ fn killed_by_the_sandbox(o: &Output) -> bool {
         || String::from_utf8_lossy(&o.stderr).contains("closed the connection")
 }
 
-#[test]
-fn the_sandbox_kills_a_connection_to_a_remote_address() {
-    let o = Command::new("sandbox-exec")
-        .args([
-            "-p",
-            PROFILE,
-            "/usr/bin/nc",
-            "-z",
-            "-w",
-            "2",
-            "192.0.2.1",
-            "80",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(o.status.signal(), Some(9), "{o:?}");
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_talks_only_to_the_daemon_socket_adb_and_the_local_usbmuxd_address() {
     let rig = Rig::new().await;

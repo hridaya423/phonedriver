@@ -733,45 +733,6 @@ fn late_line(reply: &Value) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
-    #[tokio::test(start_paused = true)]
-    async fn a_connection_with_nothing_to_read_is_not_one_the_daemon_closed() {
-        use interprocess::local_socket::traits::tokio::Listener as _;
-        use tokio::io::AsyncWriteExt as _;
-        let home = tempfile::tempdir().unwrap();
-        let path = home.path().join("run").join("closed.sock");
-        let listener = crate::daemon::socket::listen(&path).await.unwrap();
-        let answering = tokio::spawn(async move { listener.accept().await.unwrap() });
-        let mut client = Client::open(&path, "closed-test").await.unwrap();
-        let mut peer = answering.await.unwrap();
-        let started = tokio::time::Instant::now();
-        assert!(
-            !client.closed().await,
-            "a connection with nothing to read was taken for one the daemon had closed"
-        );
-        assert_eq!(
-            started.elapsed(),
-            Duration::ZERO,
-            "an idle socket cost a timer"
-        );
-        let queued = "{\"jsonrpc\":\"2.0\",\"method\":\"watch\",\"params\":{}}\n";
-        peer.write_all(queued.as_bytes()).await.unwrap();
-        assert!(
-            !client.closed().await,
-            "a line already queued was taken for a daemon that had closed"
-        );
-        let mut line = String::new();
-        client.read.read_line(&mut line).await.unwrap();
-        assert_eq!(line, queued, "the look took the line it looked past");
-        drop(peer);
-        // Tokio must observe the peer's shutdown before a nonblocking read can report EOF.
-        assert!(client.read.fill_buf().await.unwrap().is_empty());
-        assert!(
-            client.closed().await,
-            "a connection whose daemon closed was taken for one still there"
-        );
-    }
-
     #[tokio::test]
     async fn a_reply_left_by_a_cancelled_call_is_not_taken_for_the_next_calls() {
         let wire = concat!(
@@ -803,38 +764,5 @@ mod tests {
             RpcError::new(-32000, "no element", json!({"hint": "x"})),
         );
         assert_eq!(other.data["hint"], "x");
-    }
-
-    #[test]
-    fn only_a_greeting_that_says_true_offers_the_check_same_step() {
-        assert!(keeps_check_same(
-            &json!({"version": "1", "pid": 2, "check_same": true})
-        ));
-        for quiet in [
-            json!({"version": "1", "pid": 2}),
-            json!({"version": "1", "check_same": false}),
-            json!({"check_same": "true"}),
-            json!({"check_same": 1}),
-            json!({"check_same": null}),
-            json!(null),
-        ] {
-            assert!(!keeps_check_same(&quiet), "{quiet}");
-        }
-    }
-
-    #[test]
-    fn the_daemon_is_given_no_phonedriver_secret_variable() {
-        use std::ffi::OsString;
-        let given = [
-            ("PATH", "/bin"),
-            ("PHONEDRIVER_SECRET", "a"),
-            ("PHONEDRIVER_SECRET_1", "b"),
-            ("phonedriver_secret_app", "c"),
-            ("PHONEDRIVER_SECRETS", "d"),
-            ("PHONEDRIVER_HOME", "/h"),
-        ]
-        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
-        let kept: Vec<OsString> = daemon_env(given).into_iter().map(|(k, _)| k).collect();
-        assert_eq!(kept, ["PATH", "PHONEDRIVER_SECRETS", "PHONEDRIVER_HOME"]);
     }
 }

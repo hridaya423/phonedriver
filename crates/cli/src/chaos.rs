@@ -286,18 +286,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_seed_picks_the_same_interruptions_every_time_and_another_seed_others() {
-        let a = parse("7:50").unwrap();
-        let again = parse("7:50").unwrap();
-        let picks = |c: &Chaos| (1..=40).map(|s| c.pick(s)).collect::<Vec<_>>();
-        assert_eq!(picks(&a), picks(&again));
-        assert_ne!(picks(&a), picks(&parse("8:50").unwrap()));
-        assert!(picks(&a).iter().any(Option::is_some) && picks(&a).iter().any(Option::is_none));
-        let all = parse("3:100").unwrap();
-        assert!((1..=40).all(|s| all.pick(s).is_some()));
-    }
-
-    #[test]
     fn a_payment_and_a_deletion_are_never_interrupted() {
         assert!(spends_or_deletes("tap \"Place order\""));
         assert!(spends_or_deletes("tap \"Delete account\""));

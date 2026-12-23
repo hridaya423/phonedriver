@@ -247,24 +247,6 @@ async fn a_recording_starts_at_the_first_keyframe_after_its_start_and_holds_noth
     assert_eq!(frames, 59);
 }
 
-/// 1.2 s of a still iPhone 17 Simulator screen as `xcrun simctl io recordVideo --codec=h264` wrote it (Xcode 27):
-/// `moov` before `mdat`, a `wide` box between them, and one frame, since the Simulator writes a frame only when
-/// the screen changes. The movie still says how long the recording ran.
-#[test]
-fn a_recording_the_simulator_wrote_is_read_for_its_size_frames_and_length() {
-    let path = std::path::Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/simulator_still.mp4"
-    ));
-    let read = probe(path).unwrap();
-    assert_eq!((read.width, read.height, read.frames), (1206, 2622, 1));
-    assert_eq!(read.ms, 1306);
-    let dir = tempfile::tempdir().unwrap();
-    let cut = dir.path().join("cut.mp4");
-    std::fs::write(&cut, &std::fs::read(path).unwrap()[..500]).unwrap();
-    assert!(probe(&cut).is_err(), "a file cut short is refused");
-}
-
 #[cfg(unix)]
 #[test]
 fn a_recording_can_be_read_only_by_its_owner() {

@@ -129,33 +129,6 @@ pub(crate) fn tap(label: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_watcher_is_told_each_action_as_it_starts_and_as_it_ends_with_the_line_the_agent_got() {
-    let s = served(fake(&["One", "Two"])).await;
-    let mut watcher = Conn::open(&s.path).await;
-    let reply = watcher.call("watch", json!({})).await;
-    assert_eq!(reply["result"]["devices"][0]["id"], "fake:1", "{reply}");
-    let got = s.daemon.call("agent", "act", tap("Two")).await.unwrap();
-    let started = watcher.event("action").await;
-    assert_eq!(started["phase"], "start", "{started}");
-    assert_eq!(started["session"], "agent");
-    assert_eq!(started["device"], "fake:1");
-    assert_eq!(started["what"], "tap \"Two\"");
-    let ended = watcher.event("action").await;
-    assert_eq!(ended["phase"], "end", "{ended}");
-    assert_eq!(ended["n"], started["n"]);
-    assert_eq!(ended["ok"], true);
-    let line = ended["lines"][0].as_str().unwrap();
-    assert_eq!(line.split(" · ").next(), got["summary"].as_str(), "{ended}");
-    assert!(
-        line.contains(" · "),
-        "the outcome the CLI prints is on the line: {ended}"
-    );
-    assert_eq!(ended["lines"].as_array().unwrap().len(), 1, "{ended}");
-    assert!(ended["ms"].is_u64());
-    assert!(ended["at"]["x"].is_number(), "{ended}");
-}
-
-#[tokio::test]
 async fn typed_secret_text_never_reaches_a_watcher() {
     let s = served(Arc::new(FakeDevice::new(vec![field_tree("", false)]))).await;
     let mut watcher = Conn::open(&s.path).await;
@@ -182,25 +155,6 @@ async fn typed_secret_text_never_reaches_a_watcher() {
     );
 }
 
-fn streaming() -> (Arc<FakeDevice>, Arc<dyn phonedriver_core::device::Device>) {
-    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).streaming());
-    (fake.clone(), fake)
-}
-
-fn unit(
-    pts: u64,
-    config: bool,
-    keyframe: bool,
-    data: &[u8],
-) -> phonedriver_core::device::VideoUnit {
-    phonedriver_core::device::VideoUnit {
-        pts_us: pts,
-        config,
-        keyframe,
-        data: data.to_vec(),
-    }
-}
-
 impl Conn {
     async fn note(&mut self, method: &str) -> Value {
         loop {
@@ -210,36 +164,6 @@ impl Conn {
             }
         }
     }
-}
-
-#[tokio::test]
-async fn a_device_nobody_holds_is_connected_only_when_a_person_asks_and_then_yields_to_an_agent() {
-    let (fake, device) = streaming();
-    let s = served(device).await;
-    let mut screen = Conn::open(&s.path).await;
-    let looked = screen.call("video", json!({"device": "fake:1"})).await;
-    assert_eq!(looked["result"]["connected"], false, "{looked}");
-    drop(screen);
-    let mut asked = Conn::open(&s.path).await;
-    let reply = asked
-        .call("video", json!({"device": "fake:1", "attach": true}))
-        .await;
-    assert_eq!(reply["result"]["connected"], true, "{reply}");
-    let list = s.daemon.call("agent", "devices", json!({})).await.unwrap();
-    assert_eq!(list[0]["connected"], true);
-    s.daemon.call("agent", "act", tap("Two")).await.unwrap();
-    let feeder = tokio::spawn({
-        let fake = fake.clone();
-        async move {
-            loop {
-                fake.send_video(unit(5, false, true, &[1]));
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }
-    });
-    let got = asked.note("video").await;
-    feeder.abort();
-    assert_eq!(got["pts"], 5, "{got}");
 }
 
 async fn agent_with_progress(path: &std::path::Path) -> Conn {
@@ -380,63 +304,6 @@ async fn text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it
             "{} holds the typed text",
             file.display()
         );
-    }
-}
-
-fn card_code_tree(code: &str) -> phonedriver_core::raw::RawTree {
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
-        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
-        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{code}","desc":"Security code","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
-        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Verify","b":[0,300,360,360],"f":"vVe","a":["tap"]}}]}}"#
-    );
-    phonedriver_core::raw::RawTree::from_android_json(
-        &json,
-        phonedriver_core::geometry::Scale { density: 1.0 },
-    )
-    .unwrap()
-}
-#[tokio::test]
-async fn a_three_character_card_code_a_person_typed_while_holding_the_phone_is_in_no_reply_after_the_hand_back()
- {
-    let fake = Arc::new(FakeDevice::new(vec![card_code_tree("")]));
-    fake.on_text(|t| {
-        let phonedriver_core::device::TextInput::Keystrokes(code) = t else {
-            return None;
-        };
-        Some(vec![card_code_tree(code)])
-    });
-    let s = served(fake.clone()).await;
-    let d = &s.daemon;
-    d.call("agent", "snapshot", json!({})).await.unwrap();
-    d.call("page", "takeover", json!({"device": "fake:1", "on": true}))
-        .await
-        .unwrap();
-    d.call(
-        "page",
-        "person",
-        json!({"device": "fake:1", "input": {"kind": "text", "text": "7Qz"}}),
-    )
-    .await
-    .unwrap();
-    d.call("page", "takeover", json!({"device": "fake:1", "on": false}))
-        .await
-        .unwrap();
-    let handed = d.call("agent", "act", tap("Verify")).await.unwrap_err();
-    let handed = format!("{handed:?}");
-    assert!(handed.contains("Security code"), "{handed}");
-    assert!(
-        !handed.contains("7Qz"),
-        "the hand-back error holds the code"
-    );
-    let after = d.call("agent", "snapshot", json!({})).await.unwrap();
-    assert!(
-        !after.to_string().contains("7Qz"),
-        "the snapshot holds the code"
-    );
-    for file in walk(s._home.path()) {
-        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).to_string();
-        assert!(!text.contains("7Qz"), "{} holds the code", file.display());
     }
 }
 

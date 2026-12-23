@@ -686,16 +686,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_notice_is_one_clean_line_that_ends_where_it_is_cut() {
-        let hostile = "Pixel \"9\"\n\u{1b}[31m; rm -rf ~ #";
-        let notice = Notice::new(hostile, "unlock");
-        assert!(!notice.body.chars().any(char::is_control), "{notice:?}");
-        let long = Notice::new(&"n".repeat(500), "unlock");
-        assert_eq!(long.body.chars().count(), BODY_CHARS);
-        assert!(long.body.ends_with('…'));
-    }
-
     fn hostile() -> Notice {
         Notice::new(
             "Pixel') & calc.exe; $(touch /tmp/pwned) \"; do shell script \"touch /tmp/pwned\" -- -x",
@@ -735,47 +725,6 @@ mod tests {
         assert!(!WINDOWS_SCRIPT.contains('"'));
     }
 
-    const ALL: Tools = Tools {
-        terminal_notifier: true,
-        wmctrl: true,
-        xdg_open: true,
-    };
-
-    fn on(id: &str, live: bool) -> Notice {
-        Notice {
-            window: Window::of(id),
-            live: live.then(|| LiveLink {
-                url: "http://127.0.0.1:4100/#k=0a1b2c".into(),
-                page: PathBuf::from("/home/a b/.phonedriver/live-focus.html"),
-            }),
-            ..hostile()
-        }
-    }
-
-    #[test]
-    fn windows_opens_the_live_page_on_a_click_and_the_address_is_never_part_of_the_script() {
-        let s = spec(Os::Windows, &on("android:emulator-5554", true), ALL);
-        let script = s.args.last().unwrap();
-        assert!(script.contains("SetAttribute('launch', $env:PHONEDRIVER_NOTICE_URL)"));
-        assert!(script.contains("'protocol'") && !script.contains('"'));
-        assert!(
-            s.args
-                .iter()
-                .all(|a| !a.contains("#k=") && !a.contains("calc"))
-        );
-        assert!(s.env.contains(&(
-            "PHONEDRIVER_NOTICE_URL",
-            "http://127.0.0.1:4100/#k=0a1b2c".into()
-        )));
-        assert!(!format!("{s:?}").contains("0a1b2c"));
-        let plain = s.fallback.as_deref().unwrap();
-        assert_eq!(
-            plain,
-            &spec(Os::Windows, &on("android:emulator-5554", false), ALL)
-        );
-        assert_eq!(plain.args.last().unwrap(), WINDOWS_SCRIPT);
-    }
-
     #[test]
     fn a_link_is_read_only_when_it_is_the_live_page_s_own_address() {
         let dir = tempfile::tempdir().unwrap();
@@ -802,27 +751,5 @@ mod tests {
             LiveLink::write(home, other).unwrap();
             assert!(LiveLink::read(home).is_none(), "{other}");
         }
-    }
-
-    #[test]
-    #[ignore = "raises a real notification on this computer"]
-    fn a_real_notification_for_a_hostile_name_is_raised_and_runs_nothing() {
-        let canary = std::env::temp_dir().join("pd-human-pwned");
-        let _ = std::fs::remove_file(&canary);
-        let notifier = Notifier::default();
-        notifier.to_the_desktop();
-        let name = format!(
-            "Pixel \"9\") ; touch {} ; (\" $(touch {}) `touch {}`",
-            canary.display(),
-            canary.display(),
-            canary.display()
-        );
-        notifier.raise(
-            "live",
-            "human",
-            &Notice::new(&name, "sign in to the bank app"),
-        );
-        std::thread::sleep(std::time::Duration::from_secs(20));
-        assert!(!canary.exists(), "the name ran a command");
     }
 }

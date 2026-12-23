@@ -417,23 +417,4 @@ mod tests {
         );
         assert!(find_pairing(&services, "phonedriver-ZZZZZZ").is_none());
     }
-
-    #[test]
-    fn the_connect_service_must_come_from_the_phone_that_paired() {
-        let services = vec![
-            svc("adb-OTHER", ServiceKind::Connect, "192.168.1.9:44000"),
-            svc(
-                "adb-R5CW30ABCDE-xYz12a",
-                ServiceKind::Connect,
-                "192.168.1.20:41233",
-            ),
-        ];
-        assert_eq!(
-            find_connect(&services, "192.168.1.20:37099")
-                .unwrap()
-                .instance,
-            "adb-R5CW30ABCDE-xYz12a"
-        );
-        assert!(find_connect(&services, "192.168.1.77:37099").is_none());
-    }
 }

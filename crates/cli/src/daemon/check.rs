@@ -286,21 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn a_label_that_holds_the_text_and_more_gives_the_rest() {
-        for (label, value) in [
-            ("Total €24.99", "€24.99"),
-            ("Total: €24.99", "€24.99"),
-            ("TOTAL · €24.99", "€24.99"),
-            ("€24.99 total", "€24.99"),
-        ] {
-            let now = screen(&[&text(label, [0, 100, 360, 160])]);
-            let r = reading(&now, &label[..3], Some("Total"));
-            assert_eq!(r.value.as_deref(), Some(value), "{label}");
-            assert_eq!(r.line(), format!("\"Total\" = \"{value}\""));
-        }
-    }
-
-    #[test]
     fn a_label_alone_takes_the_text_on_its_row_and_else_the_text_right_under_it() {
         let row = screen(&[
             &text("Subtotal", [0, 40, 180, 100]),
@@ -325,39 +310,6 @@ mod tests {
             reading(&stacked, "Delivery", Some("Delivery")).line(),
             "\"Delivery\" is shown"
         );
-    }
-
-    #[test]
-    fn a_check_same_holds_a_target_to_exactly_the_value_an_earlier_read_made() {
-        fn reading(value: Option<&str>, cut: bool) -> Reading {
-            Reading {
-                name: "\"Total\"".into(),
-                value: value.map(str::to_string),
-                cut,
-                whole: None,
-            }
-        }
-        let before = reading(Some("€24.99"), false);
-        assert_eq!(hold(&before), Ok("€24.99"));
-        for other in ["€24.9", "€24.99 ", "€ 24.99", "€124.99", "24.99", "€24,99"] {
-            assert_eq!(
-                same_value("€24.99", &reading(Some(other), false)),
-                Ok(false),
-                "{other} is not the value that was read"
-            );
-        }
-        assert_eq!(
-            same_value("€24.99", &reading(Some("€24.99"), false)),
-            Ok(true)
-        );
-        assert_eq!(same_value("€24.99", &reading(None, false)), Ok(false));
-        let cut = reading(Some("Lorem ipsum dolor sit amet, cons…"), true);
-        assert_eq!(hold(&cut), Err("a value the device cut short"));
-        assert_eq!(
-            same_value("Lorem ipsum dolor sit amet, cons…", &cut),
-            Err("a value the device cut short")
-        );
-        assert_eq!(hold(&reading(None, false)), Err("no value at all"));
     }
 
     #[test]

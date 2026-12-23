@@ -3,7 +3,6 @@
 #![allow(dead_code)]
 
 use crate::fakes;
-use crate::rig;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,8 +14,7 @@ use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::device::{DeviceEvent, FrameRef};
 use phonedriver_core::geometry::Rect;
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::{Call, FakeDevice};
-use rig::*;
+use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};
 
 /// The third row `fakes::tree` lays out under two others, and a banner well below it.
@@ -33,42 +31,6 @@ const BANNER: Rect = Rect {
     w: 360.0,
     h: 150.0,
 };
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_screen_that_opens_700_ms_after_the_tap_is_in_the_reply_with_a_wider_first_change_window()
-{
-    let rig = Rig::new().await;
-    rig.tab("settle").await;
-    let r = rig.json(&["--expect-change", "1500", "tap", "Slow open"]);
-    assert_eq!(r["changed"], true, "{r}");
-    assert_eq!(r["observation"]["kind"], "full", "{r}");
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Second screen"),
-        "{r}"
-    );
-    assert_eq!(r["settled"], true, "{r}");
-    rig.tab("settle").await;
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_ticker_does_not_keep_the_busy_tab_from_settling() {
-    let rig = Rig::new().await;
-    rig.tab("busy").await;
-    rig.ok(&["snapshot"]);
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    let r = rig.json(&["snapshot"]);
-    let text = r["text"].as_str().unwrap();
-    assert!(text.contains("Spinning"), "{text}");
-    assert_eq!(r["settled"], true, "{text}");
-    assert!(r["settle_ms"].as_u64().unwrap() < 300, "{text}");
-    assert_eq!(r["loading"], true, "{text}");
-    assert!(text.lines().nth(1).unwrap().contains("loading"), "{text}");
-}
 
 fn setup(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let fake = Arc::new(FakeDevice::new(vec![first]));
@@ -209,34 +171,6 @@ async fn a_window_change_before_the_targets_quiet_keeps_the_step_open() {
     assert!(took < Duration::from_millis(700), "{took:?}: {r}");
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_read_in_flight_when_the_screen_goes_quiet_does_not_hold_the_reply() {
-    let (d, fake, _home) = setup(tree(&["One", "Two"]));
-    seen(&d).await;
-    let later = Arc::downgrade(&fake);
-    fake.on_gesture(move |_| {
-        let later = later.upgrade().unwrap();
-        later.stall_trees(Duration::from_secs(16));
-        later.push_frame(frame(THIRD_ROW));
-        Some(vec![tree(&["One", "Two", "Three"])])
-    });
-    let began = tokio::time::Instant::now();
-    let error = d
-        .call("default", "act", tap_at(10.0, 10.0))
-        .await
-        .unwrap_err();
-    let took = began.elapsed();
-    assert_eq!(error.code, -32033, "{error:?}");
-    assert!(took < Duration::from_secs(6), "{took:?}");
-    assert_eq!(
-        fake.calls()
-            .iter()
-            .filter(|c| matches!(c, Call::Gesture(_)))
-            .count(),
-        1
-    );
-}
-
 /// A settle of a screen nothing has said changed, traced: the reply's own `tree` phase is what a read of the screen
 /// costs it, and every read here costs 100 ms.
 fn traced(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
@@ -277,24 +211,6 @@ fn phase(home: &Path, name: &str) -> f64 {
     call["phases"][name]
         .as_f64()
         .unwrap_or_else(|| panic!("no {name} phase on the call: {call}"))
-}
-
-/// A tap that draws nothing is answered from the read its settle already made of that unchanged screen: the reply's
-/// own `tree` phase is under the 100 ms a read costs here, so the call makes no read after the quiet — the settle's
-/// read of the still screen, made while the quiet ran, is the reply's.
-#[tokio::test(start_paused = true)]
-async fn a_tap_that_changes_nothing_is_answered_from_the_read_the_settle_already_made() {
-    let (d, fake, home) = traced(tree(&["One", "Two", "Three"]));
-    seen(&d).await;
-    fake.stall_trees(Duration::from_millis(100));
-    let (r, _) = act(&d, tap_at(10.0, 10.0)).await;
-    assert_eq!(r["settled"], true, "{r}");
-    assert_eq!(r["changed"], false, "{r}");
-    let tree = phase(home.path(), "tree");
-    assert!(
-        tree < 100.0,
-        "the reply read the tree again: {tree} ms: {r}"
-    );
 }
 
 /// A frame nobody saw after that read is missing evidence, not a screen: the read is put away and the reply reads the

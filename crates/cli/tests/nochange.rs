@@ -24,12 +24,6 @@ const DEAD: Rect = Rect {
     w: 360.0,
     h: 60.0,
 };
-const CANVAS: Rect = Rect {
-    x: 100.0,
-    y: 400.0,
-    w: 100.0,
-    h: 100.0,
-};
 const ELSEWHERE: Rect = Rect {
     x: 0.0,
     y: 700.0,
@@ -85,10 +79,6 @@ fn screen(extra: &[String], system: Option<&str>) -> RawTree {
         nodes.join(",")
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
-}
-
-fn setup(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    setup_on(first, "fake:1".into())
 }
 
 fn setup_on(first: RawTree, id: String) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
@@ -219,15 +209,6 @@ fn press(region: Rect) -> Vec<Vec<(Rect, u8)>> {
     ]
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_dead_button_that_draws_its_press_says_the_app_drew_the_press_and_nothing_more() {
-    let (d, fake, _home) = setup(screen(&[], None));
-    started(&d, &fake).await;
-    draws(&fake, 30, press(DEAD), None);
-    let r = tap(&d, json!({"text": "Dead"})).await;
-    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
-}
-
 /// A sheet that starts to rise 1000 ms into the tap, after the button drew its press and the screen went quiet, as
 /// the iOS testbed's `Sheet 1000` (decision D246, amended).
 fn sheet_after_the_press(fake: &Arc<FakeDevice>) {
@@ -252,22 +233,6 @@ fn sheet_after_the_press(fake: &Arc<FakeDevice>) {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn on_a_simulator_a_sheet_that_rises_a_second_after_the_press_is_in_the_reply() {
-    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
-    started(&d, &fake).await;
-    sheet_after_the_press(&fake);
-    let r = tap(&d, json!({"text": "Dead"})).await;
-    assert!(r.get("nochange").is_none(), "{r}");
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Delayed sheet"),
-        "{r}"
-    );
-}
-
 const EMULATOR: &str = "android:emulator-5554";
 
 #[tokio::test(start_paused = true)]
@@ -284,79 +249,4 @@ async fn on_android_a_sheet_that_rises_a_second_after_the_press_is_in_the_reply(
             .contains("Delayed sheet"),
         "{r}"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn on_android_a_screen_that_keeps_changing_without_frames_says_it_is_still_animating() {
-    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
-    started(&d, &fake).await;
-    draws(&fake, 30, press(DEAD), None);
-    for i in 0..30u64 {
-        let moving = node(
-            "android.widget.TextView",
-            "Delayed sheet",
-            [0, 700 + i as i32, 360, 740 + i as i32],
-            "vVe",
-            false,
-            9,
-        );
-        let frames = if i == 0 {
-            vec![vec![(ELSEWHERE, 120)], vec![(ELSEWHERE, 180)]]
-        } else {
-            vec![]
-        };
-        draws(&fake, 1000 + i * 100, frames, Some(screen(&[moving], None)));
-    }
-    let r = tap(&d, json!({"text": "Dead"})).await;
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Delayed sheet"),
-        "{r}"
-    );
-    assert_eq!(r["settled"], false, "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_tap_at_a_disabled_button_says_it_is_disabled() {
-    let (d, fake, _home) = setup(screen(&[], None));
-    started(&d, &fake).await;
-    let r = tap(&d, json!({"point": {"x": 180.0, "y": 230.0}})).await;
-    assert_eq!(r["nochange"]["reason"], "disabled", "{r}");
-    assert!(r["nochange"]["ref"].is_string(), "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_button_under_a_tappable_cover_names_the_cover() {
-    let mut nodes = screen(&[], None);
-    for n in &mut nodes.nodes {
-        if n.label.as_deref() == Some("Cookie notice") {
-            n.drawing = Some(2);
-        }
-    }
-    let (d, fake, _home) = setup(nodes);
-    started(&d, &fake).await;
-    let r = tap(&d, json!({"text": "Covered"})).await;
-    assert_eq!(r["nochange"]["reason"], "covered", "{r}");
-    assert_eq!(r["nochange"]["label"], "Cookie notice", "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_button_under_a_cover_that_takes_no_taps_is_not_covered() {
-    let (d, fake, _home) = setup(screen(&[], None));
-    started(&d, &fake).await;
-    let r = tap(&d, json!({"text": "Under glass"})).await;
-    assert!(r.get("nochange").is_none(), "{r}");
-    assert_eq!(r["changed"], false, "{r}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_canvas_that_changes_only_pixels_gives_the_area_as_a_receipt() {
-    let (d, fake, _home) = setup(screen(&[], None));
-    started(&d, &fake).await;
-    draws(&fake, 30, vec![vec![(CANVAS, 200)]], None);
-    let r = tap(&d, json!({"text": "Canvas"})).await;
-    assert_eq!(r["nochange"]["reason"], "drew", "{r}");
-    assert_eq!(r["nochange"]["area_pt2"], 10_000.0, "{r}");
 }

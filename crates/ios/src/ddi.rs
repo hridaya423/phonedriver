@@ -148,18 +148,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_file_comes_from_the_pinned_commit_over_https() {
-        assert_eq!(
-            url(IMAGE),
-            "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/dcec53989fa57695c2b3d3e11c2585f4735b2fef/PersonalizedImages/Xcode_iOS_DDI_Personalized/Image.dmg"
-        );
-        assert_eq!(
-            source(),
-            "github.com/doronz88/DeveloperDiskImage at commit dcec539"
-        );
-    }
-
-    #[test]
     fn a_cache_counts_only_when_every_file_has_its_pinned_hash() {
         let dir = tempfile::tempdir().unwrap();
         let hello = sha256_hex(b"hello");

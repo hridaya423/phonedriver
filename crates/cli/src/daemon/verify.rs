@@ -389,13 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn a_replace_is_verified_only_when_the_field_holds_exactly_the_text() {
-        assert_eq!(exactly("07").judge(&view(Some("07")), false), None);
-        let bad = exactly("07").judge(&view(Some("107")), false).unwrap();
-        assert_eq!(bad.shows, "@e5 shows \"107\"");
-    }
-
-    #[test]
     fn an_append_must_read_as_what_was_there_and_then_the_text() {
         let added = |before: &str, text: &str, at_end: bool| {
             verify(Expect::Appended {

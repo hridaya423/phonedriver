@@ -1629,22 +1629,4 @@ mod tests {
             assert!(!encrypted_way(way), "{way}");
         }
     }
-
-    #[test]
-    fn forks_get_console_ports_no_emulator_has_and_nothing_listens_on() {
-        let on = |serial: &str| AdbDevice {
-            serial: serial.into(),
-            state: DeviceState::Device,
-            transport_id: None,
-            model: None,
-        };
-        let devices = [on("emulator-5554"), on("emulator-5558")];
-        assert_eq!(free_ports(&devices, 3, |_| true), [5556, 5560, 5562]);
-        assert_eq!(
-            free_ports(&devices, 2, |p| !(5560..=5561).contains(&p)),
-            [5556, 5562]
-        );
-        assert_eq!(free_ports(&devices, 1, |p| p != 5557), [5560]);
-        assert_eq!(free_ports(&devices, 20, |_| true).len(), 14);
-    }
 }

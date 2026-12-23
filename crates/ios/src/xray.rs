@@ -292,90 +292,6 @@ mod tests {
     use super::*;
     use tokio::time::Instant;
 
-    const LOCAL: &str = include_str!("../tests/fixtures/xray/local.ndjson");
-    fn read(fixture: &str) -> Vec<String> {
-        let log = Arc::new(Requests::default());
-        let mut reader = Reader::new(log.clone());
-        let began = Instant::now();
-        for line in fixture.lines() {
-            reader.feed(line);
-        }
-        let seen = log.since(began);
-        let mut out: Vec<String> = seen.iter().filter_map(|r| r.line(Instant::now())).collect();
-        out.sort();
-        out
-    }
-
-    fn trimmed(out: &[String]) -> Vec<String> {
-        out.iter()
-            .map(|l| {
-                l.rsplit_once(" in ")
-                    .map_or(l.clone(), |(a, _)| a.to_string())
-            })
-            .collect()
-    }
-
-    /// `sh` stands in for `simctl spawn`: it prints the stream's first line and writes down a SIGTERM, which simctl
-    /// passes to the program inside the Simulator and SIGKILL does not.
-    #[cfg(unix)]
-    fn stream(heard: &std::path::Path) -> Command {
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg(format!(
-                "trap 'echo term > \"$0\"; exit 0' TERM; echo '{READY} using'; while :; do sleep 0.05; done"
-            ))
-            .arg(heard);
-        command
-    }
-
-    #[cfg(unix)]
-    fn heard_term(heard: &std::path::Path) -> bool {
-        (0..100).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            std::fs::read_to_string(heard).is_ok_and(|s| s.contains("term"))
-        })
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_stream_is_ended_so_that_none_is_left_inside_the_simulator_when_dropped_or_when_the_daemon_stops()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        for daemon_stops in [false, true] {
-            let heard = dir.path().join(format!("heard-{daemon_stops}"));
-            let runtime = tokio::runtime::Runtime::new().unwrap();
-            let follow = runtime
-                .block_on(Follow::run(stream(&heard), Arc::default()))
-                .unwrap();
-            if daemon_stops {
-                std::mem::forget(follow);
-                drop(runtime);
-            } else {
-                runtime.block_on(async {
-                    drop(follow);
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                });
-            }
-            assert!(heard_term(&heard), "daemon stops: {daemon_stops}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_cleartext_request_is_named_by_its_wire_dump_and_its_summary() {
-        let out = read(LOCAL);
-        assert_eq!(
-            trimmed(&out),
-            [
-                "GET 127.0.0.1:61796/api/missing 404",
-                "GET 127.0.0.1:61796/api/orders 200",
-                "POST 127.0.0.1:61796/api/address 422"
-            ],
-            "{out:?}"
-        );
-        assert!(out[2].ends_with(" in 6 ms"), "{out:?}");
-    }
-
     fn dump(conn: u32, bytes: &[u8]) -> String {
         let mut out = format!(
             "{{ fd: {conn} }} RAW-SEND {}: (null)\nRAW-SEND ({conn}) | > data [ {} ] bytes {{\n",
@@ -449,15 +365,5 @@ mod tests {
                 "POST 127.0.0.1:80/api/address 422 in 5 ms"
             ]
         );
-    }
-
-    #[test]
-    fn the_stream_is_scoped_to_the_apps_folder_and_to_cfnetwork() {
-        let container = "/x/Bundle/Application/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app";
-        assert_eq!(
-            predicate(container).unwrap(),
-            "processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\" AND subsystem == \"com.apple.CFNetwork\""
-        );
-        assert!(predicate("Testbed.app").is_err());
     }
 }

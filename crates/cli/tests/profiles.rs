@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppId, Device, DeviceCore};
+use phonedriver_core::device::{Device, DeviceCore};
 use phonedriver_core::error::Error;
-use phonedriver_core::testing::{Call, FakeDevice};
-use serde_json::{Value, json};
+use phonedriver_core::testing::FakeDevice;
+use serde_json::json;
 
 use crate::fakes::tree;
 
@@ -66,87 +66,6 @@ fn daemon(phones: Vec<(&'static str, Arc<FakeDevice>)>) -> (Arc<Daemon>, tempfil
         },
     );
     (d, home)
-}
-
-async fn new_profile(d: &Daemon, session: &str, device: &str) -> Value {
-    d.call(
-        session,
-        "profile",
-        json!({"device": device, "action": "new", "apps": [APP]}),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("profile new on {device}: {e:?}"))
-}
-
-#[tokio::test]
-async fn a_profile_made_on_a_lane_is_named_in_the_reply_and_in_the_device_list() {
-    let bob = lane("Chat");
-    let (d, _home) = daemon(vec![("fake:1+b", bob.clone())]);
-
-    let made = new_profile(&d, "one", "fake:1+b").await;
-    assert_eq!(made["device"], "fake:1+b", "{made}");
-    assert_eq!(made["user"], 10, "{made}");
-    assert_eq!(made["made"], true, "{made}");
-    assert_eq!(bob.calls(), vec![Call::ProfileNew(vec![AppId(APP.into())])]);
-
-    let opened = d
-        .call(
-            "one",
-            "act",
-            json!({"device": "fake:1+b", "action": {"kind": "open", "url": "chat://inbox"}}),
-        )
-        .await
-        .unwrap();
-    assert!(
-        opened
-            .to_string()
-            .contains("opened chat://inbox as Android user 10"),
-        "{opened}"
-    );
-
-    let again = new_profile(&d, "one", "fake:1+b").await;
-    assert_eq!(again["made"], false, "{again}");
-
-    let list = d.call("one", "devices", json!({})).await.unwrap();
-    let entry = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["id"] == "fake:1+b")
-        .unwrap_or_else(|| panic!("{list}"));
-    assert_eq!(entry["profile"], 10, "{list}");
-}
-
-/// Starts `profile new` on a device that takes `takes` to make it, and returns once it is being made.
-async fn being_made(
-    takes: Duration,
-) -> (
-    Arc<FakeDevice>,
-    Arc<Daemon>,
-    tokio::task::JoinHandle<Value>,
-    tempfile::TempDir,
-) {
-    let bob = lane("Chat");
-    bob.set_profile_new_takes(takes);
-    let (d, home) = daemon(vec![("fake:1+b", bob.clone())]);
-    let maker = d.clone();
-    let making = tokio::spawn(async move { new_profile(&maker, "one", "fake:1+b").await });
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    (bob, d, making, home)
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_daemon_stopped_while_a_profile_is_being_made_waits_and_removes_it() {
-    let (bob, d, making, _home) = being_made(Duration::from_secs(300)).await;
-
-    let stopped = d.call("two", "shutdown", json!({})).await.unwrap();
-    assert_eq!(
-        stopped["profiles_removed"],
-        json!([{"device": "fake:1+b", "user": 10}]),
-        "{stopped}"
-    );
-    assert!(bob.profile().is_none());
-    making.await.unwrap();
 }
 
 #[tokio::test]

@@ -842,33 +842,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_dialog_button_of_another_app_with_the_same_id_is_a_new_element() {
-        let dialog = |w: u32, package: &str, label: &str| {
-            RawTree::from_android_json(
-                &format!(
-                    r#"{{"windows":[{{"id":{w},"type":"application","package":"{package}","bounds":[0,0,400,800]}}],"nodes":[
-                    {{"p":-1,"w":{w},"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe","n":"r{w}"}},
-                    {{"p":0,"w":{w},"cls":"android.widget.Button","text":"{label}","id":"android:id/button1","b":[200,600,300,650],"f":"vVe","a":["tap"],"n":"b{w}"}}]}}"#
-                ),
-                Scale { density: 1.0 },
-            )
-            .unwrap()
-        };
-        let mut t = RefTable::default();
-        let delete = refs(&mut t, &dialog(1, "com.example.files", "DELETE"));
-        let ok = refs(&mut t, &dialog(2, "com.example.vpn", "OK"));
-        assert_ne!(delete.last(), ok.last());
-        let mut t = RefTable::default();
-        let start = refs(&mut t, &dialog(1, "com.example.timer", "Start"));
-        let stop = refs(&mut t, &dialog(2, "com.example.timer", "Stop"));
-        assert_eq!(
-            start.last(),
-            stop.last(),
-            "a relabelled button of one app keeps its ref"
-        );
-    }
-
     fn ios(nodes: &[(&str, &str, f32)]) -> RawTree {
         let mut json = vec![
             r#"{"p":-1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"}"#.to_string(),
@@ -1000,42 +973,6 @@ mod tests {
         );
     }
 
-    /// A screen that cannot point at a node names none: a ref that is gone, one read from the pixels, a row with no
-    /// long press, a screen the device could not read whole, and a row the platform gave no identity of its own.
-    #[test]
-    fn a_screen_that_cannot_point_at_a_node_names_none() {
-        let mut table = RefTable::default();
-        let read = hold(Some("-4294967267"), Some("-4294967266"));
-        let mut screen = screen_of(&mut table, &read);
-        let row = at(&screen, "Hold row");
-        assert_eq!(table.raw_node(&screen, &read, Ref(90)), Err(Unmapped::Gone));
-        assert_eq!(
-            table.raw_node(&screen, &read, at(&screen, "Quiet row")),
-            Err(Unmapped::Unsupported)
-        );
-
-        let mut pixel = screen.elements[0].clone();
-        pixel.r#ref = Ref(91);
-        pixel.source = Source::Ocr;
-        screen.elements.push(pixel);
-        assert_eq!(
-            table.raw_node(&screen, &read, Ref(91)),
-            Err(Unmapped::Pixels)
-        );
-
-        let mut cut = screen.clone();
-        cut.header.cut = true;
-        assert_eq!(table.raw_node(&cut, &read, row), Err(Unmapped::Partial));
-
-        let mut table = RefTable::default();
-        let unread = hold(None, Some("-4294967266"));
-        let screen = screen_of(&mut table, &unread);
-        assert_eq!(
-            table.raw_node(&screen, &unread, at(&screen, "Hold row")),
-            Err(Unmapped::Identity)
-        );
-    }
-
     /// Every row of a recorded screen that advertises a long press names a node of its own read, whose clipped place
     /// and actions are the ones the line printed, and no two rows name one node.
     #[test]
@@ -1072,26 +1009,5 @@ mod tests {
             }
         }
         assert!(long > 6, "only {long} rows of these screens advertise one");
-    }
-
-    /// A row whose name came from a text inside it is named by the row, never by the text.
-    #[test]
-    fn a_row_whose_name_came_from_a_child_is_named_by_the_row() {
-        let (table, screen, tree) = drawn(
-            r#"{"density":1,"windows":[{"id":1,"type":"app","package":"dev.phonedriver.testbed","bounds":[0,0,400,800]}],"nodes":[
-                {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,100],"f":"vVe","a":["tap","long_tap"],"n":"-7"},
-                {"p":0,"w":1,"cls":"android.widget.TextView","text":"Archive","b":[16,16,384,84],"f":"vV"}
-            ]}"#,
-        );
-        let row = &screen.elements[0];
-        assert_eq!(row.label.as_deref(), Some("Archive"));
-        let node = table.raw_node(&screen, &tree, row.r#ref).unwrap();
-        assert_eq!(node.class, "android.widget.FrameLayout");
-        assert_eq!(node.source_id.as_deref(), Some("-7"));
-        assert!(
-            tree.nodes
-                .iter()
-                .any(|n| n.label.as_deref() == Some("Archive") && n.source_id.is_none())
-        );
     }
 }

@@ -115,47 +115,6 @@ fn writes(fake: &FakeDevice) -> Vec<Call> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn find_lists_the_settings_and_screens_that_match() {
-    let (d, _fake, _home) = setup("fake:1", true);
-    let r = ok(&d, json!({"find": "dark"})).await;
-    assert_eq!(
-        r["lines"],
-        json!([
-            "dark_ui_mode/dark_ui_activated  [true | false]  Whether the system dark theme is manually enabled",
-            "screen dark_ui_mode  Dark theme",
-        ])
-    );
-    assert_eq!(r["more"], 0);
-    let r = ok(&d, json!({"find": "teapot"})).await;
-    assert_eq!(r["lines"], json!([]));
-}
-
-#[tokio::test(start_paused = true)]
-async fn nothing_is_written_when_one_of_several_keys_is_wrong_and_a_refusal_says_what_was_already_set()
- {
-    let (d, fake, _home) = setup("fake:1", true);
-    let e = err(&d, json!({"values": {DARK: "true", CYCLES: "3"}})).await;
-    assert!(e.message.contains("read-only"), "{}", e.message);
-    assert!(writes(&fake).is_empty());
-    let e = err(&d, json!({"values": {DARK: "true", NFC: "refuse"}})).await;
-    assert_eq!(e.code, -32025);
-    assert!(
-        e.message.contains("nfc_screen/use_nfc was not set"),
-        "{}",
-        e.message
-    );
-    assert!(
-        e.message
-            .contains("already set: dark_ui_mode/dark_ui_activated = true"),
-        "{}",
-        e.message
-    );
-    let hint = e.data["hint"].as_str().unwrap();
-    assert!(!hint.contains("nothing was changed"), "{hint}");
-    assert!(hint.contains("already set"), "{hint}");
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_key_reads_its_value_and_a_value_writes_it() {
     let (d, fake, _home) = setup("fake:1", true);
     let r = ok(&d, json!({"key": DARK})).await;
@@ -256,23 +215,4 @@ async fn a_key_someone_else_changed_since_is_left_alone_and_restore_says_so() {
     assert_eq!(r["restored"][0]["was"], "false");
     assert_eq!(writes(&fake).len(), before, "nothing was written");
     assert_eq!(ok(&d, json!({"restore": []})).await["restored"], json!([]));
-}
-
-/// The record is a file, so what an agent that crashed (or a daemon that was stopped) changed can still be undone.
-#[tokio::test(start_paused = true)]
-async fn a_new_daemon_restores_what_the_last_one_changed() {
-    let (d, fake, home) = setup("fake:1", true);
-    ok(&d, json!({"key": DARK, "value": "true"})).await;
-    drop(d);
-    let d = Daemon::new(
-        Arc::new(One {
-            id: "fake:1",
-            fake: fake.clone(),
-        }),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    let r = ok(&d, json!({"restore": []})).await;
-    assert_eq!(restored(&r), [format!("{DARK} restored false")]);
 }

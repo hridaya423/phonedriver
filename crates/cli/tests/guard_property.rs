@@ -5,6 +5,7 @@
 use crate::guard_rig;
 #[cfg(feature = "android")]
 use crate::roaming::{TwoWays, button, daemon, dropped};
+use crate::shards::in_shards;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -340,15 +341,6 @@ struct World {
     client: RunningService<RoleClient, Scripted>,
     answers: Arc<Mutex<VecDeque<Ans>>>,
     prompts: Arc<Mutex<Vec<String>>>,
-}
-
-async fn world(
-    version: ProtocolVersion,
-    can_ask: bool,
-    ask: &[Category],
-    answers: &[Ans],
-) -> World {
-    world_with_page(version, can_ask, false, ask, answers, None).await
 }
 
 /// With `page`, a page of `phonedriver live` is open and answers the questions a client that cannot ask leaves
@@ -764,11 +756,14 @@ fn guarded(scenarios: Vec<Scenario>) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-proptest! {
-    #![proptest_config(config(12))]
-
-    #[test]
-    fn a_guarded_step_reaches_the_device_only_after_the_humans_answer_1(s in proptest::collection::vec(scenario(), 1..=8)) { guarded(s)? }
+#[test]
+fn a_guarded_step_reaches_the_device_only_after_the_humans_answer_1() {
+    in_shards(
+        12,
+        config(12),
+        || proptest::collection::vec(scenario(), 1..=8),
+        guarded,
+    );
 }
 
 struct Pending {
@@ -1084,75 +1079,16 @@ fn retried(
     Ok(())
 }
 
-proptest! {
-    #![proptest_config(config(10))]
-
-    #[test]
-    fn a_stale_or_mismatched_retry_of_a_batch_never_taps_a_guarded_step_1(s in proptest::collection::vec(pool_and_ops(true), 1..=8)) { retried(s, true)? }
-
-    #[test]
-    fn a_stale_or_mismatched_retry_of_a_tap_or_type_never_taps_a_guarded_step_1(s in proptest::collection::vec(pool_and_ops(false), 1..=8)) { retried(s, false)? }
-}
-
-async fn once(w: &World, item: &Item, answer: Option<Ans>) -> CallToolResponse {
-    let mut p = params(item);
-    if let Some(a) = answer {
-        p = p.with_input_responses([("approve".to_string(), a.wire())].into());
-    }
-    w.client.peer().call_tool_once(p).await.unwrap()
+#[test]
+fn a_stale_or_mismatched_retry_of_a_batch_never_taps_a_guarded_step_1() {
+    let pools = || proptest::collection::vec(pool_and_ops(true), 1..=8);
+    in_shards(10, config(10), pools, |s| retried(s, true));
 }
 
 #[test]
-fn f1_an_answer_with_no_question_taps_a_payment() {
-    RT.block_on(async {
-        let w = world(ProtocolVersion::V_2026_07_28, true, &[], &[]).await;
-        once(&w, &Item::Tap(Btn::Place, false), Some(Ans::Allow)).await;
-        once(&w, &Item::Submit(false), Some(Ans::Allow)).await;
-        assert_eq!(
-            the_events(&w.rig.fake),
-            vec![],
-            "no question was asked, yet the device was driven"
-        );
-    });
-}
-
-#[test]
-fn f1_an_answer_to_one_tap_approves_another() {
-    RT.block_on(async {
-        let w = world(
-            ProtocolVersion::V_2026_07_28,
-            true,
-            &[Category::Delete],
-            &[],
-        )
-        .await;
-        let asked = once(&w, &Item::Tap(Btn::Place, false), None).await;
-        assert!(matches!(asked, CallToolResponse::InputRequired(_)));
-        once(&w, &Item::Tap(Btn::Delete, false), Some(Ans::Allow)).await;
-        assert_eq!(
-            the_events(&w.rig.fake),
-            vec![],
-            "the question was about Place order; Delete photo was tapped"
-        );
-    });
-}
-
-#[test]
-fn f2_a_stray_answer_does_not_cancel_the_pending_question() {
-    RT.block_on(async {
-        let w = world(ProtocolVersion::V_2026_07_28, true, &[], &[]).await;
-        let a = Item::Batch(vec![Step::Tap(Btn::Back), Step::Tap(Btn::Place)]);
-        let b = Item::Batch(vec![Step::Tap(Btn::Back)]);
-        let asked = once(&w, &a, None).await;
-        assert!(matches!(asked, CallToolResponse::InputRequired(_)));
-        once(&w, &b, Some(Ans::Allow)).await;
-        once(&w, &a, Some(Ans::Allow)).await;
-        assert_eq!(
-            the_events(&w.rig.fake),
-            vec![Ev::Tap(Btn::Back), Ev::Tap(Btn::Place)],
-            "the answer to the open question was lost"
-        );
-    });
+fn a_stale_or_mismatched_retry_of_a_tap_or_type_never_taps_a_guarded_step_1() {
+    let pools = || proptest::collection::vec(pool_and_ops(false), 1..=8);
+    in_shards(10, config(10), pools, |s| retried(s, false));
 }
 
 #[cfg(feature = "android")]

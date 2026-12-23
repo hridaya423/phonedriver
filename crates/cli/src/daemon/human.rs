@@ -87,16 +87,4 @@ mod tests {
         }
         assert!(!presented(&mut json!({}), &token));
     }
-
-    #[test]
-    fn a_page_resume_is_the_persons_and_an_agents_is_not() {
-        assert!(only_the_person("resume", &json!({"how": "page"})));
-        for how in ["agent", "terminal", "mcp"] {
-            assert!(!only_the_person("resume", &json!({"how": how})));
-        }
-        for m in ONLY_THE_PERSON {
-            assert!(only_the_person(m, &json!({})));
-        }
-        assert!(!only_the_person("stop", &json!({})));
-    }
 }

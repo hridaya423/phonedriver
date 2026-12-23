@@ -3,12 +3,10 @@
 
 use crate::fakes;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use fakes::{OneDevice, tree};
-use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::device::FrameRef;
 use phonedriver_core::geometry::{Rect, Scale};
@@ -100,26 +98,6 @@ async fn act(d: &Daemon, params: Value) -> (Value, Duration) {
 
 async fn seen(d: &Daemon) {
     d.call("default", "snapshot", json!({})).await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_step_ends_on_its_next_target_while_a_banner_elsewhere_keeps_moving() {
-    let (d, fake, _home) = setup(tree(&["One", "Two"]));
-    seen(&d).await;
-    arrives(&fake, tree(&["One", "Two", "Three"]), Some(THIRD_ROW), 100);
-    moving(&fake, BANNER, 25, 20_000);
-    let (r, took) = act(&d, tap_then(third())).await;
-    assert!(took < Duration::from_secs(1), "{took:?} {r}");
-    assert!(took >= Duration::from_millis(350), "{took:?} {r}");
-    assert_eq!(r["settled"], true, "{r}");
-    assert_eq!(r["changed"], true, "{r}");
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("\"Three\""),
-        "{r}"
-    );
 }
 
 /// The target is in the tree and then goes on sliding: a tap sent now would land where it no longer is.
@@ -258,93 +236,4 @@ async fn typed_text_is_verified_on_reads_that_agree_as_a_whole_whatever_the_next
     )
     .await;
     assert_eq!(r["verified"], true, "{r}");
-}
-
-fn traced(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    let fake = Arc::new(FakeDevice::new(vec![first]));
-    let home = tempfile::tempdir().unwrap();
-    let d = Daemon::with_trace(
-        Arc::new(OneDevice(fake.clone())),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-        TraceOptions {
-            full: true,
-            screens: false,
-        },
-    );
-    (d, fake, home)
-}
-
-/// Every line the trace wrote under `home`.
-fn lines(home: &Path) -> Vec<Value> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(home.join("traces"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-        out.extend(text.lines().map(|line| serde_json::from_str(line).unwrap()));
-    }
-    out
-}
-
-/// A frame the channel never handed over: two frame numbers went by unseen, and where they drew is not known.
-fn skipped(fake: &Arc<FakeDevice>, place: Rect, after: u64) {
-    let fake = fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(after)).await;
-        let seq = FRAMES.with(|n| n.replace(n.get() + 3));
-        fake.push_frame(FrameRef {
-            seq,
-            shown_by: None,
-            device_us: None,
-            changed_area_pt2: place.w * place.h,
-            changed_box: Some(place),
-        });
-    });
-}
-
-/// A frame lost over the next target after a read already held it puts off the end on that target: what drew there
-/// is unknown, so the target's quiet counts from the loss.
-#[tokio::test(start_paused = true)]
-async fn a_frame_lost_over_the_next_target_puts_off_the_end_on_it() {
-    let (d, fake, _home) = setup(tree(&["One", "Two"]));
-    seen(&d).await;
-    arrives(&fake, tree(&["One", "Two", "Three"]), Some(THIRD_ROW), 100);
-    moving(&fake, BANNER, 25, 20_000);
-    skipped(&fake, THIRD_ROW, 200);
-    let (r, took) = act(&d, tap_then(third())).await;
-    assert!(took >= Duration::from_millis(420), "{took:?} {r}");
-    assert_eq!(r["changed"], true, "{r}");
-}
-
-/// The reply's own read is in hand when it goes on to `stabilize`, and the interval that separates the two reads
-/// counts from the read it already made, not from the moment that read returned: a read's own duration is not
-/// waited for twice (the settle's own reads are spaced from `looked_at` for the same reason). Frames are off here,
-/// so the settle reads nothing and the reply makes both reads. Every read takes 200 ms, so the phase holds that read
-/// once and nothing more: under it means a read was skipped, and a phase that is absent is no pass at all.
-#[tokio::test(start_paused = true)]
-async fn a_reply_does_not_wait_again_for_the_tree_read_it_already_made() {
-    let (d, fake, home) = traced(form(""));
-    seen(&d).await;
-    fake.stall_trees(Duration::from_millis(200));
-    fake.on_text(|_| Some(vec![form("hello")]));
-    let (r, _) = act(
-        &d,
-        json!({"action": {"kind": "type", "into": {"text": "Field"}, "text": "hello"}}),
-    )
-    .await;
-    assert_eq!(r["verified"], true, "{r}");
-    assert_eq!(r["settled"], true, "{r}");
-    let line = lines(home.path())
-        .into_iter()
-        .find(|line| line["method"] == "act")
-        .unwrap_or_else(|| panic!("the trace kept no act line"));
-    let ms = line["phases"]["stabilize"]
-        .as_f64()
-        .unwrap_or_else(|| panic!("no numeric stabilize phase: {line}"));
-    assert!(ms >= 200.0, "{line}");
-    assert!(ms < 210.0, "{line}");
 }

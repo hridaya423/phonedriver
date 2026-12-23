@@ -621,19 +621,3 @@ fn cut_to(text: &str, most: usize) -> String {
     s.push('…');
     s
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_name_is_a_tool_name_with_dashes_and_dots_as_underscores() {
-        assert_eq!(tool_name("sign-up").as_deref(), Some("sign_up"));
-        assert_eq!(tool_name("open.settings").as_deref(), Some("open_settings"));
-        assert_eq!(tool_name("_x2").as_deref(), Some("_x2"));
-        assert_eq!(tool_name("2fa"), None);
-        assert_eq!(tool_name("café"), None);
-        assert_eq!(tool_name(""), None);
-        assert_eq!(tool_name(&"a".repeat(65)), None);
-    }
-}

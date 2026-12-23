@@ -228,39 +228,4 @@ mod tests {
         assert_eq!((parsed.seq, parsed.timestamp, parsed.marker), (7, 9, true));
         assert_eq!(parsed.payload_type, 100);
     }
-
-    #[test]
-    fn a_sender_report_on_the_media_socket_is_not_a_media_packet() {
-        let report = hex("81c8000c694d2e40ee986fbb99cbc800000059a60000006f000155dcc573ccbc");
-        assert_eq!(Packet::parse(&report), None);
-        let mut d = Depacketizer::new();
-        let media = |seq: u16| {
-            vec![
-                0x80,
-                0xfb,
-                (seq >> 8) as u8,
-                seq as u8,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                1,
-                0x41,
-                0xaa,
-            ]
-        };
-        assert_eq!(d.push(&media(10)).len(), 1);
-        assert!(d.push(&report).is_empty());
-        assert_eq!(d.push(&media(11)).len(), 1);
-    }
-
-    fn hex(s: &str) -> Vec<u8> {
-        (0..s.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-            .collect()
-    }
 }

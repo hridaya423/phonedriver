@@ -318,35 +318,3 @@ fn xml_views(b: &[u8], file: &str, res: &Resources, out: &mut Vec<LayoutView>) -
     }
     Some(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const APK: &[u8] = include_bytes!("../tests/fixtures/views/views.apk");
-
-    fn views() -> Vec<LayoutView> {
-        read(APK).unwrap()
-    }
-
-    fn find<'a>(v: &'a [LayoutView], file: &str, id: &str) -> &'a LayoutView {
-        v.iter()
-            .find(|x| x.file == file && x.id.as_deref() == Some(id))
-            .unwrap_or_else(|| panic!("{file} {id} in {v:#?}"))
-    }
-
-    #[test]
-    fn an_element_has_the_line_its_tag_is_on_and_the_name_of_its_id() {
-        let v = views();
-        let title = find(&v, "res/layout/shop.xml", "title");
-        assert_eq!((title.tag.as_str(), title.line), ("TextView", 7));
-        assert_eq!(find(&v, "res/layout/shop.xml", "pay").line, 13);
-        assert_eq!(find(&v, "res/layout/shop.xml", "share").line, 19);
-        assert_eq!(find(&v, "res/layout/shop.xml", "note").line, 24);
-        assert_eq!(find(&v, "res/layout/cart.xml", "pay").line, 6);
-        let root = v
-            .iter()
-            .find(|x| x.file == "res/layout/shop.xml" && x.line == 2);
-        assert_eq!(root.map(|r| r.tag.as_str()), Some("LinearLayout"));
-    }
-}

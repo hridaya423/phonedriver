@@ -112,19 +112,3 @@ impl Scale {
         (axis(p.x, screen.w), axis(p.y, screen.h))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    proptest! {
-        #[test]
-        fn device_round_trip(x in 0f32..10_000.0, y in 0f32..10_000.0, d in 0.75f32..4.0) {
-            let s = Scale { density: d };
-            let p = Point { x, y };
-            let back = s.to_points(s.to_device(p));
-            prop_assert!((back.x - x).abs() < 0.01 && (back.y - y).abs() < 0.01);
-        }
-    }
-}

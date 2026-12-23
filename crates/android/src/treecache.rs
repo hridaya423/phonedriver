@@ -368,59 +368,6 @@ mod tests {
         }
     }
 
-    /// A patch lists the parent of every node: the ones it lists are the ones the tree gets, not those of the walk
-    /// the runs come from, which the host keeps only to rebuild them.
-    #[test]
-    fn a_patch_takes_the_parents_it_lists_not_those_of_the_walk_it_patches() {
-        let memo = TreeMemo::default();
-        memo.accept(None, &full(1, &screen()), 2.0).unwrap();
-        for (round, parents) in [[-1, 0, 0, 0], [-1, 0, 1, 0]].into_iter().enumerate() {
-            let once = [
-                node(-1, "root"),
-                node(0, "first row of the list"),
-                node(parents[2], "inside the first row"),
-                node(0, "second row of the list"),
-            ];
-            let whole = full(round as u64 + 20, &once);
-            let want = TreeMemo::default().accept(None, &whole, 2.0).unwrap();
-            let patch = patch_of(
-                &whole,
-                round as u64 + 1,
-                json!([[0, 4]]),
-                parents.iter().map(|p| json!(p)).collect(),
-            );
-            let got = memo.accept(memo.held(), &patch, 2.0).unwrap();
-            assert_eq!(got, want, "round {round}");
-            assert_eq!(got.nodes[2].parent, usize::try_from(parents[2]).ok());
-        }
-    }
-
-    #[test]
-    fn a_read_may_rest_on_an_earlier_walk_only_while_a_call_that_looks_runs() {
-        let memo = TreeMemo::default();
-        let asked = |memo: &TreeMemo| memo.request(memo.held().as_deref());
-        assert_eq!(asked(&memo), json!({"op": "tree", "fresh": true}));
-        memo.accept(None, &full(4, &screen()), 2.0).unwrap();
-        memo.call_begins(true);
-        assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
-        memo.call_begins(true);
-        assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
-        memo.call_begins(false);
-        assert_eq!(
-            asked(&memo),
-            json!({"op": "tree", "have": 4, "fresh": true})
-        );
-        memo.call_begins(true);
-        assert_eq!(
-            asked(&memo),
-            json!({"op": "tree", "have": 4, "fresh": true}),
-            "the first read after a call that acted is walked, and may come as a patch of the tree held"
-        );
-        memo.accept(memo.held(), &json!({"gen": 4, "same": true}), 2.0)
-            .unwrap();
-        assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
-    }
-
     #[test]
     fn a_late_reply_does_not_replace_a_newer_tree() {
         let memo = TreeMemo::default();

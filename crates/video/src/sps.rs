@@ -113,29 +113,3 @@ fn escape(rbsp: &[u8]) -> Vec<u8> {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sps_of(unit: &[u8]) -> &[u8] {
-        let after = &unit[START_CODE.len()..];
-        let end = after.windows(4).position(|w| w == START_CODE).unwrap();
-        &after[..end]
-    }
-
-    #[test]
-    fn the_ipad_s_parameter_set_claims_profile_66_and_nothing_after_it_changes() {
-        let unit = &crate::ipad::units()[0];
-        let sps = sps_of(unit);
-        assert_eq!(sps[1], HIGH);
-        let claimed = as_baseline(unit);
-        assert_eq!(sps_of(&claimed)[1], BASELINE);
-        assert_eq!(sps_of(&claimed)[2..4], sps[2..4]);
-        let rest = START_CODE.len() + sps.len();
-        assert_eq!(
-            claimed[START_CODE.len() + sps_of(&claimed).len()..],
-            unit[rest..]
-        );
-    }
-}

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use phonedriver_core::device::{
     AppId, Button, ClipboardOp, DeviceApps, DeviceFiles, DeviceInput, DeviceScreen, Gesture, Key,
-    Quality, TextInput, TimedPoint, Url,
+    TextInput, TimedPoint, Url,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Point;
@@ -82,26 +82,6 @@ fn ev<'a>(e: &'a Value, name: &str) -> Option<&'a Value> {
 
 #[test]
 #[ignore]
-fn the_tree_has_the_testbed_as_its_application_window() {
-    let d = device();
-    testbed::launch(&udid(), "taps");
-    let t = tree(&d);
-    let b17 = t
-        .nodes
-        .iter()
-        .find(|n| n.resource_id.as_deref() == Some("taps.b17"))
-        .unwrap();
-    assert_eq!(b17.label.as_deref(), Some("B17"));
-    assert_eq!(t.windows[0].kind, "application");
-    assert_eq!(t.windows[0].package.as_deref(), Some(testbed::BUNDLE_ID));
-    assert_eq!(
-        RT.block_on(d.foreground()).unwrap(),
-        Some(AppId(testbed::BUNDLE_ID.into()))
-    );
-}
-
-#[test]
-#[ignore]
 fn a_tap_lands_on_the_element_center() {
     let d = device();
     let udid = udid();
@@ -119,25 +99,6 @@ fn a_tap_lands_on_the_element_center() {
         assert!((t["x"].as_f64().unwrap() - at.x as f64).abs() <= 0.5, "{t}");
         assert!((t["y"].as_f64().unwrap() - at.y as f64).abs() <= 0.5, "{t}");
     }
-}
-
-fn deep_button_takes_a_tap(levels: &str) {
-    let d = device();
-    let udid = udid();
-    testbed::launch_with(&udid, "deep", &["-levels", levels]);
-    let t = tree(&d);
-    assert!(!t.cut);
-    tap(&d, center_of(&t, "deep.button"));
-    let log = testbed::wait_for(&udid, "tap", |e| ev(e, "tap").is_some());
-    let taps: Vec<&Value> = log.iter().filter_map(|e| ev(e, "tap")).collect();
-    assert_eq!(taps.len(), 1);
-    assert_eq!(taps[0]["id"], "deep");
-}
-
-#[test]
-#[ignore]
-fn a_button_120_views_deep_is_in_the_tree_whole_and_takes_a_tap() {
-    deep_button_takes_a_tap("120");
 }
 
 fn enrolled(udid: &str, on: bool) {
@@ -245,18 +206,6 @@ fn a_recording_of_the_simulator_is_an_mp4_of_the_taps_made_while_it_ran() {
 
 #[test]
 #[ignore]
-fn a_screenshot_is_a_png_at_one_pixel_per_point() {
-    let d = device();
-    testbed::launch(&udid(), "taps");
-    let shot = RT.block_on(d.screenshot(Quality(100))).unwrap();
-    assert_eq!(&shot.bytes[1..4], b"PNG");
-    assert_eq!((shot.width, shot.height), (402, 874));
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ios_taps.png");
-    std::fs::write(&out, &shot.bytes).unwrap();
-}
-
-#[test]
-#[ignore]
 fn paste_enters_unicode_exactly() {
     let d = device();
     let udid = udid();
@@ -356,21 +305,6 @@ fn home_backgrounds_the_app_and_launch_brings_it_back() {
 
 #[test]
 #[ignore]
-fn apps_lists_the_testbed_and_settings() {
-    let d = device();
-    let apps = RT.block_on(d.apps()).unwrap();
-    let testbed_app = apps.iter().find(|a| a.id.0 == testbed::BUNDLE_ID).unwrap();
-    assert!(!testbed_app.system);
-    let settings = apps
-        .iter()
-        .find(|a| a.id.0 == "com.apple.Preferences")
-        .unwrap();
-    assert_eq!(settings.name, "Settings");
-    assert!(settings.system);
-}
-
-#[test]
-#[ignore]
 fn open_url_reaches_the_testbed_without_a_confirmation() {
     let d = device();
     let udid = udid();
@@ -394,29 +328,6 @@ fn back_taps_the_nav_bar_back_button() {
     testbed::clear_log(&udid);
     assert_eq!(RT.block_on(d.back()).unwrap(), Some("nav-button"));
     testbed::wait_for(&udid, "nav 1", |e| e["ev"] == "nav" && e["level"] == 1);
-}
-
-#[test]
-#[ignore]
-fn polled_frames_report_a_screen_change_after_a_tap() {
-    let d = device();
-    testbed::launch(&udid(), "taps");
-    let mut frames = d.frames().unwrap();
-    std::thread::sleep(Duration::from_millis(800));
-    frames.borrow_and_update();
-    tap_id(&d, "tab.list");
-    let changed = RT.block_on(async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                frames.changed().await.unwrap();
-                if frames.borrow_and_update().changed_area_pt2 > 4096.0 {
-                    return;
-                }
-            }
-        })
-        .await
-    });
-    assert!(changed.is_ok(), "no large change within 2 s");
 }
 
 #[test]

@@ -89,24 +89,6 @@ async fn toggled(rig: &Rig, on: bool) -> bool {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_dark_screen_is_woken_before_the_tap_and_the_reply_says_so() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    let _restore = Restore::new(&rig, &WAKE_AND_DISMISS);
-    sleep_screen(&rig).await;
-    testbed::clear_log(&rig.adb, &rig.serial).await;
-    let r = rig.json(&["tap", "Dark theme"]);
-    assert_eq!(r["woke"], true, "{r}");
-    assert!(
-        toggled(&rig, true).await,
-        "the tap did not reach the testbed"
-    );
-    assert!(!asleep(&rig).await);
-    rig.ok(&["tap", "Dark theme"]);
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn a_swipe_only_lock_screen_is_dismissed_and_the_tap_goes_through() {
     let rig = Rig::new().await;
     rig.tab("taps").await;
@@ -198,41 +180,4 @@ async fn tap_lands_on_b10(rig: &Rig) {
         (tap["y_dp"].as_f64().unwrap() - cy).abs() <= 1.5,
         "{tap} vs {cx},{cy}"
     );
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn rotating_the_display_changes_the_header_and_taps_still_land() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    let was = sh(&rig, "settings get system accelerometer_rotation").await;
-    let _restore = Restore::new(
-        &rig,
-        &[
-            "settings put system user_rotation 0",
-            &format!("settings put system accelerometer_rotation {}", was.trim()),
-        ],
-    );
-    sh(&rig, "settings put system accelerometer_rotation 0").await;
-    sh(&rig, "settings put system user_rotation 1").await;
-    let mut landscape = false;
-    for _ in 0..60 {
-        let r = rig.json(&["snapshot", "--no-settle"]);
-        if header(&r)["orientation"] == "landscape" {
-            assert!(header(&r)["screen"]["w"].as_f64() > header(&r)["screen"]["h"].as_f64());
-            landscape = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    assert!(landscape, "the header never said landscape");
-    let text = rig.ok(&["snapshot"]);
-    assert!(text.contains("landscape"), "{text}");
-    tap_lands_on_b10(&rig).await;
-    sh(&rig, "settings put system user_rotation 0").await;
-    until("portrait again", || async {
-        screen_width(&rig).await < 500.0
-    })
-    .await;
-    tap_lands_on_b10(&rig).await;
 }

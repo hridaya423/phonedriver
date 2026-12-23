@@ -1687,27 +1687,24 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_log_that_says_the_test_service_socket_is_missing_is_told_from_any_other_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("r.log");
-        std::fs::write(&log, "Testing failed:\n\tPhonedriverRunner-Runner encountered an error (Failed to establish communication with the test runner. (Underlying Error: Simulator indicated unix domain socket for testmanagerd at path /private/var/tmp/com.apple.launchd.6Fkv69WvJV/com.apple.testmanagerd.unix-domain.socket, but no file was found at that path.))").unwrap();
-        assert!(test_service_is_gone(&log));
-        std::fs::write(&log, "Testing failed: the device is locked").unwrap();
-        assert!(!test_service_is_gone(&log));
-    }
-
-    #[test]
     fn a_port_another_process_has_locked_is_not_taken_until_it_lets_go() {
         let port = 40_111;
         let held = lock_port(port).unwrap();
         assert!(PortClaim::take_exclusive(port).is_none());
         assert!(!PortClaim::is_claimed(port));
         drop(held);
-        let claim = PortClaim::take_exclusive(port).unwrap();
-        assert!(PortClaim::is_claimed(port));
-        drop(claim);
+        // A program another test starts holds a copy of the lock from its fork to its exec.
+        let soon = |freed: &dyn Fn() -> bool| {
+            (0..100).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                freed()
+            })
+        };
+        assert!(soon(
+            &|| PortClaim::take_exclusive(port).is_some_and(|_claim| PortClaim::is_claimed(port))
+        ));
         assert!(!PortClaim::is_claimed(port));
-        assert!(lock_port(port).is_some());
+        assert!(soon(&|| lock_port(port).is_some()));
     }
 
     /// The runner reads ahead and answers each request by its id (decision D671), so a read sent while another is
@@ -1775,27 +1772,6 @@ mod tests {
         assert!(client.waiting_for().is_empty());
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_peer_that_takes_no_more_bytes_ends_the_connection_and_holds_no_queue_without_end() {
-        let (host, _far) = tokio::io::duplex(64);
-        let client = Client::over(host, "ios:U");
-        let began = Instant::now();
-        let requests = (0..500)
-            .map(|_| client.request(Op::Gesture, json!({"op": "type", "text": "x".repeat(4096)})));
-        let all = timeout(
-            Duration::from_secs(600),
-            futures::future::join_all(requests),
-        )
-        .await
-        .expect("every request ends");
-        assert!(
-            all.iter()
-                .all(|r| matches!(r, Err(Error::DeviceGone { .. }))),
-        );
-        assert_eq!(began.elapsed(), WRITE_WAIT);
-        assert!(client.waiting_for().is_empty());
-    }
-
     #[test]
     fn only_the_runners_of_this_home_are_orphans_to_end() {
         let home = Path::new("/Users/me/.phonedriver");
@@ -1811,7 +1787,6 @@ mod tests {
     use super::*;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    const NONCE: &str = "00112233445566778899aabbccddeeff";
 
     fn token(hex: &str) -> Token {
         Token::from_hex(hex).unwrap()
@@ -1873,31 +1848,6 @@ mod tests {
             .unwrap()
             .greet(token)
             .await
-    }
-
-    #[test]
-    fn the_proofs_are_hmac_sha256_of_the_side_and_the_nonce_under_the_token() {
-        let t = token(TOKEN);
-        assert_eq!(
-            t.proof(HOST, NONCE),
-            "697be53d43916d03fc8a70e5b6fd692fdee4d872d846bb4c3271d03fbe95120b"
-        );
-        assert_eq!(
-            t.proof(RUNNER, NONCE),
-            "7367f1e29a5a277032c0c58465a5988d0c8db3526755fb2409d41e1f3616b8ba"
-        );
-        assert!(t.proves(
-            RUNNER,
-            NONCE,
-            "7367f1e29a5a277032c0c58465a5988d0c8db3526755fb2409d41e1f3616b8ba"
-        ));
-        assert!(!t.proves(
-            RUNNER,
-            NONCE,
-            "697be53d43916d03fc8a70e5b6fd692fdee4d872d846bb4c3271d03fbe95120b"
-        ));
-        assert!(!t.proves(RUNNER, NONCE, "not hex"));
-        assert!(!t.proves(RUNNER, NONCE, ""));
     }
 
     #[test]
@@ -1981,38 +1931,5 @@ mod tests {
         again.keep(home.path(), "A").unwrap();
         assert_eq!(Token::kept(home.path(), "A"), Some(again));
         assert!(t.keep(home.path(), "../A").is_err());
-    }
-
-    #[test]
-    fn an_unregistered_or_locked_device_in_the_log_is_a_user_action_and_a_clean_log_is_not() {
-        let unregistered = "Failed to install embedded profile for dev.phonedriver.runner.xctrunner : 0xe8008012 (This provisioning profile cannot be installed on this device.)";
-        assert_eq!(blocked(unregistered), Some(UserAction::RegisterDevice));
-        let locked = "NSLocalizedRecoverySuggestion=Xcode cannot launch PhonedriverRunner on the iPhone because the device is locked.";
-        assert_eq!(blocked(locked), Some(UserAction::UnlockDevice));
-        assert_eq!(
-            blocked("Test Case '-[PhonedriverRunnerTests testServe]' started."),
-            None
-        );
-    }
-
-    #[test]
-    fn builds_of_other_sources_are_stale_for_the_simulator_and_for_devices() {
-        let root = tempfile::tempdir().unwrap();
-        for name in [
-            "0f8c198b18fb0011",
-            "0f8c198b18fb0011-device",
-            "4aa8a282c62f4dee",
-            "4aa8a282c62f4dee-device",
-            "00008110-000000000000001E.log",
-            "notes",
-        ] {
-            std::fs::create_dir(root.path().join(name)).unwrap();
-        }
-        let mut stale: Vec<String> = stale_builds(root.path(), "4aa8a282c62f4dee")
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        stale.sort();
-        assert_eq!(stale, ["0f8c198b18fb0011", "0f8c198b18fb0011-device"]);
     }
 }

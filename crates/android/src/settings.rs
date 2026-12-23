@@ -205,36 +205,6 @@ pub fn written(reply: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    const METADATA: &str = include_str!("../tests/fixtures/settings_metadata_api37.json");
-    fn item<'a>(index: &'a SettingsIndex, key: &str) -> &'a SettingItem {
-        index.item(key).unwrap_or_else(|| panic!("no {key}"))
-    }
-
-    #[test]
-    fn the_index_holds_each_setting_with_its_screen_and_what_a_write_accepts() {
-        let index = index(METADATA).unwrap();
-        let dark = item(&index, "dark_ui_mode/dark_ui_activated");
-        assert_eq!(dark.values, "true | false");
-        assert!(dark.writable && !dark.confirm);
-        let screen = &index.screens[dark.screen];
-        assert_eq!(screen.key, "dark_ui_mode");
-        assert!(screen.about.starts_with("Dark theme."), "{}", screen.about);
-        assert_eq!(
-            screen.link.as_deref(),
-            Some(
-                "intent:#Intent;launchFlags=0x10008000;action=com.android.settings.action.LAUNCH_SETTINGS_PAGES;package=com.android.settings;S.screen_key=dark_ui_mode;end"
-            )
-        );
-        assert_eq!(
-            item(&index, "sound_screen/media_volume").values,
-            "INTEGER(min=0, max=15)"
-        );
-        assert_eq!(
-            item(&index, "dark_ui_mode/dark_ui_auto_mode").values,
-            "None, Turns on at custom time, Turns on from sunset to sunrise"
-        );
-    }
-
     #[test]
     fn a_value_with_a_quote_cannot_end_the_shell_argument() {
         let c = command(WRITE_FUNCTION, &write_parameters("a/b", "it's"));

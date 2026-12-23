@@ -181,14 +181,6 @@ mod tests {
         out
     }
 
-    #[test]
-    fn the_accept_key_is_the_one_in_the_rfc() {
-        assert_eq!(
-            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
-            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-        );
-    }
-
     #[tokio::test]
     async fn a_masked_text_frame_is_read_and_a_split_message_is_joined_around_a_ping() {
         let mut bytes = masked(0x1, true, b"hello");

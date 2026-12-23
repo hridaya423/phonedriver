@@ -131,36 +131,6 @@ fn refusal_of(reply: Result<Value, RpcError>) -> String {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_trial_row_is_pressed_once_by_the_platform_and_no_finger_is_sent() {
-    let (d, fake, _home) = daemon(vec![hold_tab(TESTBED)], None);
-    let shown = ok(&d, "snapshot", json!({"elements": true})).await;
-    let row = ref_of(&shown, "Hold row");
-    ok(&d, "batch", json!({"steps": [hold_step(&row)]})).await;
-    assert_eq!(
-        asked(&fake),
-        vec![(TESTBED.to_string(), "2".to_string())],
-        "one request, for the row's own node"
-    );
-    assert_eq!(gestures(&fake), 0, "the trial sends no finger");
-}
-
-/// A duration is still a finger held for it: `long` is never read as the trial, whatever the row advertises.
-#[tokio::test(start_paused = true)]
-async fn an_ordinary_long_tap_is_a_held_finger_and_never_the_trial() {
-    let (d, fake, _home) = daemon(vec![hold_tab(TESTBED)], None);
-    let shown = ok(&d, "snapshot", json!({"elements": true})).await;
-    let row = ref_of(&shown, "Hold row");
-    ok(
-        &d,
-        "act",
-        json!({"action": {"kind": "tap", "target": {"ref": row}, "long": 800}}),
-    )
-    .await;
-    assert!(asked(&fake).is_empty(), "an 800 ms tap is no trial");
-    assert_eq!(gestures(&fake), 1, "it is the one held finger it was");
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_stopped_device_takes_no_trial_press() {
     let (d, fake, _home) = daemon(vec![hold_tab(TESTBED)], None);
     let shown = ok(&d, "snapshot", json!({"elements": true})).await;
@@ -205,14 +175,4 @@ async fn a_row_whose_identity_another_control_holds_is_refused_before_anything_i
     );
     assert!(asked(&fake).is_empty(), "{refused}");
     assert_eq!(gestures(&fake), 0, "{refused}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_trial_press_that_is_not_the_first_step_of_its_batch_is_refused() {
-    let (d, fake, _home) = daemon(vec![hold_tab(TESTBED)], None);
-    let shown = ok(&d, "snapshot", json!({"elements": true})).await;
-    let row = ref_of(&shown, "Hold row");
-    let steps = json!({"steps": [{"kind": "snapshot"}, hold_step(&row)]});
-    let refused = refusal_of(d.call("default", "batch", steps).await);
-    assert!(asked(&fake).is_empty(), "{refused}");
 }

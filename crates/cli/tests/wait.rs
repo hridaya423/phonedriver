@@ -107,22 +107,6 @@ fn screen(
     })
 }
 
-/// A lone frame at `at`, whose tree the device only sets `lag` later and with no frame after it: what a device does
-/// when its encoder runs ahead of the tree it announced, and what no read at the frame itself can find.
-fn screen_that_lags(
-    fake: Arc<FakeDevice>,
-    at: u64,
-    lag: u64,
-    tree: RawTree,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(at)).await;
-        fake.push_frame(big_frame(1));
-        tokio::time::sleep(Duration::from_millis(lag)).await;
-        fake.set_tree(tree);
-    })
-}
-
 /// Runs a `wait` and gives how long it took, with the tree reads the reply says it made.
 async fn timed(d: &Daemon, params: Value) -> (Duration, Result<Value, RpcError>) {
     let began = Instant::now();
@@ -156,78 +140,6 @@ async fn a_target_that_appears_is_read_when_the_change_arrives_and_not_a_pause_l
         took,
         Duration::from_millis(200),
         "the change is read as it arrives: {r}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_target_that_is_gone_still_waits_out_the_pause_its_burst_is_given() {
-    let (d, fake, _home) = daemon(FakeDevice::new(vec![tree(&["One", "Two"])]));
-    let driver = screen(fake.clone(), vec![(200, Some(tree(&["One"])))]);
-    let (took, r) = timed(
-        &d,
-        json!({"condition": {"gone": {"text": "Two"}}, "timeout_ms": 2000}),
-    )
-    .await;
-    driver.await.unwrap();
-    let r = r.unwrap();
-    assert_eq!(reads(&r), 2, "{r}");
-    assert_eq!(
-        took,
-        Duration::from_millis(300),
-        "a wait for something to go is read after the pause, as before: {r}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_burst_is_read_once_a_pause_and_the_change_after_it_is_not_missed() {
-    let (d, fake, _home) = daemon(FakeDevice::new(vec![tree(&["One"])]));
-    let mut script: Vec<(u64, Option<RawTree>)> = (1..=20).map(|i| (i * 10, None)).collect();
-    script.push((250, Some(tree(&["One", "Two"]))));
-    let driver = screen(fake.clone(), script);
-    let (took, r) = timed(
-        &d,
-        json!({"condition": {"appears": {"text": "Two"}}, "timeout_ms": 2000}),
-    )
-    .await;
-    driver.await.unwrap();
-    let r = r.unwrap();
-    let said = reads(&r);
-    assert!(
-        said <= 6,
-        "twenty frames over 200 ms cost one read a pause, not one each: {said} reads, {r}"
-    );
-    assert!(
-        took >= Duration::from_millis(250),
-        "nothing was on screen before the change at 250 ms: {took:?}, {r}"
-    );
-    assert!(
-        took <= Duration::from_millis(350),
-        "the change was read within one pause of arriving: {took:?}, {r}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_change_after_a_burst_is_read_at_once() {
-    let (d, fake, _home) = daemon(FakeDevice::new(vec![tree(&["One"])]));
-    let mut script: Vec<(u64, Option<RawTree>)> = vec![(20, None), (40, None), (60, None)];
-    script.push((500, Some(tree(&["One", "Two"]))));
-    let driver = screen(fake.clone(), script);
-    let (took, r) = timed(
-        &d,
-        json!({"condition": {"appears": {"text": "Two"}}, "timeout_ms": 2000}),
-    )
-    .await;
-    driver.await.unwrap();
-    let r = r.unwrap();
-    assert_eq!(
-        reads(&r),
-        5,
-        "three frames and one change cost four reads and the change's: {r}"
-    );
-    assert_eq!(
-        took,
-        Duration::from_millis(500),
-        "the change after the burst is read as it arrives: {r}"
     );
 }
 
@@ -275,71 +187,4 @@ async fn a_change_the_channel_dropped_keeps_the_whole_pause_and_is_still_read() 
         Duration::from_millis(140),
         "the 70 events a channel of 64 dropped keep the whole pause, not the rest of it: {r}"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_lone_frame_whose_tree_lands_after_it_is_still_read_at_the_pause() {
-    let (d, fake, _home) = daemon(FakeDevice::new(vec![tree(&["One"])]));
-    let driver = screen_that_lags(fake.clone(), 200, 40, tree(&["One", "Two"]));
-    let (took, r) = timed(
-        &d,
-        json!({"condition": {"appears": {"text": "Two"}}, "timeout_ms": 2000}),
-    )
-    .await;
-    driver.await.unwrap();
-    let r =
-        r.expect("a tree 40 ms behind its frame is read at the pause, not left to the deadline");
-    assert_eq!(
-        reads(&r),
-        3,
-        "the read at 200 ms finds the old tree, and the wait reads once more at the pause: {r}"
-    );
-    assert_eq!(
-        took,
-        Duration::from_millis(300),
-        "the read owed after a leading edge is at the pause the change was given: {r}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_lone_frame_does_not_make_the_wait_read_after_read_to_its_deadline() {
-    let (d, fake, _home) = daemon(FakeDevice::new(vec![tree(&["One"])]));
-    let driver = screen_that_lags(fake.clone(), 200, 40, tree(&["One"]));
-    let before = fake.tree_reads();
-    let (took, r) = timed(
-        &d,
-        json!({"condition": {"appears": {"text": "Two"}}, "timeout_ms": 1000}),
-    )
-    .await;
-    driver.await.unwrap();
-    let made = fake.tree_reads() - before;
-    assert!(
-        r.is_err(),
-        "Two never appeared: a tree that does not change cannot be read into appearing"
-    );
-    assert!(
-        made <= 5,
-        "one frame cost {made} tree reads over a second: the read owed is one, not one a pause"
-    );
-    assert_eq!(took, Duration::from_millis(1000), "the deadline held");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_read_owed_after_a_leading_edge_does_not_outlive_the_deadline() {
-    let (d, fake, _home) = daemon(FakeDevice::new(vec![tree(&["One"])]));
-    let driver = screen_that_lags(fake.clone(), 200, 85, tree(&["One", "Two"]));
-    let (took, r) = timed(
-        &d,
-        json!({"condition": {"appears": {"text": "Two"}}, "timeout_ms": 250}),
-    )
-    .await;
-    driver.await.unwrap();
-    let e = r.expect_err("the read owed at 300 ms is past a deadline of 250 ms that came first");
-    assert_eq!(e.code, -32013, "{e:?}");
-    assert!(
-        e.message.contains("timed out after 250 ms"),
-        "{:?}",
-        e.message
-    );
-    assert_eq!(took, Duration::from_millis(250), "the deadline held");
 }

@@ -6,6 +6,9 @@ emulator-ports = { max-threads = 1 }
 fail-fast = false
 failure-output = "immediate-final"
 test-threads = 48
+# Every run prints which tests took longer than this and lists them again at its end, so a new wait is seen.
+slow-timeout = "20s"
+final-status-level = "slow"
 
 [[profile.ci.overrides]]
 filter = 'package(phonedriver-video)'

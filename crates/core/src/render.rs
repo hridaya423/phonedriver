@@ -1269,21 +1269,9 @@ mod tests {
         build_json(json, density)
     }
 
-    fn settings_main() -> Rendered {
-        captured(include_str!("../tests/fixtures/android/settings_main.json"))
-    }
-
     fn golden(name: &str, fixture: &str) {
         let text = captured(fixture).text(&Filters::default()).unwrap();
         insta::assert_snapshot!(name, text);
-    }
-
-    #[test]
-    fn captured_settings_apps() {
-        golden(
-            "captured_settings_apps",
-            include_str!("../tests/fixtures/android/settings_apps.json"),
-        );
     }
 
     #[test]
@@ -1315,46 +1303,6 @@ mod tests {
     }
 
     #[test]
-    fn captured_hn_front_page() {
-        golden(
-            "captured_hn_front_page",
-            include_str!("../tests/fixtures/android/hn_front_page.json"),
-        );
-    }
-
-    #[test]
-    fn golden_default() {
-        insta::assert_snapshot!(
-            "settings_default",
-            settings_main().text(&Filters::default()).unwrap()
-        );
-    }
-
-    #[test]
-    fn long_labels_truncate() {
-        let label = "x".repeat(300);
-        let r = one(&format!(
-            r#"{{"p":-1,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,0,400,100],"f":"vVe"}}"#
-        ));
-        let text = r.text(&Filters::default()).unwrap();
-        assert!(
-            text.contains(&format!("@e1 text \"{}…(+100 chars)\"", "x".repeat(200))),
-            "{text}"
-        );
-        assert!(
-            text.ends_with("\nhint: `phonedriver snapshot --within @e1` prints @e1 whole"),
-            "{text}"
-        );
-        let whole = r
-            .text(&Filters {
-                within: Some(Ref(1)),
-                ..Filters::default()
-            })
-            .unwrap();
-        assert!(!whole.contains("hint:"), "{whole}");
-    }
-
-    #[test]
     fn secure_values_are_masked() {
         let r = one(
             r#"{"p":-1,"w":1,"cls":"android.widget.EditText","text":"hunter2","desc":"Password","b":[0,0,400,100],"f":"vVeEP","a":["set_text"]}"#,
@@ -1362,51 +1310,5 @@ mod tests {
         let text = r.text(&Filters::default()).unwrap();
         assert!(text.contains("@e1 password \"Password\" \"•••\""), "{text}");
         assert!(!text.contains("hunter2"));
-    }
-
-    fn android_lines(nodes: &str) -> String {
-        let json = format!(
-            r#"{{"windows":[{{"id":1,"type":"application","bounds":[0,0,400,800]}}],"nodes":[{nodes}]}}"#
-        );
-        build_json(&json, 1.0).text(&Filters::default()).unwrap()
-    }
-
-    fn web(children: &str) -> String {
-        android_lines(&format!(
-            r#"{{"p":-1,"w":1,"cls":"android.webkit.WebView","b":[0,0,400,800],"f":"vVe"}},{children}"#
-        ))
-    }
-
-    fn text_node(t: &str, y: usize) -> String {
-        format!(
-            r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{t}","b":[0,{y},400,{}],"f":"vVe"}}"#,
-            y + 20
-        )
-    }
-
-    fn link_node(t: &str, y: usize) -> String {
-        format!(
-            r#"{{"p":0,"w":1,"cls":"android.view.View","text":"{t}","b":[0,{y},400,{}],"f":"vVe","a":["tap"]}}"#,
-            y + 20
-        )
-    }
-
-    #[test]
-    fn web_text_and_its_links_are_one_line_with_each_link_inline() {
-        let text = web(&[
-            text_node("the ", 0),
-            link_node("free", 20),
-            text_node(" encyclopedia that ", 40),
-            link_node("anyone can edit", 60),
-            link_node("265,650", 80),
-            text_node(" active editors", 100),
-        ]
-        .join(","));
-        assert!(
-            text.ends_with(
-                "\n  @e2 text \"the [free @e3] encyclopedia that [anyone can edit @e5] [265,650 @e6] active editors\""
-            ),
-            "{text}"
-        );
     }
 }

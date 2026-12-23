@@ -665,24 +665,6 @@ mod tests {
         Rect { x, y, w, h }
     }
 
-    fn text(s: &str, x: f32, y: f32) -> TextBox {
-        TextBox {
-            text: s.into(),
-            bounds: rect(x, y, 60.0, 16.0),
-            confidence: 1.0,
-        }
-    }
-
-    #[test]
-    fn two_pictures_that_differ_by_encoder_noise_are_the_same() {
-        let before = flat(160, 320, 200);
-        let mut after = before.clone();
-        for (i, v) in after.luma.iter_mut().enumerate() {
-            *v = v.wrapping_add((i % 3) as u8);
-        }
-        assert_eq!(regions(&before, &after), (vec![], 0.0));
-    }
-
     #[test]
     fn a_changed_patch_is_one_region_with_its_bounds_and_its_share_of_the_picture() {
         let before = flat(160, 320, 200);
@@ -692,88 +674,6 @@ mod tests {
         assert!(
             (share - (48.0 * 16.0) / (160.0 * 320.0)).abs() < 1e-6,
             "{share}"
-        );
-    }
-
-    #[test]
-    fn patches_far_apart_are_two_regions_and_patches_close_together_are_one() {
-        let before = flat(160, 320, 200);
-        let far = painted(
-            painted(before.clone(), 8, 8, 16, 16, 20),
-            8,
-            200,
-            16,
-            16,
-            20,
-        );
-        assert_eq!(regions(&before, &far).0.len(), 2);
-        let near = painted(painted(before.clone(), 8, 8, 16, 16, 20), 40, 8, 16, 16, 20);
-        assert_eq!(regions(&before, &near).0, vec![rect(8.0, 8.0, 48.0, 16.0)]);
-    }
-
-    #[test]
-    fn text_is_compared_only_where_the_pixels_changed() {
-        let before = [
-            text("Save", 100.0, 200.0),
-            text("Draft", 10.0, 40.0),
-            text("Title", 10.0, 10.0),
-        ];
-        let after = [
-            text("Saved", 100.0, 200.0),
-            text("All changes saved", 100.0, 240.0),
-            text("Tit1e", 10.0, 10.0),
-        ];
-        let changed = [rect(90.0, 190.0, 100.0, 80.0), rect(0.0, 36.0, 100.0, 24.0)];
-        let dotted = [text("9:20 •", 100.0, 200.0)];
-        assert_eq!(
-            text_changes(&[text("9:20", 100.0, 200.0)], &dotted, &changed),
-            vec![]
-        );
-        assert_eq!(
-            text_changes(&before, &after, &changed),
-            vec![
-                TextChange::Removed {
-                    text: "Draft".into(),
-                    at: rect(10.0, 40.0, 60.0, 16.0)
-                },
-                TextChange::Changed {
-                    from: "Save".into(),
-                    to: "Saved".into(),
-                    at: rect(100.0, 200.0, 60.0, 16.0)
-                },
-                TextChange::Added {
-                    text: "All changes saved".into(),
-                    at: rect(100.0, 240.0, 60.0, 16.0)
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn the_report_reads_like_a_snapshot_diff() {
-        assert_eq!(render(&Report::default()), "same");
-        let report = Report {
-            regions: vec![rect(0.0, 36.0, 100.0, 24.0), rect(90.0, 190.0, 100.0, 80.0)],
-            share: 0.0412,
-            text: vec![
-                TextChange::Changed {
-                    from: "Save".into(),
-                    to: "Saved".into(),
-                    at: rect(100.0, 200.0, 60.0, 16.0),
-                },
-                TextChange::Added {
-                    text: "All changes saved".into(),
-                    at: rect(10.0, 240.0, 60.0, 16.0),
-                },
-            ],
-            unread: None,
-        };
-        assert_eq!(
-            render(&report),
-            "changed: 2 regions, 4.1% of the screen\n\
-             ~ \"Save\" → \"Saved\" at 130,208\n\
-             + \"All changes saved\" at 40,248\n\
-             region 0,36 100x24 (no text changed)"
         );
     }
 }

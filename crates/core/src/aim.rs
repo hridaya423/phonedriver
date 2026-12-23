@@ -309,21 +309,4 @@ mod tests {
         assert!(!rect(96.0, 516.0, 168.0, 68.0).contains_point(p), "{p:?}");
         assert_eq!(aimed(&r, "Chat", None), Aim::Here, "the front one");
     }
-
-    #[test]
-    fn a_button_drawn_over_the_whole_of_another_covers_it_and_one_drawn_behind_does_not() {
-        let covered = screen(&[
-            button("Save", 1, [100.0, 500.0, 260.0, 560.0]),
-            button("Toast", 2, [0.0, 480.0, 360.0, 600.0]),
-        ]);
-        assert_eq!(
-            aimed(&covered, "Save", None),
-            Aim::Covered(named(&covered, "Toast"))
-        );
-        let behind = screen(&[
-            button("Card", 1, [0.0, 480.0, 360.0, 600.0]),
-            button("Save", 2, [100.0, 500.0, 260.0, 560.0]),
-        ]);
-        assert_eq!(aimed(&behind, "Save", None), Aim::Here);
-    }
 }

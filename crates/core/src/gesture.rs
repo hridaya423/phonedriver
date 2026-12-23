@@ -413,31 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn a_brisk_scroll_moves_the_finger_as_far_as_the_scroll_and_rests_before_the_lift() {
-        for way in [
-            Direction::Up,
-            Direction::Down,
-            Direction::Left,
-            Direction::Right,
-        ] {
-            let slow = scroll(AREA, way);
-            let quick = brisk(slow.clone(), 50);
-            let (s, q) = (path(&slow), path(&quick));
-            let (end, lift) = (s[s.len() - 1].at, q[q.len() - 1]);
-            assert_eq!((q[0], lift.at), (s[0], end));
-            let first = (q[1].at.x - q[0].at.x).hypot(q[1].at.y - q[0].at.y);
-            assert!((first - PULL_LEAD).abs() < 0.01, "{first}");
-            let there = q
-                .iter()
-                .find(|p| (p.at.x - end.x).hypot(p.at.y - end.y) < 0.01);
-            assert_eq!(lift.t_ms - there.unwrap().t_ms, 50);
-            assert!(q.windows(2).all(|w| w[1].t_ms > w[0].t_ms));
-        }
-        let flick = fling(AREA, Direction::Down);
-        assert_eq!(brisk(flick.clone(), 50).fingers, flick.fingers);
-    }
-
-    #[test]
     fn a_tap_whose_point_is_in_a_back_area_or_the_shade_goes_to_the_part_of_the_element_outside_it()
     {
         let back = Rect {

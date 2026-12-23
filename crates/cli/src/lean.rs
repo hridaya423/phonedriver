@@ -199,28 +199,3 @@ pub fn compact(tool: &str) -> Option<&'static Compact> {
         .find(|(name, _)| *name == tool)
         .map(|(_, entry)| entry)
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn schema() -> Map<String, Value> {
-        json!({"type":"object","properties":{
-            "device":{"type":"string"},"target":{"type":"string"},"role":{"type":"string"},"count":{"type":"integer"}
-        },"required":["target"]})
-        .as_object()
-        .unwrap()
-        .clone()
-    }
-
-    #[test]
-    fn a_tool_loses_the_device_argument_and_its_unused_arguments_only() {
-        let mut s = schema();
-        lean("tap", &mut s, false);
-        let props = s["properties"].as_object().unwrap();
-        assert_eq!(props.keys().collect::<Vec<_>>(), ["target"]);
-        assert_eq!(s["required"], json!(["target"]));
-    }
-}

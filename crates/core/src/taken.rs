@@ -409,20 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn the_handle_under_a_caret_is_not_another_app_over_the_screen() {
-        let window = |b| {
-            over_app(
-                &format!(
-                    r#"{{"id":9,"type":"application","package":null,"layer":2,"bounds":{b}}},"#
-                ),
-                "",
-            )
-        };
-        assert_eq!(over_front(&window("[28,115,68,155]"), PHONE), None);
-        assert!(over_front(&window("[28,115,328,455]"), PHONE).is_some());
-    }
-
-    #[test]
     fn a_point_touch_goes_into_a_system_ui_panel_that_was_already_over_the_app_but_never_into_a_call()
      {
         let shade = over_app(

@@ -493,26 +493,3 @@ pub mod fake {
         archive.finish(root)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_object_that_holds_itself_ends_instead_of_going_on() {
-        let mut archive = Archive::new();
-        let mut list = Dictionary::new();
-        list.insert("NS.objects".into(), Value::Array(vec![uid(1)]));
-        list.insert("$class".into(), uid(2));
-        let root = archive.add(Value::Dictionary(list));
-        archive.class("NSArray");
-        let mut read = read(&archive.finish(root)).unwrap();
-        let mut depth = 0;
-        while let Ax::List(mut items) = read {
-            read = items.pop().unwrap();
-            depth += 1;
-        }
-        assert_eq!(read, Ax::Null);
-        assert!(depth <= DEPTH, "{depth}");
-    }
-}

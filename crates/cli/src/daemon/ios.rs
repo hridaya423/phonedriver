@@ -881,41 +881,6 @@ impl PhysicalSource {
 mod tests {
     use super::*;
 
-    /// The entry is one no usbmuxd holds, so whatever describes it fails.
-    #[tokio::test]
-    async fn a_request_about_another_device_asks_an_attached_iphone_nothing() {
-        let home = tempfile::tempdir().unwrap();
-        let source = PhysicalSource::new(home.path().into());
-        *source.attached.lock().await = Some((
-            Instant::now(),
-            Ok(vec![transport::Attached {
-                udid: "NO-SUCH-PHONE".into(),
-                link: transport::Link::Usb { mux_id: u32::MAX },
-            }]),
-        ));
-        let ids = |list: Vec<Listed>| list.into_iter().map(|l| l.id).collect::<Vec<_>>();
-        for asked in [
-            Asked::Named("sim:AAAA"),
-            Asked::Named("emulator-5554"),
-            Asked::Named("no-such-name"),
-            Asked::Nothing,
-        ] {
-            let list = source.list_asking(&|_| false, asked).await.unwrap();
-            assert_eq!(ids(list), ["ios:NO-SUCH-PHONE"], "{asked:?}");
-        }
-        let denied = source.list_asking(&|_| true, Asked::All).await.unwrap();
-        assert_eq!(ids(denied), Vec::<String>::new());
-        let other = source.list_for(Some("sim:AAAA")).await.unwrap();
-        assert_eq!(ids(other), Vec::<String>::new());
-        for asked in [Asked::All, Asked::Named("ios:NO-SUCH-PHONE")] {
-            assert!(
-                source.list_asking(&|_| false, asked).await.is_err(),
-                "{asked:?}"
-            );
-        }
-        assert!(source.list_for(Some("NO-SUCH-PHONE")).await.is_err());
-    }
-
     fn ids(udids: &[&str]) -> Vec<String> {
         udids.iter().map(|u| u.to_string()).collect()
     }

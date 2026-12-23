@@ -65,7 +65,7 @@ fn shop() -> AppId {
     AppId("com.example.shop".into())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_apps_data_is_saved_and_put_back_and_the_app_starts_on_its_first_screen() {
     let (d, fake, _home) = setup("fake:1");
     fake.set_app_data(b"signed-in");
@@ -115,7 +115,7 @@ async fn an_apps_data_is_saved_and_put_back_and_the_app_starts_on_its_first_scre
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_rewind_is_refused_while_another_session_holds_the_device_and_the_next_snapshot_is_the_new_screen()
  {
     let (d, fake, _home) = setup("fake:1");

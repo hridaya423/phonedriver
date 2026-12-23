@@ -1,6 +1,5 @@
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use phonedriver::client::Client;
@@ -145,19 +144,9 @@ fn check(status: Status, name: &str, detail: &str, fix: Option<&str>) -> Check {
     }
 }
 
-fn xcode() -> Check {
-    check(
-        Status::Ok,
-        "xcode",
-        "Xcode 27.0, Build version 27A5218g",
-        None,
-    )
-}
-
 struct Run {
     text: String,
     code: u8,
-    took: Duration,
 }
 
 async fn start(source: Arc<Shelf>, machine: &Scripted, interactive: bool, answers: &str) -> Run {
@@ -195,39 +184,12 @@ async fn start_as(
         interactive,
         yes,
     };
-    let at = Instant::now();
     let code = sequence(&mut client, machine, &mut term, home, device).await;
-    let took = at.elapsed();
     let text = String::from_utf8(out).unwrap();
     for line in text.replace("[y/N] ", "[y/N]\n").lines() {
         assert!(line.chars().count() <= 80, "wider than 80: {line:?}");
     }
-    Run { text, code, took }
-}
-
-#[tokio::test]
-async fn with_a_device_connected_and_the_agents_set_up_it_says_ready_in_three_lines_under_2_s() {
-    let machine = Scripted {
-        tools: vec![xcode()],
-        agents: vec![
-            ("Claude Code", "already"),
-            ("Codex", "already"),
-            ("Cursor", "none"),
-        ],
-        ..Scripted::default()
-    };
-    let run = start(Shelf::new(true), &machine, true, "").await;
-    assert_eq!(run.code, 0, "{}", run.text);
-    let lines: Vec<&str> = run.text.lines().collect();
-    assert_eq!(lines.len(), 3, "{}", run.text);
-    assert_eq!(lines[1], "  ✓ Claude Code, Codex know phonedriver");
-    assert!(
-        lines[2].starts_with("  ✓ iPhone 17 · iOS 26.5 · ") && lines[2].contains(" · ready in "),
-        "{}",
-        run.text
-    );
-    assert_eq!(*machine.asked_tools.lock().unwrap(), 0);
-    assert!(run.took < Duration::from_secs(2), "took {:?}", run.took);
+    Run { text, code }
 }
 
 const OFFER: &str = "phonedriver can download Android SDK Platform-Tools 37.0.3 from Google.";

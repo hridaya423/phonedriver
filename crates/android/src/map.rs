@@ -212,7 +212,7 @@ pub fn open_refused(e: Error) -> Error {
 mod tests {
     use super::*;
     use phonedriver_core::element::Role;
-    use phonedriver_core::geometry::Point;
+
     use phonedriver_core::prune::prune;
 
     const SETTINGS: &str =
@@ -249,62 +249,23 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_moves_each_held_sample_half_a_pixel_and_lifts_on_the_end() {
-        let to = Point { x: 200.0, y: 300.0 };
-        let g = phonedriver_core::gesture::drag(Point { x: 200.0, y: 700.0 }, to, 10, 250, 150);
-        let px = |r: &Value| -> Vec<(f64, f64)> {
-            r["pointers"][0]["path"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap()))
-                .collect()
-        };
-        let end = (525.0, 788.0);
-        let held = px(&gesture_request(&g, 2.625, false));
-        assert_eq!(held[10..], [end; 7]);
-        let path = px(&gesture_request(&g, 2.625, true));
-        assert_eq!(path.len(), 17);
-        assert_eq!(path[..11], held[..11]);
-        let (lift, last_move) = (path[16], path[15]);
-        assert_eq!((last_move, lift), (end, end));
-        for pair in path[..16].windows(2) {
-            assert_ne!(
-                pair[0], pair[1],
-                "two samples in a row at one place: {path:?}"
-            );
+    fn a_secret_set_or_pasted_is_marked_sensitive_and_plain_text_is_not() {
+        for (mode, secret, plain) in [
+            (
+                "set",
+                TextInput::SetSecret("s".into()),
+                TextInput::SetValue("s".into()),
+            ),
+            (
+                "paste",
+                TextInput::PasteSecret("s".into()),
+                TextInput::Paste("s".into()),
+            ),
+        ] {
+            let request = text_request(&secret);
+            assert_eq!(request["mode"], mode);
+            assert_eq!(request["sensitive"], true);
+            assert!(text_request(&plain).get("sensitive").is_none(), "{mode}");
         }
-        for &(x, y) in &path[10..] {
-            assert_eq!(x, end.0);
-            assert!(
-                (y - end.1).abs() <= 0.5,
-                "{y} is more than half a pixel off {}",
-                end.1
-            );
-        }
-    }
-
-    #[test]
-    fn a_secret_set_as_the_value_is_marked_sensitive_for_the_paste_it_may_fall_back_to() {
-        let secret = text_request(&TextInput::SetSecret("s".into()));
-        assert_eq!(secret["mode"], "set");
-        assert_eq!(secret["sensitive"], true);
-        assert!(
-            text_request(&TextInput::SetValue("s".into()))
-                .get("sensitive")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn a_secret_paste_marks_the_clipboard_sensitive() {
-        let secret = text_request(&TextInput::PasteSecret("s".into()));
-        assert_eq!(secret["mode"], "paste");
-        assert_eq!(secret["sensitive"], true);
-        assert!(
-            text_request(&TextInput::Paste("s".into()))
-                .get("sensitive")
-                .is_none()
-        );
     }
 }

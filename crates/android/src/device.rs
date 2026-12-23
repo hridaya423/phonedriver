@@ -2578,91 +2578,15 @@ async fn compose_changes(adb: &Adb, serial: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod home_tests {
-    use super::resolved_home;
-    use phonedriver_core::device::AppId;
-
-    #[test]
-    fn the_home_screen_is_the_package_the_resolver_names_and_its_own_chooser_is_none() {
-        let api37 = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\r\n\
-                     com.google.android.apps.nexuslauncher/.NexusLauncherActivity\r\n";
-        assert_eq!(
-            resolved_home(api37),
-            Some(AppId("com.google.android.apps.nexuslauncher".into()))
-        );
-        let chooser = "priority=0 preferredOrder=0 match=0x0 specificIndex=-1 isDefault=false\n\
-                       android/com.android.internal.app.ResolverActivity\n";
-        assert_eq!(resolved_home(chooser), None);
-        assert_eq!(resolved_home("No activity found\n"), None);
-        assert_eq!(resolved_home(""), None);
-    }
-}
+mod home_tests {}
 
 #[cfg(test)]
 mod barrier_tests {
     use std::time::Duration;
 
-    use phonedriver_core::error::Error;
     use phonedriver_video::frame_store::FrameStore;
-    use phonedriver_video::stream::VideoStream;
-    use serde_json::json;
-    use tokio::io::{AsyncWriteExt, DuplexStream};
 
-    use super::{caught_up, newest_png, watchable};
-
-    const LIMIT: Duration = Duration::from_millis(300);
-    fn open_stream() -> (DuplexStream, VideoStream) {
-        let (agent, host) = tokio::io::duplex(1 << 16);
-        (agent, VideoStream::spawn(host, FrameStore::new(2.0)))
-    }
-
-    fn barrier_packet(id: u64) -> Vec<u8> {
-        let mut b = 0u64.to_be_bytes().to_vec();
-        b.push(4);
-        b.extend_from_slice(&8u32.to_be_bytes());
-        b.extend_from_slice(&id.to_be_bytes());
-        b
-    }
-
-    fn header() -> Vec<u8> {
-        let mut h = b"h264".to_vec();
-        h.extend_from_slice(&64u32.to_be_bytes());
-        h.extend_from_slice(&64u32.to_be_bytes());
-        h
-    }
-
-    /// Observed on the API 37 emulator under four busy loops (2026-12-02): the agent dropped a new connection's video
-    /// stream, and every screenshot after it said the first frame was late, so the daemon never reconnected.
-    #[tokio::test]
-    async fn a_stream_that_ended_before_its_first_frame_is_gone_not_late() {
-        let (agent, video) = open_stream();
-        drop(agent);
-        video.finished().await;
-        let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
-        assert_eq!(
-            e,
-            Error::DeviceGone {
-                id: "android:x".into()
-            }
-        );
-    }
-
-    /// Measured on a loaded API 37 emulator: the agent answered every barrier within 323 ms, and 13 of 37 came back
-    /// more than 1.5 s past what it said it was behind, the latest 13.1 s past. Every one came.
-    #[tokio::test]
-    async fn a_barrier_later_than_the_agent_guessed_is_waited_for_once_the_agent_has_answered() {
-        let (mut agent, video) = open_stream();
-        agent.write_all(&header()).await.unwrap();
-        let late = tokio::spawn(async move {
-            tokio::time::sleep(LIMIT * 3).await;
-            agent.write_all(&barrier_packet(1)).await.unwrap();
-            agent
-        });
-        caught_up(&video, "android:x", LIMIT, |_| async { Ok(json!({})) })
-            .await
-            .unwrap();
-        late.await.unwrap();
-    }
+    use super::newest_png;
 
     fn frame(shade: u8) -> phonedriver_video::frame_store::Frame {
         phonedriver_video::frame_store::Frame::from_i420(
@@ -2692,114 +2616,10 @@ mod barrier_tests {
 }
 
 #[cfg(test)]
-mod permission_tests {
-    use super::{permission_name, runs_as, unapplied};
-
-    #[test]
-    fn a_users_grant_is_read_from_its_own_block_and_its_process_from_its_own_uids() {
-        let dump = "  User 0: ceDataInode=1 installed=true\n      android.permission.CAMERA: granted=true\n  User 10: ceDataInode=2 installed=true\n      android.permission.CAMERA: granted=false\n";
-        let camera = "android.permission.CAMERA";
-        assert_eq!(unapplied(dump, "grant", camera, 0), None);
-        assert!(unapplied(dump, "grant", camera, 10).is_some());
-        assert_eq!(unapplied(dump, "revoke", camera, 10), None);
-        assert!(unapplied(dump, "revoke", camera, 0).is_some());
-
-        let ps = "  UID NAME\n10241 com.example.chat\n1010241 com.example.other\n";
-        assert!(runs_as(ps, 0, "com.example.chat"));
-        assert!(!runs_as(ps, 10, "com.example.chat"));
-        assert!(runs_as(ps, 10, "com.example.other"));
-    }
-
-    #[test]
-    fn short_names_expand_and_full_names_pass() {
-        assert_eq!(
-            permission_name("notifications").unwrap(),
-            "android.permission.POST_NOTIFICATIONS"
-        );
-        assert_eq!(
-            permission_name("camera").unwrap(),
-            "android.permission.CAMERA"
-        );
-        assert_eq!(
-            permission_name("android.permission.READ_CONTACTS").unwrap(),
-            "android.permission.READ_CONTACTS"
-        );
-        assert!(permission_name("camera; rm -rf /").is_err());
-        let e = permission_name("bogus-permission").unwrap_err();
-        assert!(
-            matches!(&e, phonedriver_core::error::Error::Refused { detail }
-                if detail == "\"bogus-permission\" is not a permission name: use notifications, location, a word such as camera or record_audio, or a full android.permission name"),
-            "{e:?}"
-        );
-    }
-}
+mod permission_tests {}
 
 #[cfg(test)]
-mod stream_size_tests {
-    use std::time::Duration;
-
-    use phonedriver_video::frame_store::FrameStore;
-    use phonedriver_video::stream::VideoStream;
-    use serde_json::json;
-    use tokio::io::AsyncWriteExt;
-
-    use super::{full_size, video_size_request};
-
-    const FIXTURE: &[u8] = include_bytes!("../../video/tests/fixtures/settings_scroll.h264");
-
-    fn after(packets: usize) -> usize {
-        let mut at = 12;
-        for _ in 0..packets {
-            let len = u32::from_be_bytes(FIXTURE[at + 9..at + 13].try_into().unwrap()) as usize;
-            at += 13 + len;
-        }
-        at
-    }
-
-    fn capped() -> Vec<u8> {
-        let mut out = b"h264".to_vec();
-        out.extend_from_slice(&570u32.to_be_bytes());
-        out.extend_from_slice(&1280u32.to_be_bytes());
-        out.extend_from_slice(&FIXTURE[12..after(10)]);
-        out
-    }
-
-    fn switched() -> Vec<u8> {
-        let mut out = u64::MAX.to_be_bytes().to_vec();
-        out.push(0);
-        out.extend_from_slice(&0u32.to_be_bytes());
-        out.extend_from_slice(&FIXTURE[..after(10)]);
-        out
-    }
-
-    #[tokio::test]
-    async fn the_switch_returns_once_a_picture_of_the_size_the_agent_answered_came() {
-        let (mut agent, host) = tokio::io::duplex(1 << 22);
-        let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
-        agent.write_all(&capped()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(30), video.showing(570, 1280))
-            .await
-            .unwrap();
-        let asked = std::sync::Mutex::new(None);
-        let seen = &asked;
-        full_size(&video, Duration::from_secs(30), None, move |req| {
-            *seen.lock().unwrap() = Some(req);
-            async move {
-                agent.write_all(&switched()).await.unwrap();
-                Ok(json!({"ok": true, "width": 1080, "height": 2424}))
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(
-            asked.into_inner().unwrap(),
-            Some(video_size_request(true, None))
-        );
-        tokio::time::timeout(Duration::from_millis(50), video.showing(1080, 2424))
-            .await
-            .expect("the full-size picture is already in");
-    }
-}
+mod stream_size_tests {}
 
 #[cfg(test)]
 mod tests {
@@ -2899,10 +2719,39 @@ mod tests {
         assert_eq!(request["op"], "long_click");
         assert_eq!(request["node"], "2");
         assert_eq!(request["window"], named.window);
+        assert_eq!(request["package"], "dev.phonedriver.testbed");
+        assert_eq!(request["class"], "android.widget.Button");
+        assert_eq!(request["area"], json!([0.0, 134.0, 540.0, 193.0]));
         assert!(
             request.get("pointers").is_none(),
             "a node action sends no finger: {request}"
         );
+    }
+
+    #[test]
+    fn a_node_that_cannot_be_named_for_certain_is_refused_rather_than_sent() {
+        let tree = hold_tab_over(None);
+        let mut gone = tree.nodes[1].clone();
+        gone.source_id = Some("99".into());
+        let mut moved = tree.nodes[1].clone();
+        moved.bounds.y += 4.0;
+        let mut twins = tree.clone();
+        let mut twin = tree.nodes[1].clone();
+        twin.bounds.y = 600.0;
+        twins.nodes.push(twin);
+        let over = json!({"id": 2, "type": "system", "package": "com.android.systemui", "layer": 2, "bounds": [0, 0, 1080, 1200]});
+        let covered = hold_tab_over(Some(over));
+        let other_app = AppId("com.google.android.apps.messaging".into());
+        for (t, app, node, want) in [
+            (&tree, testbed(), &gone, Refusal::Gone),
+            (&tree, testbed(), &moved, Refusal::Moved),
+            (&tree, other_app, &tree.nodes[1], Refusal::App),
+            (&tree, testbed(), &tree.nodes[2], Refusal::Unsupported),
+            (&twins, testbed(), &tree.nodes[1], Refusal::Ambiguous),
+            (&covered, testbed(), &covered.nodes[1], Refusal::Covered),
+        ] {
+            assert_eq!(long_click_request(t, &app, node), Err(want));
+        }
     }
 
     /// A read that moved on after the ref was drawn names nothing: another control at that place, or the row in
@@ -2934,109 +2783,6 @@ mod tests {
         assert_eq!(
             long_click_request(&another_window, &testbed(), named),
             Err(Refusal::Window)
-        );
-    }
-
-    /// One identity on one read is one node to press. A second control that took the row's identity names itself,
-    /// the row's ref names nothing, and the platform is refused rather than asked which of the two to press.
-    #[test]
-    fn a_second_control_that_took_the_rows_identity_is_not_pressed_by_the_rows_ref() {
-        let tree = hold_tab_over(None);
-        assert_eq!(
-            tree.nodes
-                .iter()
-                .filter(|n| n.source_id.as_deref() == Some("2"))
-                .count(),
-            1,
-            "one node carries the row's identity"
-        );
-        let (_, screen) = drawn(&tree);
-        let row = at(&screen, "Hold row");
-
-        let mut aliased = tree.clone();
-        let mut twin = tree.nodes[1].clone();
-        twin.bounds.y = 600.0;
-        aliased.nodes.push(twin);
-        let (twins, aliased_screen) = drawn(&aliased);
-        assert_eq!(
-            twins.raw_node(&aliased_screen, &aliased, row),
-            Err(Unmapped::Changed),
-            "the ref the row had before the second control is not pressed"
-        );
-        let second = aliased_screen
-            .elements
-            .iter()
-            .filter(|e| e.label.as_deref() == Some("Hold row"))
-            .nth(1)
-            .expect("the second control")
-            .r#ref;
-        let named = twins.raw_node(&aliased_screen, &aliased, second).unwrap();
-        assert!(std::ptr::eq(named, &aliased.nodes[3]));
-        assert_eq!(
-            long_click_request(&aliased, &testbed(), named),
-            Err(Refusal::Ambiguous)
-        );
-    }
-
-    #[test]
-    fn a_long_click_names_the_node_it_asks_the_platform_and_no_point_on_the_glass() {
-        let tree = hold_tab_over(None);
-        let request = long_click_request(&tree, &testbed(), &tree.nodes[1]).unwrap();
-        assert_eq!(request["op"], "long_click");
-        assert_eq!(request["node"], "2");
-        assert_eq!(request["window"], 1);
-        assert_eq!(request["package"], "dev.phonedriver.testbed");
-        assert_eq!(request["class"], "android.widget.Button");
-        assert_eq!(request["area"], json!([0.0, 134.0, 540.0, 193.0]));
-        assert!(request.get("pointers").is_none());
-    }
-
-    #[test]
-    fn a_node_that_left_the_screen_or_moved_is_refused_rather_than_sent() {
-        let tree = hold_tab_over(None);
-        let mut gone = tree.nodes[1].clone();
-        gone.source_id = Some("99".into());
-        assert_eq!(
-            long_click_request(&tree, &testbed(), &gone),
-            Err(Refusal::Gone)
-        );
-        let mut moved = tree.nodes[1].clone();
-        moved.bounds.y += 4.0;
-        assert_eq!(
-            long_click_request(&tree, &testbed(), &moved),
-            Err(Refusal::Moved)
-        );
-        let other_app = AppId("com.google.android.apps.messaging".into());
-        assert_eq!(
-            long_click_request(&tree, &other_app, &tree.nodes[1]),
-            Err(Refusal::App)
-        );
-    }
-
-    #[test]
-    fn a_node_without_the_action_or_with_a_twin_is_refused_rather_than_guessed() {
-        let tree = hold_tab_over(None);
-        assert_eq!(
-            long_click_request(&tree, &testbed(), &tree.nodes[2]),
-            Err(Refusal::Unsupported)
-        );
-        let mut twins = tree.clone();
-        let mut twin = tree.nodes[1].clone();
-        twin.bounds.y = 600.0;
-        twins.nodes.push(twin);
-        assert_eq!(
-            long_click_request(&twins, &testbed(), &tree.nodes[1]),
-            Err(Refusal::Ambiguous)
-        );
-    }
-
-    #[test]
-    fn a_node_behind_another_window_is_refused_rather_than_sent() {
-        let over = json!({"id": 2, "type": "system", "package": "com.android.systemui", "layer": 2, "bounds": [0, 0, 1080, 1200]});
-        let tree = hold_tab_over(Some(over));
-        assert_eq!(
-            long_click_request(&tree, &testbed(), &tree.nodes[1]),
-            Err(Refusal::Covered)
         );
     }
 

@@ -15915,6 +15915,20 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-23, half the tests are gone and the rest run in under a minute
+
+The owner called the suite slop. Every test had to name a plausible bug, who it would hurt and why no other test would fail; the rest went. AGENTS.md now starts from "No test by default".
+
+- Tests: 1,137 to 551 functions. `crates`: 26,200 lines fewer, with the helpers, fakes and fixtures nothing used any more. No line outside test code changed.
+- Speed: daemon tests run on a paused clock, the secret and guard properties split their cases over threads, the SDK test runs its verbs side by side, the PNG codec is optimized in test builds, and `nextest` names every test over 20 s.
+- On the MacBook (14 cores, load 7) the suite takes 36 s in three parallel parts after a 70 s build: 520 passed, 0 failed, 37 ignored, clippy clean. The mini passes the same 520 and win-pc 494, both with clippy clean; the paired-tap test below changed after those two runs. On win-pc the `crates/cli` daemon tests went from 189 s to between 35 and 48 s before the last cuts.
+
+**Proof.** 14 deliberate breaks (secrets, the guard, leases, input sent twice, a user's config, adb, the agent's frames, iOS accessibility, RTP, pcap, the Simulator tree, diff, refs, settle) each failed a kept test, before the last 110 cuts. After the properties were split, `verify-secrets` B1 and B10 and guard B1 were caught. After the last cuts, guard B4, B5, B9 and B12 and secrets B1, B8 and B10 were caught. Guard B13 (a retry takes the newest question) hung the property for 100 s with no failure printed: the test for it had gone in the cull of 2026-12-18. `two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_both_protocols` covers it again, passes, and fails with the break in; `breaks.py` runs it too.
+
+**Put back.** The guard's table of 404 recorded labels, the config that cannot be read, the link that leaves the scratch root, and the check that every kind of step the secrets property generates works on the fake phone.
+
+**Not done.** `adb_source::a_first_connect_reaches_the_device_without_a_listing_of_the_server_first` failed 1 of 30 runs on win-pc before this and was not looked into. The breaks were not rerun after the last cuts except where named. Nothing was built on Linux.
+
 ## 2026-12-23, `home`, scrolls and `back` on a physical iPhone (D1387 to D1392)
 
 Every read of a tap, `back` and `home` was timed on the iPhone 13 Pro Max (iOS 27.0.1), and replies were held against a `snapshot` a second later. That gave one speedup and five faults, four of them in 0.2.1 too.

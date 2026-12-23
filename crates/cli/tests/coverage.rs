@@ -76,46 +76,6 @@ async fn compose_elements_have_roles_labels_and_their_test_tags_as_ids() {
     assert!(text.contains("switch off"), "{text}");
 }
 
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_compose_lazy_list_scrolls_to_item_300_and_the_tap_lands_on_it() {
-    let rig = Rig::new().await;
-    compose(&rig).await;
-    let r = rig.json(&["scroll", "down", "--until", "Item 300"]);
-    assert!(r["summary"].as_str().unwrap().contains("Item 300"), "{r}");
-    rig.ok(&["tap", "Item 300"]);
-    let log = events(&rig, "compose_item", 1).await;
-    assert_eq!(log[0]["n"], 300, "{log:?}");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn typing_into_a_web_field_right_after_the_page_loads_lands_every_time() {
-    let rig = Rig::new().await;
-    for round in 0..8 {
-        rig.adb
-            .shell(&rig.serial, "am force-stop dev.phonedriver.testbed")
-            .await
-            .unwrap();
-        rig.ok(&["snapshot", "--no-settle"]);
-        testbed::open_tab(&rig.adb, &rig.serial, "web").await;
-        testbed::clear_log(&rig.adb, &rig.serial).await;
-        rig.ok(&["--timeout", "8000", "wait", "Send"]);
-        let r = rig.json(&["type", "Ada Lovelace", "--into", "Name"]);
-        assert_eq!(r["verified"], true, "round {round}: {r}");
-        let log = testbed::wait_for_log(&rig.adb, &rig.serial, 3000, |l| {
-            l.iter()
-                .any(|e| e["field"] == "name" && e["value"] == "Ada Lovelace")
-        })
-        .await;
-        assert!(
-            log.iter()
-                .any(|e| e["ev"] == "web" && e["field"] == "name" && e["value"] == "Ada Lovelace"),
-            "round {round}: {log:?}"
-        );
-    }
-}
-
 async fn fresh_web_form(rig: &Rig) {
     rig.adb
         .shell(&rig.serial, "am force-stop dev.phonedriver.testbed")

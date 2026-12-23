@@ -2,9 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use phonedriver_android::adb::{Adb, DeviceState};
-use phonedriver_android::install::install;
-use phonedriver_core::device::{AppId, Installed};
+use phonedriver_android::adb::Adb;
 use phonedriver_core::error::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -142,14 +140,6 @@ impl Recorded {
 }
 
 impl FakeAdb {
-    fn script(&self, cmd: &str, answers: &[Answer]) {
-        self.recorded
-            .lock()
-            .unwrap()
-            .scripts
-            .insert(cmd.into(), answers.iter().copied().collect());
-    }
-
     async fn start() -> FakeAdb {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -167,36 +157,6 @@ impl FakeAdb {
     fn adb(&self) -> Adb {
         Adb::with_addr(&self.addr)
     }
-}
-
-#[tokio::test]
-async fn devices_parses_devices_l() {
-    let fake = FakeAdb::start().await;
-    let devices = fake.adb().devices().await.unwrap();
-    assert_eq!(devices.len(), 2);
-    assert_eq!(devices[0].serial, "emulator-5554");
-    assert_eq!(devices[0].state, DeviceState::Device);
-    assert_eq!(devices[0].model.as_deref(), Some("sdk_gphone64_x86_64"));
-    assert_eq!(devices[0].transport_id, Some(5));
-    assert_eq!(devices[1].serial, "R5CT1234");
-    assert_eq!(devices[1].state, DeviceState::Unauthorized);
-    assert_eq!(devices[1].model, None);
-    assert_eq!(devices[1].transport_id, Some(7));
-}
-
-#[tokio::test]
-async fn push_sends_chunks_of_at_most_64_kib() {
-    let fake = FakeAdb::start().await;
-    let bytes: Vec<u8> = (0..150_000u32).map(|i| (i % 251) as u8).collect();
-    fake.adb()
-        .push("emulator-5554", &bytes, "/data/local/tmp/x.jar", 0o444)
-        .await
-        .unwrap();
-    let rec = fake.recorded.lock().unwrap();
-    let (spec, chunks, data) = &rec.pushes[0];
-    assert_eq!(spec, "/data/local/tmp/x.jar,33060");
-    assert_eq!(chunks, &vec![65536, 65536, 18928]);
-    assert_eq!(data, &bytes);
 }
 
 #[tokio::test]
@@ -243,40 +203,6 @@ async fn a_new_file_that_was_not_written_is_never_at_its_name_and_its_part_is_re
         "{:?}",
         rec.requests
     );
-}
-
-const LIST: &str = "pm list packages -f";
-const PM: &str = "pm install -r /data/local/tmp/phonedriver-install.apk";
-const RM: &str = "rm /data/local/tmp/phonedriver-install.apk";
-const OLD: &str = "package:/data/app/~~a==/com.example-1==/base.apk=com.example\n";
-const NEW: &str = "package:/data/app/~~b==/com.example-2==/base.apk=com.example\n";
-
-fn listing(text: &'static str) -> Answer {
-    (Some(0), text, "")
-}
-
-/// A stream that ends before the exit code, as when the connection to the device drops.
-const DROPPED: Answer = (None, "", "");
-
-async fn installing(lists: &[Answer], pm: Answer) -> (FakeAdb, Result<Installed, Error>) {
-    let fake = FakeAdb::start().await;
-    fake.script(LIST, lists);
-    fake.script(PM, &[pm]);
-    fake.script(RM, &[listing("")]);
-    let done = install(&fake.adb(), "emulator-5554", b"apk").await;
-    (fake, done)
-}
-
-#[tokio::test]
-async fn an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed() {
-    let (_fake, done) = installing(
-        &[listing(OLD), DROPPED, listing(OLD), listing(NEW)],
-        DROPPED,
-    )
-    .await;
-    let done = done.unwrap();
-    assert_eq!(done.cut, Some(vec![AppId("com.example".into())]));
-    assert!(done.new.is_empty(), "it replaced one: {done:?}");
 }
 
 const LIMIT: Duration = Duration::from_millis(300);

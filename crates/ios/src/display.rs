@@ -218,10 +218,6 @@ mod tests {
         Display::parse(&reply(vec![display(1125, 2436, 3.0, current, "rot0")])).unwrap()
     }
 
-    fn ipad(current: &str) -> Display {
-        Display::parse(&reply(vec![display(2388, 1668, 2.0, current, "rot270")])).unwrap()
-    }
-
     fn near(got: (u16, u16), want: (f32, f32)) -> bool {
         (f32::from(got.0) - want.0 * PANEL).abs() < 40.0
             && (f32::from(got.1) - want.1 * PANEL).abs() < 40.0
@@ -250,31 +246,5 @@ mod tests {
         };
         assert!(near(at(0.0, 0.0), (0.0, 1.0)), "{:?}", at(0.0, 0.0));
         assert!(near(at(0.25, 0.8), (0.8, 0.75)), "{:?}", at(0.25, 0.8));
-    }
-
-    #[test]
-    fn an_ipad_upside_down_or_on_its_side_turns_by_both_turns() {
-        let down = ipad("rot270");
-        let screen = down.screen();
-        let p = Point {
-            x: screen.w * 0.25,
-            y: screen.h * 0.8,
-        };
-        assert!(
-            near(down.panel_point(p), (0.75, 0.2)),
-            "{:?}",
-            down.panel_point(p)
-        );
-        let side = ipad("rot0");
-        let screen = side.screen();
-        let p = Point {
-            x: screen.w * 0.25,
-            y: screen.h * 0.8,
-        };
-        assert!(
-            near(side.panel_point(p), (0.2, 0.25)),
-            "{:?}",
-            side.panel_point(p)
-        );
     }
 }

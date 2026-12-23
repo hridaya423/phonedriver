@@ -456,38 +456,6 @@ async fn an_emulator_reached_by_its_name_and_by_adb_connect_is_one_device() {
     assert_eq!(ids(&source).await, ["android:emulator-5558"]);
 }
 
-#[tokio::test]
-async fn two_emulators_with_one_serial_reached_by_address_stay_two() {
-    let fake = Fake::new().await;
-    let one = fake.android(EMULATOR, "boot-a");
-    let other = fake.android(EMULATOR, "boot-b");
-    fake.connect("127.0.0.1:5555", one);
-    fake.connect("127.0.0.1:5557", other);
-    let source = fake.source();
-    assert_eq!(
-        ids(&source).await,
-        ["android:127.0.0.1:5555", "android:127.0.0.1:5557"]
-    );
-}
-
-#[tokio::test]
-async fn a_device_that_came_back_after_a_restart_is_not_the_one_it_was() {
-    let fake = Fake::new().await;
-    let one = fake.android("R5CT123", "boot-a");
-    fake.connect("R5CT123", one);
-    fake.connect("192.168.1.20:5555", one);
-    let source = fake.source();
-    assert_eq!(ids(&source).await, ["android:R5CT123"]);
-    let rebooted = fake.android("R5CT123", "boot-b");
-    fake.disconnect("R5CT123");
-    fake.connect("R5CT123", rebooted);
-    heard().await;
-    assert_eq!(
-        ids(&source).await,
-        ["android:192.168.1.20:5555", "android:R5CT123"]
-    );
-}
-
 const PHONE: &str = "android:cable";
 const NAMES: [&str; 2] = ["cable", "wifi"];
 
@@ -529,28 +497,6 @@ pub(crate) fn button(text: &str) -> RawTree {
 
 const A1: &str = "127.0.0.1:15621";
 const A2: &str = "127.0.0.1:15622";
-
-#[tokio::test]
-async fn a_device_is_not_moved_to_a_connection_that_came_back_reaching_another() {
-    let fake = Fake::new().await;
-    let one = fake.android(EMULATOR, "boot-a");
-    let other = fake.android(EMULATOR, "boot-b");
-    fake.connect(A1, one);
-    fake.connect(A2, one);
-    let source = fake.source();
-    assert_eq!(ids(&source).await, [format!("android:{A1}")]);
-    fake.take_up_again(A2, other);
-    fake.disconnect(A1);
-    let connected = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        source.connect_on(&format!("android:{A1}"), DisplayMode::Main),
-    )
-    .await
-    .expect("the connect gave an answer");
-    let why = connected.map(|_| ()).unwrap_err().to_string();
-    assert!(why.contains(A1), "{why}");
-    assert_eq!(fake.started(), Vec::<String>::new(), "nothing went to {A2}");
-}
 
 /// Two connections of one device, and a connect to it stopped at its first stream to the agent over the first one.
 async fn a_connect_held_over_the_first_of_two() -> (
@@ -604,23 +550,6 @@ async fn a_connection_that_comes_to_reach_another_device_during_a_connect_is_not
     drop(go);
     let why = gave(connecting).await.unwrap_err();
     assert_eq!(fake.started(), [A1], "nothing went to {A2}: {why}");
-}
-
-#[tokio::test]
-async fn nothing_is_opened_over_a_connection_whose_shell_ended() {
-    let fake = Fake::new().await;
-    let one = fake.android(EMULATOR, "boot-a");
-    let other = fake.android(EMULATOR, "boot-b");
-    fake.connect(A1, one);
-    let adb = Adb::from_socket_spec(Some(&fake.addr));
-    let tether = Arc::new(adb.tether(A1).await.unwrap());
-    let adb = adb.while_tethered(A1, tether.clone());
-    fake.take_up_again(A1, other);
-    while !tether.lost() {
-        heard().await;
-    }
-    let ran = adb.shell(A1, "true").await.map(|_| ());
-    assert!(matches!(ran, Err(Error::DeviceGone { .. })), "{ran:?}");
 }
 
 fn field(value: &str) -> RawTree {

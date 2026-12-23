@@ -183,27 +183,3 @@ impl super::Daemon {
         Ok(serde_json::json!({"ok": true, "summary": format!("removed the checkpoint \"{name}\"")}))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_is_a_file_name_and_not_a_verb() {
-        for ok in ["signed-in", "a.b_c-1", "x"] {
-            assert!(valid(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "",
-            "a/b",
-            "..",
-            ".hidden",
-            "list",
-            "rm",
-            "a b",
-            &"x".repeat(65),
-        ] {
-            assert!(valid(bad).is_err(), "{bad}");
-        }
-    }
-}

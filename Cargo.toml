@@ -44,6 +44,23 @@ opt-level = 3
 [profile.dev.package.phonedriver-video]
 opt-level = 3
 
+# The video tests encode and decode every picture of a composed recording as PNG, which unoptimized took most of
+# their minute (Windows debug build, 2026-12-23); debug builds compress screenshots with the same crates.
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
+
 # At opt-level 0 rustc gives every temporary of a function its own stack slot, so a function's frame is the sum of all
 # its branches: the actor's `run` and `act_once` were 430 KB each, clap's derived `augment_subcommands` 370 KB and
 # idevice's `connect_rsd_stack_once` 385 KB (macOS debug build, 2026-12-03), and nested calls overflowed a 2 MiB thread.

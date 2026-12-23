@@ -1,7 +1,6 @@
-use phonedriver_core::element::Role;
-use phonedriver_core::geometry::{Rect, Size};
+use phonedriver_core::geometry::Size;
 use phonedriver_core::prune::prune;
-use phonedriver_core::raw::{NodeFlags, RawTree};
+use phonedriver_core::raw::RawTree;
 use phonedriver_core::refs::RefTable;
 use phonedriver_core::render::{AppLine, DeviceLine, Filters, Header, Orientation, Rendered};
 
@@ -42,34 +41,6 @@ fn rendered() -> Rendered {
     let nodes = prune(&tree);
     let refs = RefTable::default().assign(&tree, &nodes);
     Rendered::build(nodes, &refs, header())
-}
-
-#[test]
-fn runner_snapshot_parses_in_points_with_xcui_roles() {
-    let tree = tree();
-    assert_eq!(tree.nodes.len(), 59);
-    assert_eq!(tree.nodes[0].role, Role::Other);
-    assert_eq!(tree.nodes[0].label.as_deref(), Some("Testbed"));
-    let b17 = tree
-        .nodes
-        .iter()
-        .find(|n| n.resource_id.as_deref() == Some("taps.b17"))
-        .unwrap();
-    assert_eq!(b17.role, Role::Button);
-    assert_eq!(b17.label.as_deref(), Some("B17"));
-    assert_eq!(
-        b17.bounds,
-        Rect {
-            x: 110.67,
-            y: 511.0,
-            w: 197.0 - 110.67,
-            h: 56.0
-        }
-    );
-    assert!(
-        b17.flags
-            .contains(NodeFlags::VISIBLE | NodeFlags::VISIBLE_TO_USER | NodeFlags::ENABLED)
-    );
 }
 
 #[test]

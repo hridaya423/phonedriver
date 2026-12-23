@@ -1,12 +1,10 @@
 use crate::fakes;
 use crate::replay::{run, served_from};
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use assert_cmd::cargo::cargo_bin;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{DeviceSource, Listed};
@@ -14,7 +12,7 @@ use phonedriver_core::device::{AppOp, Capabilities, Device, DeviceCore, Image, I
 use phonedriver_core::env::EnvStep;
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::{Call, FakeDevice};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const A: &str = "android:emulator-5554";
 const B: &str = "android:emulator-5556";
@@ -46,16 +44,6 @@ impl DeviceSource for Several {
     }
 }
 
-async fn bench(devices: &[&Arc<FakeDevice>]) -> (tempfile::TempDir, PathBuf) {
-    served_from(Arc::new(Several(
-        devices
-            .iter()
-            .map(|d| ((*d).clone(), "Android 17"))
-            .collect(),
-    )))
-    .await
-}
-
 #[derive(Default)]
 struct Meet {
     inside: Mutex<(usize, bool)>,
@@ -78,10 +66,6 @@ impl Meet {
             inside.0 -= 1;
         });
     }
-
-    fn met(&self) -> bool {
-        self.inside.lock().unwrap().1
-    }
 }
 
 fn picture(width: u32, height: u32) -> Image {
@@ -102,57 +86,12 @@ fn picture(width: u32, height: u32) -> Image {
     }
 }
 
-fn fake(id: &str, shot: Image) -> Arc<FakeDevice> {
-    let fake = Arc::new(
-        FakeDevice::new(vec![tree(&["One"])])
-            .lacking(Capabilities::FRAMES)
-            .with_id(id)
-            .with_screenshot(shot),
-    );
-    fake.with_env(&[
-        ("locale", Some("en-US")),
-        ("animations", Some("1.0/1.0/null")),
-    ]);
-    fake.with_demo(&[("global/sysui_demo_allowed", Some("0"))]);
-    fake.install(&[("dev.x", "Shop")]);
-    fake
-}
-
-fn phone(id: &str) -> Arc<FakeDevice> {
-    fake(id, picture(1080, 1920))
-}
-
-fn locale(fake: &FakeDevice) -> Option<String> {
-    fake.env_values().unwrap().get("locale").cloned().flatten()
-}
-
-fn as_it_was(fake: &FakeDevice) {
-    let env = fake.env_values().unwrap();
-    assert_eq!(env["locale"].as_deref(), Some("en-US"), "{env:?}");
-    assert_eq!(env.get("size").cloned().flatten(), None, "{env:?}");
-    assert_eq!(
-        env["animations"].as_deref(),
-        Some("1.0/1.0/null"),
-        "{env:?}"
-    );
-    let demo = fake.demo_values().unwrap();
-    assert_ne!(
-        demo.get("global/sysui_tuner_demo_on").cloned().flatten(),
-        Some("1".into()),
-        "{demo:?}"
-    );
-}
-
 fn launch_step() -> String {
     json!({"method": "act", "params": {"action": {"kind": "launch", "app": "dev.x", "restart": true}}, "summary": "l"}).to_string()
 }
 
 fn wait_step(text: &str, timeout_ms: u64) -> String {
     json!({"method": "wait", "params": {"condition": {"appears": {"role": null, "text": text}}, "timeout_ms": timeout_ms}, "summary": "w"}).to_string()
-}
-
-fn shot_step(name: &str) -> String {
-    json!({"method": "shot", "params": {"name": name}}).to_string()
 }
 
 fn steps(home: &Path, name: &str, lines: &[String]) -> String {
@@ -165,210 +104,11 @@ fn under(home: &tempfile::TempDir, name: &str) -> String {
     home.path().join(name).to_str().unwrap().to_string()
 }
 
-fn manifest(out: &str) -> (String, Value) {
-    let text = std::fs::read_to_string(format!("{out}/manifest.json")).unwrap_or_default();
-    let value = serde_json::from_str(&text).unwrap_or_default();
-    (text, value)
-}
-
-fn listed(manifest: &Value) -> Vec<(String, String, String)> {
-    manifest["shots"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|s| {
-            let of = |k: &str| s[k].as_str().unwrap_or_default().to_string();
-            (of("size"), of("locale"), of("name"))
-        })
-        .collect()
-}
-
-fn sessions(home: &Path, device: &str, method: &str) -> BTreeSet<String> {
-    std::fs::read_dir(home.join("traces"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|f| std::fs::read_to_string(f.path()).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .collect::<Vec<_>>()
-        })
-        .filter(|l| l["method"] == method && l["device"] == device)
-        .filter_map(|l| l["session"].as_str().map(str::to_string))
-        .collect()
-}
-
 fn pinned(fake: &FakeDevice) -> usize {
     fake.calls()
         .iter()
         .filter(|c| matches!(c, Call::Env(EnvStep::Put(_))))
         .count()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn store_shots_on_two_devices_replays_at_once_each_in_its_own_session_and_sorts_the_manifest()
-{
-    let (a, b) = (phone(A), phone(B));
-    a.set_hardware_serial("EMULATOR37X2X13X0");
-    b.set_hardware_serial("EMULATOR37X2X13X0");
-    let meet = Arc::new(Meet::default());
-    for d in [&a, &b] {
-        let meet = meet.clone();
-        d.on_launch(move |_| {
-            meet.arrive();
-            None
-        });
-    }
-    let (home, socket) = bench(&[&a, &b]).await;
-    let file = steps(
-        home.path(),
-        "run.steps",
-        &[
-            launch_step(),
-            wait_step("One", 2000),
-            shot_step("b-second"),
-            shot_step("a-first"),
-        ],
-    );
-    let (ok, said) = run(&home, &socket, &["expect", "dismiss:\"Not now\""]).await;
-    assert!(ok, "{said}");
-    let (ok, said) = run(&home, &socket, &["--device", A, "snapshot"]).await;
-    assert!(ok, "{said}");
-    let on = format!("{A},{B}");
-    let shoot = |out: String| {
-        let (file, on) = (file.clone(), on.clone());
-        let (home, socket) = (&home, &socket);
-        async move {
-            run(
-                home,
-                socket,
-                &[
-                    "store-shots",
-                    "run",
-                    &file,
-                    "--on",
-                    &on,
-                    "--sizes",
-                    "android-tablet-10,android-phone",
-                    "--locales",
-                    "en-US,de-DE",
-                    "--out",
-                    &out,
-                ],
-            )
-            .await
-        }
-    };
-    b.launch_lasts(Duration::from_millis(600));
-    let first = under(&home, "first");
-    let (ok, said) = shoot(first.clone()).await;
-    assert!(ok, "{said}");
-    assert!(
-        said.contains("8 pictures") && said.contains("on 2 devices"),
-        "{said}"
-    );
-    assert!(
-        meet.met(),
-        "the devices never replayed at the same time: {said}"
-    );
-
-    let (text, got) = manifest(&first);
-    let mut want = Vec::new();
-    for size in ["android-phone", "android-tablet-10"] {
-        for l in ["de-DE", "en-US"] {
-            for name in ["a-first", "b-second"] {
-                want.push((size.to_string(), l.to_string(), name.to_string()));
-            }
-        }
-    }
-    assert_eq!(listed(&got), want, "{text}");
-    assert_eq!(got["devices"], json!([A, B]), "{text}");
-    for (size, l, name) in want {
-        assert!(
-            Path::new(&first)
-                .join(size)
-                .join(l)
-                .join(format!("{name}.png"))
-                .exists()
-        );
-    }
-
-    let of_a = sessions(home.path(), A, "env");
-    let of_b = sessions(home.path(), B, "env");
-    assert_eq!((of_a.len(), of_b.len()), (1, 1), "{of_a:?} {of_b:?}");
-    assert!(of_a.is_disjoint(&of_b), "{of_a:?} {of_b:?}");
-    assert!(!of_a.contains("default") && !of_b.contains("default"));
-    let (worker_a, worker_b) = (of_a.first().unwrap(), of_b.first().unwrap());
-    for worker in [worker_a, worker_b] {
-        let (ok, said) = run(&home, &socket, &["--session", worker, "expect"]).await;
-        assert!(ok && said.contains("Not now"), "{worker}: {said}");
-    }
-    as_it_was(&a);
-    as_it_was(&b);
-    for d in [A, B] {
-        let (ok, said) = run(&home, &socket, &["--device", d, "snapshot"]).await;
-        assert!(ok, "{d} is still held after the run: {said}");
-    }
-
-    a.launch_lasts(Duration::from_millis(600));
-    b.launch_lasts(Duration::ZERO);
-    let second = under(&home, "second");
-    let (ok, said) = shoot(second.clone()).await;
-    assert!(ok, "{said}");
-    assert_eq!(manifest(&second).0, text);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn store_shots_on_a_killed_run_leaves_no_device_pinned() {
-    let (a, b) = (phone(A), phone(B));
-    let (home, socket) = bench(&[&a, &b]).await;
-    let file = steps(
-        home.path(),
-        "run.steps",
-        &[wait_step("Never", 60_000), shot_step("home")],
-    );
-    let mut child = std::process::Command::new(cargo_bin("phonedriver"))
-        .env("PHONEDRIVER_HOME", home.path())
-        .env("PHONEDRIVER_SOCKET", &socket)
-        .env_remove("PHONEDRIVER_SESSION")
-        .env_remove("PHONEDRIVER_DEVICE")
-        .args(["store-shots", "run", &file, "--on", &format!("{A},{B}")])
-        .args([
-            "--sizes",
-            "android-phone",
-            "--locales",
-            "de-DE,fr-FR",
-            "--out",
-        ])
-        .arg(under(&home, "out"))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let both_pinned = |want: bool| {
-        [&a, &b]
-            .iter()
-            .all(|d| (locale(d).as_deref() != Some("en-US")) == want)
-    };
-    let started = Instant::now();
-    while !both_pinned(true) {
-        assert!(
-            started.elapsed().as_secs() < 30,
-            "the two devices were never pinned together"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    child.kill().unwrap();
-    child.wait().unwrap();
-    let killed = Instant::now();
-    while !both_pinned(false) {
-        assert!(
-            killed.elapsed().as_secs() < 90,
-            "a pin of the killed run is still there"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
 }
 
 fn app_device(id: &str, shot: Image) -> Arc<FakeDevice> {

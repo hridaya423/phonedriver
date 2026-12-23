@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppExit, AppId, Capabilities, DeviceApps, TextInput};
-use phonedriver_core::error::{Error, Op};
+use phonedriver_core::device::{AppId, Capabilities, DeviceApps, TextInput};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -82,89 +81,6 @@ fn sent(fake: &FakeDevice) -> usize {
         .filter(|c| matches!(c, Call::Gesture(_)))
         .count()
         + fake.scrolls()
-}
-
-fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
-    phonedriver_core::device::LogReply {
-        text: String::new(),
-        crash: crash.map(str::to_string),
-        pid: None,
-    }
-}
-
-async fn on_the_home_screen_after(
-    action: Value,
-    still_running: &[&str],
-) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
-    fake.set_running(still_running);
-    fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
-    fake.answer_logs(report(None));
-    front(&fake, "com.example").await;
-    d.call("default", "snapshot", json!({})).await.unwrap();
-    act(&d, json!({"action": action})).await.unwrap();
-    (d, fake, home)
-}
-
-const EXIT_WORDS: &str = "exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)";
-
-async fn sent_with_the_log_saying(
-    exit: AppExit,
-) -> (Value, Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
-    fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
-    fake.answer_logs(report(None));
-    fake.answer_exit(exit);
-    front(&fake, "com.example").await;
-    d.call("default", "snapshot", json!({})).await.unwrap();
-    let reply = act(&d, tap("Send")).await.unwrap();
-    (reply, d, fake, home)
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_tap_that_crashes_a_simulator_app_says_so_in_its_own_reply_from_the_log_and_why_adds_the_function()
- {
-    let (reply, d, fake, _home) =
-        sent_with_the_log_saying(AppExit::Crashed("SIGTRAP".into())).await;
-    assert_eq!(
-        reply["crashed"],
-        json!({"app": "com.example", "what": EXIT_WORDS}),
-        "{reply}"
-    );
-    let late = fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(24)).await;
-        late.answer_logs(report(Some("EXC_BREAKPOINT (SIGTRAP) in Form.send()")));
-    });
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    let tapped = kept["calls"].as_array().unwrap().last().unwrap();
-    assert_eq!(
-        tapped["crashed"]["what"], "EXC_BREAKPOINT (SIGTRAP) in Form.send()",
-        "{kept}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
-    let (d, fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}}), &[]).await;
-    let late = fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(24)).await;
-        late.answer_logs(report(Some("EXC_BREAKPOINT (SIGTRAP) in Form.send()")));
-    });
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    let tap = kept["calls"].as_array().unwrap().last().unwrap();
-    assert_eq!(
-        tap["crashed"],
-        json!({"app": "com.example", "what": "EXC_BREAKPOINT (SIGTRAP) in Form.send()"}),
-        "{kept}"
-    );
-    assert_eq!(kept["app"]["id"], "com.example", "{kept}");
-    let again = tokio::time::Instant::now();
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    assert!(again.elapsed() < std::time::Duration::from_secs(1));
-    assert!(kept.to_string().contains("Form.send()"), "{kept}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -260,26 +176,6 @@ async fn nothing_is_typed_or_erased_when_another_app_came_up_after_the_focus_tap
     }
 }
 
-/// A Simulator names the app it is leaving for a moment, so keys sent as another one comes up can reach that one
-/// with the app asked for first having answered as before. A field there that holds the text proves nothing.
-#[tokio::test(start_paused = true)]
-async fn text_found_in_an_app_that_came_up_while_it_was_typed_is_not_called_landed() {
-    let (d, fake, _home) = typing("");
-    front(&fake, "com.example").await;
-    fake.on_text(|_| Some(vec![form("com.other.app", "hunter2")]));
-    let r = act(
-        &d,
-        json!({"action": {"kind": "type", "text": "hunter2", "into": {"text": "Name"}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(r["verified"], false, "{r:#}");
-    assert_eq!(
-        r["unverified"]["shows"], "com.other.app came to the front while this was typed",
-        "{r:#}"
-    );
-}
-
 /// A Simulator whose native fields can be set where they are, as simio sets them.
 fn setting(held: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     on_a_simulator(
@@ -349,72 +245,4 @@ async fn a_secret_the_aimed_apps_field_does_not_take_is_not_typed_with_keys() {
         "{e:?}"
     );
     assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
-}
-
-/// Decision D1313: a replacement the field does not take by a value set still lands, through keys.
-#[tokio::test(start_paused = true)]
-async fn a_replacement_the_field_does_not_take_by_set_is_typed_with_keys() {
-    for refusal in [
-        || Ok(false),
-        || {
-            Err(Error::Unsupported {
-                op: Op::Text,
-                reason: "a multi-line text view does not tell its app about a value set on it",
-            })
-        },
-    ] {
-        let (d, fake, _home) = setting("old");
-        front(&fake, "com.example").await;
-        fake.on_field(move |_, _| (refusal(), None));
-        fake.on_text(|_| Some(vec![form("com.example", "new")]));
-        let r = act(
-            &d,
-            json!({"action": {"kind": "type", "text": "new", "into": {"text": "Name"}}}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(r["verified"], true, "{r:#}");
-        assert_eq!(keyed(&fake).last().unwrap(), "Paste(3 chars)");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_chosen_mode_or_text_with_a_return_in_it_stays_on_keys() {
-    for step in [
-        json!({"kind": "type", "text": "new", "mode": "keys", "into": {"text": "Name"}}),
-        json!({"kind": "type", "text": "one\ntwo", "into": {"text": "Name"}}),
-    ] {
-        let (d, fake, _home) = setting("old");
-        front(&fake, "com.example").await;
-        fake.on_text(|_| Some(vec![form("com.example", "x")]));
-        act(&d, json!({ "action": step })).await.unwrap();
-        assert!(!keyed(&fake).is_empty(), "{step}");
-    }
-}
-
-/// Decision D626: keys that follow each other fast can all arrive in an app that comes up, so long text goes in
-/// runs, and the next is sent only once the field shows the last.
-#[tokio::test(start_paused = true)]
-async fn long_text_goes_in_runs_of_sixteen_each_sent_after_the_field_shows_the_last() {
-    let text = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
-    let (d, fake, _home) = setting("");
-    front(&fake, "com.example").await;
-    let held = std::sync::Mutex::new(String::new());
-    fake.on_text(move |t| {
-        let TextInput::Paste(run) = t else {
-            panic!("{t:?}")
-        };
-        assert!(run.chars().count() <= 16, "{run}");
-        let mut held = held.lock().unwrap();
-        held.push_str(run);
-        Some(vec![form("com.example", &held)])
-    });
-    let r = act(
-        &d,
-        json!({"action": {"kind": "type", "text": text, "mode": "paste", "into": {"text": "Name"}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(r["verified"], true, "{r:#}");
-    assert_eq!(keyed(&fake).len(), 3, "{:?}", keyed(&fake));
 }

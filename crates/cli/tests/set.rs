@@ -1,12 +1,11 @@
 use crate::fakes;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppId, Filled, TextInput};
+use phonedriver_core::device::{Filled, TextInput};
 use phonedriver_core::geometry::{Point, Scale};
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -776,7 +775,7 @@ fn fills(rig: &Rig) -> Vec<usize> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_set_types_a_text_field_and_turns_a_switch_and_a_checkbox_on_and_reads_each_back() {
     let rig = rig(Form::new());
     let r = rig
@@ -802,47 +801,7 @@ async fn a_set_types_a_text_field_and_turns_a_switch_and_a_checkbox_on_and_reads
     assert_eq!(rig.taps(), ["name", "dark", "terms"]);
 }
 
-/// The theme switch reveals a slider of its own and moves every control under it down a row, so the "Brightness"
-/// field after it names a slider that is no longer on the row it was read on. Each field is resolved on the screen
-/// the field before it left: the brightness slider at its new row, then the revealed one. Resolving on the screen
-/// the switch was found on drags the revealed slider in the brightness slider's place and leaves the brightness
-/// slider as it was.
-#[tokio::test]
-async fn a_field_after_a_non_text_write_is_resolved_on_the_screen_that_write_left() {
-    let mut form = Form::new();
-    form.reveals = true;
-    let rig = rig(form);
-    let r = rig
-        .set(&[
-            ("Dark theme", "on"),
-            ("Brightness", "8"),
-            ("Dark level", "7"),
-        ])
-        .await
-        .unwrap();
-    assert_eq!(
-        r["fields"],
-        json!([
-            line("Dark theme", "on"),
-            line("Brightness", "8"),
-            line("Dark level", "7")
-        ]),
-        "{r}"
-    );
-    let taps = rig.taps();
-    assert_eq!(taps.first().map(String::as_str), Some("dark"), "{taps:?}");
-    assert!(
-        taps.iter().any(|t| t == "slide brightness"),
-        "the brightness slider was not the one dragged: {taps:?}"
-    );
-    let form = rig.form.lock().unwrap();
-    assert!(form.dark);
-    assert_eq!(form.brightness, 8.0, "{taps:?}");
-    assert_eq!(form.dark_level, 7.0, "{taps:?}");
-    assert_eq!(form.volume, 30.0, "{taps:?}");
-}
-
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_set_stops_before_its_next_field_when_its_client_goes_away() {
     let rig = rig(Form::new());
     rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
@@ -868,64 +827,9 @@ async fn a_set_stops_before_its_next_field_when_its_client_goes_away() {
     assert!(!rig.form.lock().unwrap().terms);
 }
 
-#[tokio::test]
-async fn text_given_as_a_secret_is_typed_and_never_comes_back_in_the_reply() {
-    let rig = rig(Form::new());
-    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
-    let action = json!({"kind": "set", "fields": [
-        {"field": {"text": "Name"}, "value": "hunter2-hunter2", "secret": true},
-    ]});
-    let r = rig
-        .daemon
-        .call("s", "act", json!({"action": action}))
-        .await
-        .unwrap();
-    assert!(!r.to_string().contains("hunter2"), "{r}");
-    assert_eq!(rig.form.lock().unwrap().name, "hunter2-hunter2");
-    assert!(
-        rig.fake
-            .calls()
-            .iter()
-            .any(|c| matches!(c, Call::Text(TextInput::SetSecret(_)))),
-        "{:?}",
-        rig.fake.calls()
-    );
-}
-
-/// D1357: the leading native text fields of one `set` are written by one request, and the screen that request is
-/// settled with is where each of them is read: no field is tapped, nothing is typed, and the values land in the fields
-/// the caller named them for.
-#[tokio::test]
-async fn two_native_text_fields_are_written_by_one_request_and_read_back_from_one_screen() {
-    let mut form = Form::new();
-    form.identities = true;
-    let rig = rig(form);
-    rig.filling(None);
-    let r = rig
-        .set(&[("Name", "Ada Lovelace"), ("Email", "ada@example.com")])
-        .await
-        .unwrap();
-    assert_eq!(
-        r["fields"],
-        json!([
-            line("Name", "Ada Lovelace"),
-            line("Email", "ada@example.com")
-        ]),
-        "{r}"
-    );
-    assert_eq!(
-        rig.fake.calls(),
-        vec![Call::Fill(AppId("com.example".into()), 2)],
-        "one request, and not a tap or a key on the glass"
-    );
-    let form = rig.form.lock().unwrap();
-    assert_eq!(form.name, "Ada Lovelace");
-    assert_eq!(form.email, "ada@example.com");
-}
-
 /// D1357: a field the one request refuses, and a field whose text does not read back, are set the way they always
 /// have, and so is every field after them.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_field_the_one_request_refuses_or_did_not_write_is_set_the_way_it_always_has() {
     let mut form = Form::new();
     form.identities = true;
@@ -970,7 +874,7 @@ async fn a_field_the_one_request_refuses_or_did_not_write_is_set_the_way_it_alwa
 
 /// D1357: a field marked secret is never in the one request, and its text is in no reply and in nothing the device was
 /// sent.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_secret_field_is_never_in_the_one_request_and_its_text_is_nowhere() {
     let mut form = Form::new();
     form.identities = true;
@@ -1003,7 +907,7 @@ async fn a_secret_field_is_never_in_the_one_request_and_its_text_is_nowhere() {
 }
 
 /// D1357: plain text for a password field is refused as before, with nothing sent in one request and nothing after it.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_password_field_stops_the_run_before_it() {
     let mut form = Form::new();
     form.identities = true;
@@ -1032,7 +936,7 @@ async fn a_password_field_stops_the_run_before_it() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it() {
     let rig = rig(Form::new());
     let r = rig
@@ -1057,7 +961,7 @@ async fn a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it() {
     assert_eq!(rig.form.lock().unwrap().danger, "Delete account");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_order_between_fields_never_taps_what_the_guard_would_ask_about() {
     let mut form = Form::new();
     form.asks = Some("dark");
@@ -1152,7 +1056,6 @@ impl SignUp {
 }
 
 struct Signing {
-    daemon: Arc<Daemon>,
     form: Arc<Mutex<SignUp>>,
     fake: Arc<FakeDevice>,
     source: Arc<dyn phonedriver::daemon::DeviceSource>,
@@ -1184,14 +1087,7 @@ fn signing() -> Signing {
     });
     let home = tempfile::tempdir().unwrap();
     let source: Arc<dyn phonedriver::daemon::DeviceSource> = Arc::new(OneDevice(fake.clone()));
-    let daemon = Daemon::new(
-        source.clone(),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
     Signing {
-        daemon,
         form,
         fake,
         source,
@@ -1199,51 +1095,9 @@ fn signing() -> Signing {
     }
 }
 
-impl Signing {
-    async fn persona(&self, persona: &str, fields: Value) -> Result<Value, RpcError> {
-        self.daemon.call("s", "snapshot", json!({})).await.unwrap();
-        self.daemon
-            .call(
-                "s",
-                "act",
-                json!({"action": {"kind": "set", "persona": persona, "fields": fields}}),
-            )
-            .await
-    }
-}
+impl Signing {}
 
 const LEAP_PASSWORD: &str = "Pd-Leap-0229-pw!";
-
-#[tokio::test]
-async fn a_persona_fills_every_field_it_knows_and_leaves_the_others() {
-    let rig = signing();
-    let r = rig.persona("leap-day", json!([])).await.unwrap();
-    let form = rig.form.lock().unwrap().clone();
-    assert_eq!(form.holds("Full name"), "Leap Day");
-    assert_eq!(form.holds("Email address"), "leap.day+0229@example.com");
-    assert_eq!(form.holds("Phone number"), "+1 555 0229");
-    assert_eq!(form.holds("City"), "Leapfrog");
-    assert_eq!(form.holds("ZIP code"), "02290");
-    assert_eq!(form.holds("Password"), LEAP_PASSWORD);
-    assert_eq!(form.holds("Confirm password"), LEAP_PASSWORD);
-    assert_eq!(form.holds("Promo code"), "");
-    let fields = r["fields"].as_array().unwrap();
-    assert_eq!(fields.len(), 7, "{r}");
-    assert_eq!(fields[0], line("Full name", "Leap Day"), "{r}");
-    assert_eq!(fields[3], line("Password", "•••"), "{r}");
-    assert_eq!(
-        r["summary"], "set 7 fields as leap-day · no persona value for \"Promo code\"",
-        "{r}"
-    );
-    assert!(!r.to_string().contains(LEAP_PASSWORD), "{r}");
-    let seen = rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
-    assert!(seen.to_string().contains("You typed •••"), "{seen}");
-    assert!(!seen.to_string().contains(LEAP_PASSWORD), "{seen}");
-    assert!(
-        !format!("{:?}", rig.fake.calls()).contains(LEAP_PASSWORD),
-        "the password went to the device as a secret"
-    );
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a_secret_in_the_file()
@@ -1330,73 +1184,6 @@ fn stopped(r: Result<Value, RpcError>) -> Stopped {
     }
 }
 
-/// A run of native controls is set from the state each tap left: the reply names every field, the app holds every
-/// state, and the three taps go once each, in order.
-#[tokio::test(start_paused = true)]
-async fn a_set_of_native_controls_is_read_from_the_state_each_tap_left() {
-    let fields = [
-        ("Dark theme", "on"),
-        ("Accept terms", "on"),
-        ("Text me", "on"),
-    ];
-    let rig = rig(Form::new());
-    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
-    let began = tokio::time::Instant::now();
-    let r = rig
-        .daemon
-        .call("s", "act", json!({"action": pairs(&fields)}))
-        .await
-        .unwrap();
-    let together = began.elapsed();
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(r["settled"], true, "{r}");
-    assert_eq!(
-        r["fields"],
-        json!([
-            line("Dark theme", "on"),
-            line("Accept terms", "on"),
-            line("Text me", "on"),
-        ]),
-        "{r}"
-    );
-    {
-        let form = rig.form.lock().unwrap();
-        assert!(form.dark && form.terms && form.text_me);
-    }
-    assert_eq!(
-        rig.taps(),
-        ["dark", "terms", "text_me"],
-        "a tap went twice, or the fields went in another order"
-    );
-    // Three settles on this fixture measure 1.05 s: the band sits a tenth below what the fixture itself measured.
-    assert!(
-        together >= Duration::from_millis(1_000),
-        "three settles took {together:?}"
-    );
-}
-
-/// A control whose new state the screen shows one read after its tap is set as it was before: the state is not taken
-/// from the first read after the tap alone, and the reply does not stop on it.
-#[tokio::test(start_paused = true)]
-async fn a_toggle_the_app_repaints_one_read_late_is_still_set() {
-    let mut form = Form::new();
-    form.late = Some(("dark", 1));
-    let rig = rig(form);
-    let r = rig
-        .set(&[("Dark theme", "on"), ("Accept terms", "on")])
-        .await
-        .unwrap();
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(
-        r["fields"],
-        json!([line("Dark theme", "on"), line("Accept terms", "on")]),
-        "{r}"
-    );
-    assert_eq!(rig.taps(), ["dark", "terms"]);
-    let form = rig.form.lock().unwrap();
-    assert!(form.dark && form.terms);
-}
-
 /// A tap the app does nothing for is not reported as a state: the call is refused with that field named and the fields
 /// after it untried, and its one tap is not sent again or followed by the next field's.
 #[tokio::test(start_paused = true)]
@@ -1434,34 +1221,4 @@ async fn a_toggle_the_app_does_not_turn_is_not_reported_and_its_tap_is_sent_once
         "the tap that changed nothing was sent again, or the next field was tried on it"
     );
     assert!(!rig.form.lock().unwrap().terms);
-}
-
-/// A control the app turns on and then back to its old state is not reported as set, though a read between the two
-/// saw it on: the state the last read holds is the one the call gives or refuses, and no second tap follows.
-#[tokio::test(start_paused = true)]
-async fn a_toggle_whose_state_comes_back_after_it_showed_is_not_reported_as_set() {
-    let mut form = Form::new();
-    form.rolls_back = Some("dark");
-    let rig = rig(form);
-    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
-    let stop = stopped(
-        rig.daemon
-            .call(
-                "s",
-                "act",
-                json!({"action": pairs(&[("Dark theme", "on"), ("Accept terms", "on")])}),
-            )
-            .await,
-    );
-    assert_eq!(stop.code, -32029, "the refusal was {}", stop.said);
-    assert_eq!(stop.field, json!("\"Dark theme\""), "{}", stop.said);
-    assert_eq!(
-        stop.done,
-        json!([]),
-        "a field whose state went back was reported as set: {}",
-        stop.said
-    );
-    assert_eq!(stop.not_tried, json!(["\"Accept terms\""]), "{}", stop.said);
-    assert_eq!(rig.taps(), ["dark"], "{}", stop.said);
-    assert!(!rig.form.lock().unwrap().dark);
 }

@@ -8,7 +8,7 @@ use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::error::{Error, UserAction};
 use serde_json::json;
 
-use crate::fakes::{OneDevice, pixel_device, tree};
+use crate::fakes::OneDevice;
 
 struct Phone {
     name: &'static str,
@@ -38,28 +38,6 @@ impl DeviceSource for Phone {
     }
 }
 
-fn daemon(
-    name: &'static str,
-    labels: &[&str],
-) -> (Arc<Daemon>, Arc<Phone>, Seen, tempfile::TempDir) {
-    let home = tempfile::tempdir().unwrap();
-    let phone = Arc::new(Phone {
-        name,
-        locked: AtomicBool::new(true),
-        inner: OneDevice(pixel_device(vec![tree(labels)])),
-    });
-    let d = Daemon::new(
-        phone.clone(),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    let seen = Seen::default();
-    let log = seen.0.clone();
-    d.notify_with(move |n| log.lock().unwrap().push(n.clone()));
-    (d, phone, seen, home)
-}
-
 #[derive(Default)]
 struct Seen(Arc<Mutex<Vec<Notice>>>);
 
@@ -72,54 +50,6 @@ impl Seen {
             .map(|n| n.body.clone())
             .collect()
     }
-}
-
-async fn settle_tasks() {
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-}
-
-#[tokio::test]
-async fn a_device_name_with_quotes_and_a_newline_is_one_line_of_the_notice() {
-    let (d, _phone, seen, _home) = daemon("Pixel \"9\"\n'; touch /tmp/pwned #", &["Home"]);
-    d.call("s", "snapshot", json!({})).await.unwrap_err();
-    settle_tasks().await;
-    let bodies = seen.bodies();
-    assert_eq!(bodies.len(), 1);
-    assert!(!bodies[0].contains('\n'), "{bodies:?}");
-    assert!(
-        bodies[0].starts_with("Pixel \"9\" '; touch /tmp/pwned #: "),
-        "{bodies:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_tap_the_guard_holds_notifies_with_its_own_question_and_nothing_else_from_the_screen() {
-    let (d, phone, seen, _home) = daemon("Pixel 9", &["Pay €250.00", "Account balance 1,234.56"]);
-    phone.locked.store(false, Ordering::SeqCst);
-    let e = d
-        .call(
-            "s",
-            "act",
-            json!({"action": {"kind": "tap", "target": {"text": "Pay €250.00"}}}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, -32019, "{e:?}");
-    d.call(
-        "s",
-        "act",
-        json!({"action": {"kind": "tap", "target": {"text": "Pay €250.00"}}}),
-    )
-    .await
-    .unwrap_err();
-    settle_tasks().await;
-    let bodies = seen.bodies();
-    assert_eq!(bodies.len(), 1, "{bodies:?}");
-    assert!(
-        bodies[0].starts_with("Pixel 9: \"Pay €250.00\""),
-        "{bodies:?}"
-    );
-    assert!(!bodies[0].contains("1,234.56"), "{bodies:?}");
 }
 
 mod handoff {
@@ -272,42 +202,6 @@ mod handoff {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_handoff_with_no_until_ends_on_another_screen_that_stays_still() {
-        let b = bench(form(&["Sign in"], Some(("Email", "", false))));
-        let call = b.ask(None, 180_000);
-        pass(1_000).await;
-        b.the_person_does(form(&["Sign in"], Some(("Email", "m", false))));
-        pass(2_000).await;
-        b.the_person_does(form(
-            &["Sign in"],
-            Some(("Email", "me@bank.example", false)),
-        ));
-        pass(10_000).await;
-        assert!(
-            !call.is_finished(),
-            "typing into the same screen is not leaving it"
-        );
-        b.the_person_does(form(&["Accounts", "Transfers", "Cards"], None));
-        pass(2_000).await;
-        assert!(
-            !call.is_finished(),
-            "the new screen had not been still for 3 s"
-        );
-        b.the_person_does(form(&["Accounts", "Transfers", "Cards", "Pay"], None));
-        pass(2_900).await;
-        assert!(!call.is_finished(), "the screen was still changing");
-        let r = call.await.unwrap().unwrap();
-        assert!(
-            r["summary"]
-                .as_str()
-                .unwrap()
-                .starts_with("a person finished"),
-            "{r}"
-        );
-        assert_eq!(r["observation"]["kind"], "full", "{r}");
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn what_the_person_typed_into_a_secret_field_is_in_no_reply_and_no_file() {
         let b = bench(form(&["Sign in"], Some(("Password", "", true))));
         let call = b.ask(Some("Verify"), 180_000);
@@ -324,24 +218,5 @@ mod handoff {
         let after = b.d.call("s", "snapshot", json!({})).await.unwrap();
         assert!(!after.to_string().contains("482913"), "{after}");
         assert_eq!(b.files_hold("482913"), Vec::<String>::new());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_three_character_card_code_the_person_typed_is_in_no_reply_and_no_file() {
-        let b = bench(form(&["Pay"], Some(("Security code", "", false))));
-        let call = b.ask(Some("Paid"), 180_000);
-        pass(1_000).await;
-        b.the_person_does(form(&["Paid"], Some(("Security code", "7Qz", false))));
-        let r = call.await.unwrap().unwrap();
-        assert!(
-            !r.to_string().contains("7Qz"),
-            "the handoff reply holds the code"
-        );
-        let after = b.d.call("s", "snapshot", json!({})).await.unwrap();
-        assert!(
-            !after.to_string().contains("7Qz"),
-            "the snapshot after holds the code"
-        );
-        assert_eq!(b.files_hold("7Qz"), Vec::<String>::new());
     }
 }

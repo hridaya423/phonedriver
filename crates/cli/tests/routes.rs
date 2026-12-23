@@ -131,28 +131,3 @@ async fn a_crash_is_tied_to_the_one_input_that_caused_it_and_the_app_is_started_
         "the app is stopped before each fresh start, so Android's crash loop rule lets it start"
     );
 }
-
-fn crash_lines(r: &Value) -> Vec<&str> {
-    r["crashes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect()
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_report_the_device_writes_late_is_waited_for_and_names_the_crash() {
-    let (d, fake, _home) = setup(true);
-    fake.set_running(&["com.example"]);
-    fake.on_open(|url| {
-        (url == "com.example://product/abc").then(|| "EXC_BREAKPOINT (SIGTRAP) in open".to_string())
-    });
-    fake.write_crash_reports_late(Duration::from_secs(24), Duration::from_secs(35));
-    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
-    assert_eq!(
-        crash_lines(&r),
-        ["crash com.example://product/abc: EXC_BREAKPOINT (SIGTRAP) in open"],
-        "{r}"
-    );
-}

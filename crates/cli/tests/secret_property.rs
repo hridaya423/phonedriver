@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::shards::in_shards;
 use async_trait::async_trait;
 use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
@@ -1186,13 +1187,24 @@ fn run<F: std::future::Future>(f: F) -> F::Output {
 
 static COVERAGE: Mutex<(usize, usize, usize, usize, usize, usize)> = Mutex::new((0, 0, 0, 0, 0, 0));
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, failure_persistence: None, ..ProptestConfig::default() })]
-
-    #[test]
-    fn a_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field(
-        steps in steps(), full in any::<bool>(), ears in prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)], fails in prop::bool::weighted(0.15), keys in prop::bool::weighted(0.3), sim in prop::bool::weighted(0.3),
-    ) {
+#[test]
+fn a_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field() {
+    let config = ProptestConfig {
+        cases: 256,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    let drawn = || {
+        (
+            steps(),
+            any::<bool>(),
+            prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)],
+            prop::bool::weighted(0.15),
+            prop::bool::weighted(0.3),
+            prop::bool::weighted(0.3),
+        )
+    };
+    in_shards(8, config, drawn, |(steps, full, ears, fails, keys, sim)| {
         let home = tempfile::tempdir().unwrap();
         let seen = run(session(&steps, full, ears, fails, keys, sim, home.path()));
         {
@@ -1203,10 +1215,18 @@ proptest! {
             c.3 += seen.secrets;
             c.4 += seen.wipes.0;
             c.5 += seen.wipes.1;
-            eprintln!("coverage: {} types that worked, {} that were refused or failed, {} shell commands, {} secrets, {} fields emptied with backspaces ({} of them the password field)", c.0, c.1, c.2, c.3, c.4, c.5);
+            eprintln!(
+                "coverage: {} types that worked, {} that were refused or failed, {} shell commands, {} secrets, {} fields emptied with backspaces ({} of them the password field)",
+                c.0, c.1, c.2, c.3, c.4, c.5
+            );
         }
-        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}, keys only {keys}, simulator {sim}", seen.leaks.join("\n"));
-    }
+        prop_assert!(
+            seen.leaks.is_empty(),
+            "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}, keys only {keys}, simulator {sim}",
+            seen.leaks.join("\n")
+        );
+        Ok(())
+    });
 }
 
 /// Letters no reply of the daemon's own holds, for secrets of one to three characters.
@@ -1426,138 +1446,6 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
     }
 }
 
-#[test]
-fn every_kind_of_step_works_on_the_fake_phone() {
-    let home = tempfile::tempdir().unwrap();
-    let steps = vec![
-        Step::Tap(Field::Note),
-        Step::Type {
-            flagged: true,
-            into: Aim::Note,
-            submit: false,
-            append: false,
-            in_batch: false,
-            short: 0,
-        },
-        Step::Type {
-            flagged: true,
-            into: Aim::Password,
-            submit: false,
-            append: false,
-            in_batch: false,
-            short: 0,
-        },
-        Step::Type {
-            flagged: true,
-            into: Aim::Focused,
-            submit: false,
-            append: true,
-            in_batch: false,
-            short: 0,
-        },
-        Step::Shell {
-            flagged: true,
-            echoes: true,
-        },
-        Step::RecordStart,
-        Step::Snapshot,
-        Step::Layout,
-        Step::Find,
-        Step::Check {
-            field: Field::Note,
-            wrong: false,
-        },
-        Step::Check {
-            field: Field::Note,
-            wrong: true,
-        },
-        Step::RecordStop,
-        Step::Page,
-        Step::Notifications { waited: false },
-        Step::Notifications { waited: true },
-        Step::Landmark,
-        Step::Setting { restore: false },
-        Step::Setting { restore: true },
-        Step::Files,
-        Step::Handoff { echoes: true },
-        Step::Handoff { echoes: false },
-        Step::Takeover,
-        Step::Requests { all: true },
-        Step::Requests { all: false },
-        Step::Teach,
-        Step::Remark,
-        Step::Fault { hangs: false },
-        Step::Fault { hangs: true },
-        Step::Cut {
-            shows: 8,
-            halved: false,
-        },
-        Step::Cut {
-            shows: 12,
-            halved: true,
-        },
-        Step::Persona {
-            in_batch: true,
-            noted: false,
-        },
-        Step::Snapshot,
-        Step::Journal,
-    ];
-    let simulator = tempfile::tempdir().unwrap();
-    let set = run(session(
-        &steps,
-        true,
-        Ears::All,
-        false,
-        false,
-        true,
-        simulator.path(),
-    ));
-    assert!(set.leaks.is_empty(), "{}", set.leaks.join("\n"));
-    assert_eq!(
-        set.faults, 4,
-        "each pushed fault reaches a tap's reply and a wait's error"
-    );
-    assert_eq!(
-        set.owed, 4,
-        "each pushed fault reaches a failed tap and a failed batch step"
-    );
-    assert_eq!(
-        (set.typed_ok, set.typed_refused, set.placed),
-        (2, 1, 3),
-        "on a Simulator two typed secrets and a persona's password are set, and one cannot be added to a password field's dots"
-    );
-    let seen = run(session(
-        &steps,
-        true,
-        Ears::All,
-        false,
-        false,
-        false,
-        home.path(),
-    ));
-    assert_eq!(
-        (
-            seen.typed_ok,
-            seen.typed_refused,
-            seen.shells,
-            seen.checks,
-            seen.settings,
-            seen.secrets,
-            seen.by_hand
-        ),
-        (3, 0, 1, 1, 2, 7, 1)
-    );
-    assert_eq!(
-        seen.cuts, 2,
-        "each secret lying across a cut is read back masked up to the mark"
-    );
-    assert_eq!(
-        seen.laid, 1,
-        "the layout check read two elements over each other"
-    );
-}
-
 /// The value `phonedriver expose` reads for the secret steps of a run, from the environment of the server.
 const EXPOSED_VAR: &str = "PHONEDRIVER_SECRET_1";
 const EXPOSED_SECRET: &str = "Ex0pW4zR8nB3c";
@@ -1701,13 +1589,15 @@ async fn exposed_session(
 
 static TYPED: Mutex<(usize, usize)> = Mutex::new((0, 0));
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: None, ..ProptestConfig::default() })]
-
-    #[test]
-    fn an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field(
-        steps in run_steps(), from in 1usize..6, screen_too in any::<bool>(),
-    ) {
+#[test]
+fn an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field() {
+    let config = ProptestConfig {
+        cases: 32,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    let drawn = || (run_steps(), 1usize..6, any::<bool>());
+    in_shards(16, config, drawn, |(steps, from, screen_too)| {
         let from = from.min(steps.len());
         let dir = tempfile::tempdir().unwrap();
         let (leaks, typed) = tokio::runtime::Runtime::new()
@@ -1717,10 +1607,18 @@ proptest! {
             let mut c = TYPED.lock().unwrap();
             c.0 += 1;
             c.1 += usize::from(typed);
-            eprintln!("coverage: {} exposed runs, {} typed the secret into the password field", c.0, c.1);
+            eprintln!(
+                "coverage: {} exposed runs, {} typed the secret into the password field",
+                c.0, c.1
+            );
         }
-        prop_assert!(leaks.is_empty(), "\n{}\nsteps: {steps:?}, from {from}, screen {screen_too}", leaks.join("\n"));
-    }
+        prop_assert!(
+            leaks.is_empty(),
+            "\n{}\nsteps: {steps:?}, from {from}, screen {screen_too}",
+            leaks.join("\n")
+        );
+        Ok(())
+    });
 }
 
 #[derive(Debug, Clone)]
@@ -1918,4 +1816,136 @@ proptest! {
         let leaks = run(roam_secret_session(&steps, dir.path()));
         prop_assert!(leaks.is_empty(), "\n{}\nsteps: {steps:?}", leaks.join("\n"));
     }
+}
+
+#[test]
+fn every_kind_of_step_works_on_the_fake_phone() {
+    let home = tempfile::tempdir().unwrap();
+    let steps = vec![
+        Step::Tap(Field::Note),
+        Step::Type {
+            flagged: true,
+            into: Aim::Note,
+            submit: false,
+            append: false,
+            in_batch: false,
+            short: 0,
+        },
+        Step::Type {
+            flagged: true,
+            into: Aim::Password,
+            submit: false,
+            append: false,
+            in_batch: false,
+            short: 0,
+        },
+        Step::Type {
+            flagged: true,
+            into: Aim::Focused,
+            submit: false,
+            append: true,
+            in_batch: false,
+            short: 0,
+        },
+        Step::Shell {
+            flagged: true,
+            echoes: true,
+        },
+        Step::RecordStart,
+        Step::Snapshot,
+        Step::Layout,
+        Step::Find,
+        Step::Check {
+            field: Field::Note,
+            wrong: false,
+        },
+        Step::Check {
+            field: Field::Note,
+            wrong: true,
+        },
+        Step::RecordStop,
+        Step::Page,
+        Step::Notifications { waited: false },
+        Step::Notifications { waited: true },
+        Step::Landmark,
+        Step::Setting { restore: false },
+        Step::Setting { restore: true },
+        Step::Files,
+        Step::Handoff { echoes: true },
+        Step::Handoff { echoes: false },
+        Step::Takeover,
+        Step::Requests { all: true },
+        Step::Requests { all: false },
+        Step::Teach,
+        Step::Remark,
+        Step::Fault { hangs: false },
+        Step::Fault { hangs: true },
+        Step::Cut {
+            shows: 8,
+            halved: false,
+        },
+        Step::Cut {
+            shows: 12,
+            halved: true,
+        },
+        Step::Persona {
+            in_batch: true,
+            noted: false,
+        },
+        Step::Snapshot,
+        Step::Journal,
+    ];
+    let simulator = tempfile::tempdir().unwrap();
+    let set = run(session(
+        &steps,
+        true,
+        Ears::All,
+        false,
+        false,
+        true,
+        simulator.path(),
+    ));
+    assert!(set.leaks.is_empty(), "{}", set.leaks.join("\n"));
+    assert_eq!(
+        set.faults, 4,
+        "each pushed fault reaches a tap's reply and a wait's error"
+    );
+    assert_eq!(
+        set.owed, 4,
+        "each pushed fault reaches a failed tap and a failed batch step"
+    );
+    assert_eq!(
+        (set.typed_ok, set.typed_refused, set.placed),
+        (2, 1, 3),
+        "on a Simulator two typed secrets and a persona's password are set, and one cannot be added to a password field's dots"
+    );
+    let seen = run(session(
+        &steps,
+        true,
+        Ears::All,
+        false,
+        false,
+        false,
+        home.path(),
+    ));
+    assert_eq!(
+        (
+            seen.typed_ok,
+            seen.typed_refused,
+            seen.shells,
+            seen.checks,
+            seen.settings,
+            seen.secrets,
+            seen.by_hand
+        ),
+        (3, 0, 1, 1, 2, 7, 1)
+    );
+    assert_eq!(
+        seen.cuts, 2,
+        "each secret lying across a cut is read back masked up to the mark"
+    );
+    assert_eq!(
+        seen.laid, 1,
+        "the layout check read two elements over each other"
+    );
 }

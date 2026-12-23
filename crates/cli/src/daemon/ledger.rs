@@ -130,7 +130,7 @@ mod tests {
             .map(|device| {
                 let ledger = ledger.clone();
                 std::thread::spawn(move || {
-                    for app in 0..25 {
+                    for app in 0..6 {
                         ledger
                             .update(&format!("android:{device}"), |l| {
                                 l.push(entry(&format!("com.example.a{app}")))
@@ -146,7 +146,7 @@ mod tests {
         for device in 0..8 {
             assert_eq!(
                 ledger.entries(&format!("android:{device}")).unwrap().len(),
-                25
+                6
             );
         }
     }

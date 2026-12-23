@@ -227,36 +227,3 @@ fn text(value: &plist::Value) -> String {
         _ => String::new(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_defaults_exports_for_a_domain_replaces_what_its_file_said() {
-        let mut snapshot = Snapshot::default();
-        snapshot.preferences.insert(
-            "dev.example".into(),
-            [("dark".into(), "false".into())].into(),
-        );
-        snapshot
-            .preferences
-            .insert("gone".into(), [("a".into(), "1".into())].into());
-        let plist = |body: &str| {
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">{body}</plist>"
-            )
-        };
-        let new = plist("<dict><key>dark</key><true/><key>note</key><string>x</string></dict>");
-        with_export(&mut snapshot, "dev.example", new.as_bytes()).unwrap();
-        with_export(&mut snapshot, "gone", plist("<dict/>").as_bytes()).unwrap();
-        with_export(&mut snapshot, "never", plist("<dict/>").as_bytes()).unwrap();
-        assert_eq!(snapshot.preferences["dev.example"]["dark"], "true");
-        assert_eq!(snapshot.preferences["dev.example"]["note"], "x");
-        assert_eq!(
-            snapshot.preferences.keys().collect::<Vec<_>>(),
-            ["dev.example"]
-        );
-        assert!(with_export(&mut snapshot, "dev.example", b"not a plist").is_err());
-    }
-}

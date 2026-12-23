@@ -73,24 +73,6 @@ fn the_testbeds_taps_tab_renders_the_same_lines_through_either_tree() {
     same("taps");
 }
 
-#[test]
-fn the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree()
-{
-    same("keyboard");
-    let top = |wire: &Value| {
-        let tree = map::raw_tree(wire.clone(), SCREEN).unwrap();
-        let keyboard = tree.windows.iter().find(|w| w.kind == "input_method");
-        keyboard.unwrap().bounds.y
-    };
-    let axp = simtree::translate(&fixture("keyboard", "axp"), false).unwrap();
-    assert_eq!(top(&axp.wire), top(&fixture("keyboard", "runner")));
-}
-
-#[test]
-fn a_permission_prompt_over_the_home_screen_renders_the_same_lines_through_either_tree() {
-    same("alert");
-}
-
 /// Settings' root list as simio reads it since it asks for a scroll view's content size (decision D1156), and the lines
 /// the runner's snapshot of the same screen printed in the same session (iPhone 17 Pro Simulator, iOS 26.5,
 /// 2026-12-04).

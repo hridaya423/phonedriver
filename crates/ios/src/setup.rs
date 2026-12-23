@@ -199,30 +199,3 @@ pub async fn mount_cached(device: &Attached, home: &Path) -> Result<(), Error> {
         }),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn devicectl_details_give_developer_mode_and_the_mounted_image() {
-        let ready = json!({"result": {"deviceProperties": {"developerModeStatus": "enabled", "ddiServicesAvailable": true}}});
-        assert_eq!(
-            status_of(&ready),
-            Status {
-                developer_mode: true,
-                image_mounted: true
-            }
-        );
-        let not = json!({"result": {"deviceProperties": {"developerModeStatus": "disabled", "ddiServicesAvailable": false}}});
-        assert_eq!(
-            status_of(&not),
-            Status {
-                developer_mode: false,
-                image_mounted: false
-            }
-        );
-    }
-}

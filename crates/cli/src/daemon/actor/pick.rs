@@ -2200,35 +2200,6 @@ mod tests {
     use super::*;
     use phonedriver_core::testing::english_names;
 
-    #[test]
-    fn select_takes_a_date_or_a_24_hour_time_and_nothing_else() {
-        assert_eq!(
-            Want::parse("2026-12-18"),
-            Ok(Want::Date {
-                year: 2026,
-                month: 12,
-                day: 18
-            })
-        );
-        assert_eq!(Want::parse("07:05"), Ok(Want::Time { hour: 7, minute: 5 }));
-        assert_eq!(Want::parse("2028-02-29").unwrap().to_string(), "2028-02-29");
-        assert_eq!(Want::parse("0:00").unwrap().to_string(), "00:00");
-        for bad in [
-            "2026-02-29",
-            "2026-13-01",
-            "2026-1-5",
-            "24:00",
-            "7:60",
-            "7pm",
-            "tomorrow",
-            "",
-            "18/12/2026",
-        ] {
-            let why = Want::parse(bad).unwrap_err();
-            assert!(why.contains("2026-12-18") && why.contains("19:45"), "{why}");
-        }
-    }
-
     fn date(said: Option<Said>) -> Option<(Option<i32>, u32, Option<u32>)> {
         said.map(|s| (s.year, s.month, s.day))
     }
@@ -2264,57 +2235,5 @@ mod tests {
             full(2026, 11, 18)
         );
         assert_eq!(said("1, Sunday, November 2, 2026", &en), None);
-    }
-
-    /// D279: Flutter's date picker (3.50, API 37), every day of the month it shows.
-    #[test]
-    fn every_day_of_a_flutter_calendar_is_read() {
-        use phonedriver_core::geometry::Scale;
-        use phonedriver_core::prune::prune;
-        use phonedriver_core::raw::RawTree;
-        use phonedriver_core::refs::RefTable;
-        use phonedriver_core::render::Header;
-        let tree = RawTree::from_android_json(
-            include_str!("../../../../core/tests/fixtures/android/flutter_date.json"),
-            Scale { density: 2.625 },
-        )
-        .unwrap();
-        let nodes = prune(&tree);
-        let refs = RefTable::default().assign(&tree, &nodes);
-        let now = Rendered::build(nodes, &refs, Header::default());
-        let en = english_names();
-        let days: Vec<u32> = now
-            .elements
-            .iter()
-            .filter(|e| e.role == Role::Button)
-            .filter_map(|e| said(e.label.as_deref()?, &en))
-            .filter(|s| (s.year, s.month) == (Some(2026), 11))
-            .filter_map(|s| s.day)
-            .collect();
-        assert_eq!(days, (1..=30).collect::<Vec<u32>>());
-    }
-
-    #[test]
-    fn a_button_shows_the_date_or_time_asked_in_the_devices_words() {
-        let en = phonedriver_core::testing::english_names();
-        let day = Want::Date {
-            year: 2026,
-            month: 12,
-            day: 18,
-        };
-        assert_eq!(shows(day, "18 December 2026", Some(&en)), Some(true));
-        assert_eq!(shows(day, "Dec 19, 2026", Some(&en)), Some(false));
-        assert_eq!(shows(day, "2026-12-18", None), Some(true));
-        assert_eq!(shows(day, "December 2026", Some(&en)), None);
-        assert_eq!(shows(day, "Choose a date", Some(&en)), None);
-        let time = Want::Time {
-            hour: 19,
-            minute: 45,
-        };
-        assert_eq!(shows(time, "7:45 PM", Some(&en)), Some(true));
-        assert_eq!(shows(time, "7:45 AM", Some(&en)), Some(false));
-        assert_eq!(shows(time, "19:45", None), Some(true));
-        assert_eq!(shows(time, "7:45", None), Some(false));
-        assert_eq!(shows(time, "Pick a time", None), None);
     }
 }

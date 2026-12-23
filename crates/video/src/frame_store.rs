@@ -566,52 +566,6 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_turn_clockwise_moves_the_left_edge_to_the_top() {
-        let frame = Frame::from_i420(
-            4,
-            2,
-            vec![1, 2, 3, 4, 5, 6, 7, 8],
-            vec![10, 20],
-            vec![30, 40],
-        );
-        let turned = frame.rotated_cw();
-        assert_eq!((turned.width, turned.height), (2, 4));
-        assert_eq!(turned.y, [5, 1, 6, 2, 7, 3, 8, 4]);
-        assert_eq!(turned.u, [10, 20]);
-        assert_eq!(turned.v, [30, 40]);
-    }
-
-    #[test]
-    fn a_turned_frame_has_the_thumbnail_and_size_of_its_upright_picture() {
-        let (w, h) = (24u32, 16u32);
-        let y: Vec<u8> = (0..w * h).map(|i| ((i * 7) % 251) as u8).collect();
-        let (u, v) = (
-            vec![90; (w * h / 4) as usize],
-            vec![140; (w * h / 4) as usize],
-        );
-        let stored = Frame::from_i420(w, h, y, u, v);
-        let store = FrameStore::new(1.0);
-        let mut eager = stored.clone();
-        for quarters in 1..=3u8 {
-            eager = eager.rotated_cw();
-            let lazy = stored.clone().turned(quarters);
-            assert_eq!(lazy.display_size(), (eager.width, eager.height));
-            let (a, b) = (store.thumb(&lazy), store.thumb(&eager));
-            assert_eq!((a.cols, a.rows), (b.cols, b.rows), "{quarters} quarters");
-            assert_eq!(a.luma, b.luma, "{quarters} quarters");
-            let up = lazy.upright();
-            assert_eq!(
-                (up.width, up.height, &up.y),
-                (eager.width, eager.height, &eager.y),
-                "{quarters} quarters"
-            );
-        }
-        let whole = stored.clone().turned(3).turned(1);
-        assert_eq!(whole.display_size(), (w, h));
-        assert_eq!(whole.upright().y, stored.y);
-    }
-
-    #[test]
     fn a_thumbnail_is_the_mean_of_each_block_of_the_upright_picture() {
         let dims = [
             (1u32, 1u32),
@@ -694,76 +648,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_picture_that_changed_size_counts_as_the_whole_screen_and_an_empty_one_as_nothing() {
-        let empty = Picture {
-            luma: Vec::new(),
-            cols: 0,
-            rows: 0,
-            sample_pt: 4.0,
-        };
-        let (area, boxed, cells) = FrameStore::change(&empty, &empty, (10.0, 20.0));
-        assert_eq!((area, boxed), (0.0, None));
-        assert_eq!(cells.map(|c| c.count()), Some(0));
-        let other = Picture {
-            luma: vec![0; 6],
-            cols: 3,
-            rows: 2,
-            sample_pt: 4.0,
-        };
-        let (area, boxed, cells) = FrameStore::change(&empty, &other, (10.0, 20.0));
-        assert_eq!(area, 200.0);
-        assert_eq!(
-            boxed,
-            Some(Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 10.0,
-                h: 20.0
-            })
-        );
-        assert!(cells.is_none());
-    }
-
-    #[test]
-    fn the_samples_a_picture_changed_are_the_ones_the_box_and_the_area_name() {
-        let (cols, rows) = (7usize, 5usize);
-        let before = Picture {
-            luma: (0..cols * rows).map(|i| (i * 3 % 200) as u8).collect(),
-            cols,
-            rows,
-            sample_pt: 2.0,
-        };
-        let mut after = before.clone();
-        after.luma[2 * cols + 5] = before.luma[2 * cols + 5] + CHANGED_LEVELS + 1;
-        after.luma[2 * cols + 4] = before.luma[2 * cols + 4].wrapping_sub(CHANGED_LEVELS + 1);
-        let (count, bounds) = changed_samples(&before, &after);
-        let (area, boxed, cells) = FrameStore::change(&before, &after, (14.0, 10.0));
-        assert_eq!(count, 2);
-        assert_eq!(area, 8.0);
-        assert_eq!(
-            boxed,
-            Some(Rect {
-                x: 8.0,
-                y: 4.0,
-                w: 4.0,
-                h: 2.0
-            })
-        );
-        let cells = cells.expect("samples");
-        assert_eq!((cells.cols(), cells.rows()), (cols, rows));
-        for r in 0..rows {
-            for c in 0..cols {
-                let i = r * cols + c;
-                assert_eq!(
-                    cells.get(c, r),
-                    before.luma[i].abs_diff(after.luma[i]) > CHANGED_LEVELS,
-                    "sample {c},{r}"
-                );
-            }
-        }
-        assert_eq!(bounds, Some((4, 2, 5, 2)));
     }
 }

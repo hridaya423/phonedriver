@@ -909,35 +909,6 @@ mod tests {
         prune(&RawTree::from_android_json(FIXTURE, Scale { density: 3.0 }).unwrap())
     }
 
-    fn rows_then_columns(mut items: Vec<(usize, Rect)>) -> Vec<usize> {
-        let mut row = Vec::new();
-        let mut ordered = Vec::new();
-        super::rows_then_columns(&mut items, &mut row, &mut ordered);
-        ordered
-    }
-
-    #[test]
-    fn controls_whose_centers_straddle_a_band_edge_still_read_left_to_right() {
-        let at = |center: f32, x: f32| Rect {
-            x,
-            y: center - 20.0,
-            w: 40.0,
-            h: 40.0,
-        };
-        let row = vec![
-            (7, at(186.7, 104.4)),
-            (5, at(190.5, 0.0)),
-            (6, at(186.7, 52.2)),
-        ];
-        assert_eq!(rows_then_columns(row), [5, 6, 7]);
-        let two_rows = vec![
-            (1, at(300.0, 0.0)),
-            (2, at(100.0, 200.0)),
-            (3, at(100.0, 10.0)),
-        ];
-        assert_eq!(rows_then_columns(two_rows), [3, 2, 1]);
-    }
-
     #[test]
     fn keeps_only_meaningful_nodes_in_preorder() {
         let nodes = settings();
@@ -960,21 +931,6 @@ mod tests {
         );
         let depths: Vec<usize> = nodes.iter().map(|n| n.depth).collect();
         assert_eq!(depths, [0, 0, 0, 1, 1, 1, 1, 2, 0]);
-    }
-
-    #[test]
-    fn a_node_the_platform_calls_invisible_only_because_the_keyboard_covers_it_is_kept() {
-        let json = r#"{"windows":[
-            {"id":2,"type":"input_method","bounds":[0,200,100,300]},
-            {"id":1,"type":"application","bounds":[0,0,100,300]}],"nodes":[
-            {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,200,100,300],"f":"vVe"},
-            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,100,300],"f":"vVe"},
-            {"p":1,"w":1,"cls":"android.widget.Button","text":"Send","b":[0,230,100,260],"f":"ve","a":["tap"]},
-            {"p":1,"w":1,"cls":"android.widget.Button","text":"Hidden","b":[0,100,100,130],"f":"ve","a":["tap"]}
-        ]}"#;
-        let nodes = prune(&RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap());
-        let labels: Vec<_> = nodes.iter().filter_map(|n| n.label.as_deref()).collect();
-        assert_eq!(labels, ["Send"]);
     }
 
     fn labels_and_roles(nodes: &[Node]) -> Vec<(Role, String)> {

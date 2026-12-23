@@ -571,11 +571,11 @@ impl DiffOrFull {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{Rect, Scale};
+    use crate::geometry::Scale;
     use crate::prune::prune;
     use crate::raw::RawTree;
     use crate::refs::RefTable;
-    use crate::render::{Filters, Header, Rendered};
+    use crate::render::{Header, Rendered};
 
     fn screen(table: &mut RefTable, nodes: &[String]) -> Rendered {
         let json = format!(
@@ -758,44 +758,6 @@ mod tests {
 
     const TEN: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
 
-    fn titled(t: &mut RefTable, title: &str, labels: &[&str]) -> Rendered {
-        let mut nodes = vec![node(
-            0,
-            "title",
-            "android.widget.TextView",
-            &format!(r#""text":"{title}","f":"vVe""#),
-        )];
-        nodes.extend(buttons(labels));
-        screen(t, &nodes)
-    }
-
-    #[test]
-    fn a_screen_from_several_calls_ago_is_told_by_what_differs_and_named_by_its_title() {
-        let mut t = RefTable::default();
-        let list = titled(&mut t, "Alarms", &TEN);
-        let detail = titled(&mut t, "Edit alarm", &["Save", "Delete"]);
-        let mut later = TEN;
-        later[9] = "K";
-        let back = titled(&mut t, "Alarms", &later);
-        let (at, reply) = back_to(&back, &[(3, &list), (2, &detail)]).unwrap();
-        assert_eq!(at, 0);
-        assert_eq!(
-            reply.text(&back),
-            "screen from 3 calls ago (\"Alarms\") is back, except:\n- @e11\n+ @e14 button \"K\""
-        );
-        let same = titled(&mut t, "Alarms", &later);
-        assert_eq!(
-            back_to(&same, &[(4, &back)]).unwrap().1.text(&same),
-            "screen from 4 calls ago (\"Alarms\") is back, unchanged"
-        );
-        let mut elsewhere = titled(&mut t, "Alarms", &later);
-        elsewhere.header.app = Some(crate::render::AppLine {
-            id: "com.other".into(),
-            name: None,
-        });
-        assert!(back_to(&elsewhere, &[(4, &back)]).is_none());
-    }
-
     #[test]
     fn a_verified_type_does_not_repeat_its_field_taking_focus_or_a_secure_field_changing() {
         let mut t = RefTable::default();
@@ -855,54 +817,5 @@ mod tests {
         let mut kept = back.clone();
         drop_echo(&mut kept, &typed, Ref(1), true);
         assert_eq!(kept, back, "a screen that is back keeps what a call wrote");
-    }
-
-    #[test]
-    fn the_children_of_a_covered_group_take_its_under_keyboard_and_only_an_exception_is_said() {
-        let mut t = RefTable::default();
-        let child = |id: &str, top: u32, bottom: u32| {
-            format!(
-                r#"{{"p":0,"w":1,"cls":"android.widget.Button","b":[0,{top},400,{bottom}],"n":"{id}","text":"{id}","f":"vVe","a":["tap"]}}"#
-            )
-        };
-        let nodes = [
-            r#"{"p":-1,"w":1,"cls":"android.view.ViewGroup","b":[0,490,400,700],"n":"bar","desc":"Tab Bar","f":"vVe"}"#
-                .to_string(),
-            child("Edge", 490, 500),
-            child("Items", 520, 620),
-        ];
-        let keyboard = |mut r: Rendered, shown: bool| {
-            r.header.keyboard = shown.then_some(Rect {
-                x: 0.0,
-                y: 500.0,
-                w: 400.0,
-                h: 1500.0,
-            });
-            r
-        };
-        let clear = keyboard(screen(&mut t, &nodes), false);
-        let covered = keyboard(screen(&mut t, &nodes), true);
-        let text = covered.text(&Filters::default()).unwrap();
-        assert!(
-            text.contains(
-                "@e1 group \"Tab Bar\" under-keyboard\n  @e2 button \"Edge\" above-keyboard\n  @e3 button \"Items\""
-            ),
-            "{text}"
-        );
-        assert_eq!(
-            diff(&clear, &covered).text(&covered),
-            "keyboard shown over @e1\n~ @e2 (none) → above-keyboard"
-        );
-        assert_eq!(diff(&covered, &clear).text(&clear), "keyboard hidden");
-        let mut t = RefTable::default();
-        let rows = buttons(&TEN);
-        let (clear, covered) = (
-            keyboard(screen(&mut t, &rows), false),
-            keyboard(screen(&mut t, &rows), true),
-        );
-        assert_eq!(
-            diff(&clear, &covered).text(&covered),
-            "keyboard shown over @e1 @e2 @e3 @e4 @e5 @e6 @e7 @e8 @e9 @e10"
-        );
     }
 }

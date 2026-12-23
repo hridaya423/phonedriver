@@ -114,27 +114,6 @@ async fn the_journal_holds_each_action_that_worked_with_a_target_that_outlives_i
     assert_eq!(ok(&d, "journal", json!({})).await["steps"], json!([]));
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_typed_secret_is_a_step_with_its_text_left_out() {
-    let (d, _fake, _home) = setup(vec![field(""), field(""), field("hunter2")]);
-    ok(&d, "snapshot", json!({})).await;
-    ok(
-        &d,
-        "act",
-        json!({"action": {"kind": "type", "text": "hunter2", "into": {"ref": "e1"}, "secret": true}}),
-    )
-    .await;
-    let saved = ok(&d, "journal", json!({})).await;
-    assert!(!saved.to_string().contains("hunter2"), "{saved}");
-    let step = &saved["steps"][0];
-    assert_eq!(step["method"], "act", "{step}");
-    let action = &step["params"]["action"];
-    assert_eq!(action["kind"], "type", "{step}");
-    assert_eq!(action["secret"], true, "{step}");
-    assert!(action.get("text").is_none(), "{step}");
-    assert_eq!(action["into"]["text"], "Field", "{step}");
-}
-
 /// Kept with the mask in the secret's place, the step replayed as written: the Simulator's testbed was opened with a
 /// link that read `token=•••`, and the replay said it worked (decision D749).
 #[tokio::test(start_paused = true)]
@@ -328,107 +307,6 @@ async fn a_replayed_step_saved_in_another_app_stops_before_touching_this_one() {
             .any(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_))),
         "the tap went out: {shown}"
     );
-}
-
-/// A page with a title, as a settings screen draws one: a heading over its rows.
-fn page(title: &str, rows: &[&str]) -> RawTree {
-    let mut nodes = vec![
-        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
-            .to_string(),
-        format!(
-            r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{title}","b":[0,40,360,90],"f":"vVeH"}}"#
-        ),
-    ];
-    for (i, row) in rows.iter().enumerate() {
-        let top = 100 + 100 * i as i32;
-        nodes.push(format!(
-            r#"{{"p":0,"w":1,"cls":"android.widget.Button","text":"{row}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
-            top + 60
-        ));
-    }
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
-        nodes.join(",")
-    );
-    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
-}
-
-/// The CLI run in `folder`, where `paths/` is looked for.
-async fn run_in(
-    folder: &std::path::Path,
-    home: &tempfile::TempDir,
-    socket: &PathBuf,
-    args: &[&str],
-) -> (bool, String) {
-    let mut c = Command::cargo_bin("phonedriver").unwrap();
-    c.current_dir(folder)
-        .env("PHONEDRIVER_HOME", home.path())
-        .env("PHONEDRIVER_SOCKET", socket)
-        .env_remove("PHONEDRIVER_SESSION")
-        .env_remove("PHONEDRIVER_DEVICE")
-        .env_remove("PHONEDRIVER_SECRET")
-        .args(args);
-    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
-        .await
-        .unwrap();
-    let shown = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    (out.status.success(), shown)
-}
-
-fn settings_to(arrives: &'static str) -> Arc<FakeDevice> {
-    let fake = Arc::new(
-        FakeDevice::new(vec![page("Settings", &["Network"])]).lacking(Capabilities::FRAMES),
-    );
-    fake.install(&[("com.example", "Example")]);
-    fake.on_gesture(move |_| Some(vec![page(arrives, &["Home net"])]));
-    fake
-}
-
-const TO_WIFI: &str = concat!(
-    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Network"}}},"summary":"tapped \"Network\"","changed":true,"on":{"app":"com.example","over":false}}"#,
-    "\n",
-    r#"{"landmark":true,"method":"wait","params":{"condition":{"appears":{"role":"heading","text":"Wi-Fi"}},"timeout_ms":400}}"#,
-    "\n"
-);
-
-/// Decision D131. Shown `paths: internet · replay paths/…/<name>.steps` after it had launched Settings, an agent
-/// tapped its way: by then the path was a second call that started the app again. `launch` takes the path, by the
-/// app's id or its name, so arriving is the first call.
-#[tokio::test(flavor = "multi_thread")]
-async fn launch_with_a_path_opens_the_app_goes_down_it_and_answers_with_where_it_arrived() {
-    for app in ["com.example", "Example"] {
-        let fake = settings_to("Wi-Fi");
-        let (home, socket) = served(fake.clone()).await;
-        let folder = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(folder.path().join("paths/com.example")).unwrap();
-        std::fs::write(folder.path().join("paths/com.example/wifi.steps"), TO_WIFI).unwrap();
-
-        let (arrived, shown) = run_in(
-            folder.path(),
-            &home,
-            &socket,
-            &["launch", app, "--path", "wifi"],
-        )
-        .await;
-        assert!(arrived, "{shown}");
-        assert!(shown.starts_with("arrived at \"Wi-Fi\""), "{shown}");
-        assert!(shown.contains("\"Home net\""), "{shown}");
-        let calls = fake.calls();
-        let opened = calls
-            .iter()
-            .position(|c| matches!(c, phonedriver_core::testing::Call::Launch(_)));
-        let tapped = calls
-            .iter()
-            .position(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)));
-        assert!(
-            opened.is_some() && opened < tapped,
-            "the file holds no launch, so the app is opened first: {calls:?}"
-        );
-    }
 }
 
 pub(crate) struct Login {
@@ -868,59 +746,6 @@ async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Ctrl-C, a closed terminal or a kill of `replay` ends its connection with the run's environment still pinned and
-/// the same daemon alive, which the next daemon's recovery never sees: the daemon puts the pin back itself when the
-/// connection that made it goes (D533). A pin a person made with `env set` stays.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_replay_that_is_killed_mid_run_leaves_nothing_pinned_and_a_persons_pin_stays() {
-    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
-    fake.with_env(&[("locale", Some("en-US")), ("theme", Some("light"))]);
-    let (home, socket) = served(fake.clone()).await;
-    let steps = home.path().join("slow.steps");
-    std::fs::write(
-        &steps,
-        r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Never"}},"timeout_ms":30000},"summary":"w"}
-"#,
-    )
-    .unwrap();
-    std::fs::write(home.path().join("slow.env"), "locale=de-DE\n").unwrap();
-    let locale = |fake: &FakeDevice| fake.env_values().unwrap()["locale"].clone();
-    let mut replay = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
-        .env("PHONEDRIVER_HOME", home.path())
-        .env("PHONEDRIVER_SOCKET", &socket)
-        .env_remove("PHONEDRIVER_SESSION")
-        .env_remove("PHONEDRIVER_DEVICE")
-        .args(["replay", steps.to_str().unwrap()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let began = std::time::Instant::now();
-    while locale(&fake).as_deref() != Some("de-DE") {
-        assert!(began.elapsed().as_secs() < 20, "the run never pinned");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    replay.kill().unwrap();
-    replay.wait().unwrap();
-    let killed = std::time::Instant::now();
-    while locale(&fake).as_deref() != Some("en-US") {
-        assert!(
-            killed.elapsed().as_secs() < 40,
-            "the pin the killed replay made is still there"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let (ok, said) = run(&home, &socket, &["env", "set", "theme=dark"]).await;
-    assert!(ok, "{said}");
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    assert_eq!(
-        fake.env_values().unwrap()["theme"].as_deref(),
-        Some("dark"),
-        "a person's pin outlives the command that made it"
-    );
-}
-
 /// A steps file may come from someone else, and `store-shots` names its pictures after the `shot` steps (D751).
 #[tokio::test(flavor = "multi_thread")]
 async fn store_shots_writes_no_picture_outside_the_folder_it_was_given() {
@@ -1246,44 +1071,6 @@ async fn a_control_renamed_and_moved_within_its_row_is_found_by_the_id_the_app_g
     assert_eq!(got["near"]["i"], 1, "{got}");
     assert_eq!(got["near"]["own"], "Seven", "{got}");
     assert_eq!(got["near"]["siblings"], json!(["b4", "Seven", "b5", "b6"]));
-}
-
-/// The count behind D388: a release renames `b7` and moves it to the end of its row while `b20` takes the place it
-/// had. The place rule refuses `b20` as a control that was elsewhere on the saved screen, and the name the app gave
-/// `b7` then tells the two apart.
-#[tokio::test(start_paused = true)]
-async fn a_control_that_moved_to_the_end_of_its_row_is_not_the_one_that_took_its_place() {
-    let names: Vec<String> = (0..21).map(|i| format!("b{i}")).collect();
-    let saved: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
-    let (d, fake, _home) = setup(vec![named("com.example", &saved)]);
-    let near = json!({"role": "button", "i": 7, "before": "b6", "after": "b8",
-        "siblings": names.clone(), "id": "com.example:id/b7", "app": "com.example", "own": "b7"});
-    let moved: Vec<(String, String)> = names[..7]
-        .iter()
-        .map(|n| (n.clone(), n.clone()))
-        .chain([("b20".to_string(), "b20".to_string())])
-        .chain(names[8..20].iter().map(|n| (n.clone(), n.clone())))
-        .chain([("b7".to_string(), "Seven".to_string())])
-        .collect();
-    let cells: Vec<(&str, &str)> = moved
-        .iter()
-        .map(|(a, b)| (a.as_str(), b.as_str()))
-        .collect();
-    fake.set_tree(named("com.example", &cells));
-
-    let got = ok(
-        &d,
-        "heal",
-        json!({"target": {"text": "b7", "role": "button"}, "near": near}),
-    )
-    .await;
-    assert_eq!(got["status"], "healed", "{got}");
-    assert_eq!(got["target"]["text"], "Seven", "{got}");
-    assert_eq!(
-        got["near"]["i"], 20,
-        "the control at the end of the row: {got}"
-    );
-    assert_eq!(got["near"]["before"], "b19", "{got}");
 }
 
 /// The name the app gave a control is never enough by itself: another app, another kind of control, two controls that

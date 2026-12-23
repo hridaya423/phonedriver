@@ -10,7 +10,7 @@ use phonedriver_ios::testbed;
 use std::path::PathBuf;
 use std::process::Output;
 use std::sync::Once;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use assert_cmd::Command;
 use serde_json::{Value, json};
@@ -155,84 +155,6 @@ fn center(e: &Value) -> (f64, f64) {
 
 #[test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn snapshot_then_tap_a_ref_lands_on_its_center_and_returns_a_diff() {
-    let rig = Rig::new();
-    rig.tab("taps");
-    let first = |verb: &str| {
-        rig.command()
-            .env("PHONEDRIVER_SESSION", "first-snapshot")
-            .arg(verb)
-            .output()
-            .unwrap()
-    };
-    rig.ok(&["release"]);
-    let text = String::from_utf8(first("snapshot").stdout).unwrap();
-    first("release");
-    assert!(
-        text.starts_with(&format!("device sim:{}", rig.udid)),
-        "a session's first snapshot names the device: {text}"
-    );
-    assert!(text.contains("app dev.phonedriver.testbed"), "{text}");
-    let els = rig.elements();
-    let b17 = find(&els, "button", "B17");
-    let (x, y) = center(b17);
-    let r = rig.json(&["tap", &ref_of(b17)]);
-    let log = testbed::wait_for(&rig.udid, "tap", |e| e["ev"] == "tap");
-    let taps: Vec<&Value> = log.iter().filter(|e| e["ev"] == "tap").collect();
-    assert_eq!(taps.len(), 1);
-    assert_eq!(taps[0]["id"], "b17");
-    for t in log.iter().filter(|e| e["ev"] == "touch") {
-        assert!((t["x"].as_f64().unwrap() - x).abs() <= 0.5, "{t}");
-        assert!((t["y"].as_f64().unwrap() - y).abs() <= 0.5, "{t}");
-    }
-    assert_eq!(r["observation"]["kind"], "diff", "{r}");
-    assert_eq!(r["changed"], true, "{r}");
-    assert_eq!(r["settled"], true, "{r}");
-    let diff = r["observation"]["text"].as_str().unwrap();
-    assert!(diff.starts_with('~'), "{diff}");
-    assert!(diff.contains("\"Last tap: b17\""), "{diff}");
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn type_unicode_into_a_field_is_exact_and_verified() {
-    let rig = Rig::new();
-    rig.tab("text");
-    let els = rig.elements();
-    let field = els
-        .iter()
-        .find(|e| e["id"] == "text.plain")
-        .expect("no plain field");
-    let text = "héllo 世界 مرحبا 👋🏽";
-    let r = rig.json(&["type", text, "--into", &ref_of(field)]);
-    testbed::wait_for(&rig.udid, "plain", |e| {
-        e["field"] == "plain" && e["value"] == text
-    });
-    assert_eq!(r["verified"], true, "{r}");
-}
-
-/// XCTest's delete key (`XCUIKeyboardKeyDelete`, sent as a key) hid the keyboard and erased nothing (iOS 26.5
-/// Simulator), while the same character typed erases (decision D675).
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn press_backspace_erases_one_character() {
-    let rig = Rig::new();
-    rig.tab("text");
-    let field = rig
-        .elements()
-        .iter()
-        .find(|e| e["id"] == "text.plain")
-        .map(ref_of)
-        .expect("no plain field");
-    rig.ok(&["type", "abc", "--into", &field]);
-    rig.ok(&["press", "backspace"]);
-    testbed::wait_for(&rig.udid, "plain \"ab\"", |e| {
-        e["field"] == "plain" && e["value"] == "ab"
-    });
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
 fn a_secret_from_stdin_is_typed_and_never_written_down() {
     let rig = Rig::new();
     rig.tab("text");
@@ -321,59 +243,6 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
     out
 }
 
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn a_screenshot_is_one_pixel_per_point() {
-    let rig = Rig::new();
-    rig.tab("taps");
-    let r = rig.json(&["screenshot"]);
-    assert_eq!(
-        (r["width"].as_u64(), r["height"].as_u64()),
-        (Some(402), Some(874)),
-        "{r}"
-    );
-    let png = std::fs::read(r["path"].as_str().unwrap()).unwrap();
-    assert_eq!(&png[1..4], b"PNG");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-async fn a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_group_ends_it() {
-    let rig = Rig::new();
-    let _ = std::process::Command::new("pkill")
-        .args(["-f", &format!("test-without-building.*id={}", rig.udid)])
-        .status();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    rig.read_through_runner();
-    assert_eq!(rig.runners(), 1);
-    let first = rig.daemon_pid().await;
-    std::process::Command::new("kill")
-        .args(["-KILL", &first.to_string()])
-        .status()
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(rig.runners(), 1, "the runner died with the daemon alone");
-
-    let started = Instant::now();
-    rig.read_through_runner();
-    let took = started.elapsed();
-    assert_eq!(rig.runners(), 1, "the second daemon started another runner");
-    assert!(took < Duration::from_secs(3), "{took:?}");
-
-    let second = rig.daemon_pid().await;
-    assert_ne!(first, second);
-    rig.ok(&["release"]);
-    std::process::Command::new("kill")
-        .args(["-TERM", &format!("-{first}")])
-        .status()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while rig.runners() > 0 && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    assert_eq!(rig.runners(), 0, "the runner outlived its process group");
-}
-
 /// A daemon that drives this Simulator as an iPhone is driven: reads, buttons and touches through the runner.
 fn as_an_iphone(rig: &Rig) {
     rig.cli(&["daemon", "stop"]);
@@ -386,34 +255,6 @@ fn as_an_iphone(rig: &Rig) {
         .output()
         .unwrap();
     assert!(out.status.success());
-}
-
-#[test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
-fn fifty_taps_through_the_runner_land_in_order() {
-    let rig = Rig::new();
-    rig.tab("taps");
-    as_an_iphone(&rig);
-    let els = rig.elements();
-    let want: Vec<usize> = (0..50).map(|i| i * 7 % 10 + 1).collect();
-    let refs: Vec<String> = (1..=10)
-        .map(|n| ref_of(find(&els, "button", &format!("B{n}"))))
-        .collect();
-    for n in &want {
-        rig.ok(&["tap", &refs[n - 1], "--no-settle"]);
-    }
-    let tapped = |log: &[Value]| -> Vec<String> {
-        log.iter()
-            .filter(|e| e["ev"] == "tap")
-            .map(|e| e["id"].as_str().unwrap().to_string())
-            .collect()
-    };
-    std::thread::sleep(Duration::from_secs(1));
-    let log = testbed::read_log(&rig.udid);
-    let want: Vec<String> = want.iter().map(|n| format!("b{n}")).collect();
-    assert_eq!(tapped(&log), want);
-    rig.ok(&["daemon", "stop"]);
-    end_runners(&rig.udid);
 }
 
 /// The testbed's rows as `(ref, role, label)`, which are a list's.

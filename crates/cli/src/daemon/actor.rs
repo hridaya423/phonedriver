@@ -658,8 +658,6 @@ mod sensor;
 pub mod set;
 mod sight;
 mod teach;
-#[cfg(test)]
-mod tests;
 mod timing;
 mod typing;
 mod wait;

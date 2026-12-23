@@ -214,25 +214,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn the_first_shift_of_a_new_keyboard_is_followed_by_one_of_its_own() {
-        let (shift, o, k, h, i) = (MOD_SHIFT, 0x12, 0x0E, 0x0B, 0x0C);
-        let all = |text| keystrokes(text).unwrap();
-        assert_eq!(
-            all("Hi H"),
-            [
-                vec![shift, h],
-                vec![shift],
-                vec![i],
-                vec![0x2C],
-                vec![shift, h]
-            ]
-        );
-        assert_eq!(all("ok"), [vec![shift], vec![shift], vec![o], vec![k]]);
-        assert_eq!(all("7\u{8}"), [vec![0x24], vec![0x2A]]);
-        assert_eq!(keystrokes("oké"), None);
-    }
-
     const SCREEN: &Display = &Display {
         panel: (1000, 2000),
         scale: 1.0,
@@ -267,15 +248,5 @@ mod tests {
         assert!(!last.contacts[0].touching);
         assert!(held.iter().any(|&y| y != end), "{held:?}");
         assert!(held.iter().all(|&y| y.abs_diff(end) <= 2 * 33), "{held:?}");
-    }
-
-    #[test]
-    fn letters_digits_and_symbols_map_to_us_layout_usages() {
-        assert_eq!(char_usage('a'), Some((0x04, false)));
-        assert_eq!(char_usage('Z'), Some((0x1D, true)));
-        assert_eq!(char_usage('0'), Some((0x27, false)));
-        assert_eq!(char_usage('?'), Some((0x38, true)));
-        assert_eq!(char_usage('é'), None);
-        assert_eq!(key_usage(Key::Enter), 0x28);
     }
 }

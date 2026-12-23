@@ -69,36 +69,6 @@ fn a_lost_packet_asks_for_a_keyframe_and_passes_on_no_broken_picture() {
 }
 
 #[test]
-fn a_gap_across_the_sequence_number_wrap_is_still_a_gap() {
-    let mut d = Depacketizer::new();
-    let single = |seq: u16, ts: u32, marker: bool, nal: u8| {
-        let mut p = vec![0x80, if marker { 0xfb } else { 0x7b }];
-        p.extend_from_slice(&seq.to_be_bytes());
-        p.extend_from_slice(&ts.to_be_bytes());
-        p.extend_from_slice(&[0, 0, 0, 1]);
-        p.extend_from_slice(&[nal, 0xaa, 0xbb]);
-        p
-    };
-    assert!(matches!(
-        d.push(&single(65535, 0, true, 0x65)).as_slice(),
-        [Event::Unit(u)] if u.keyframe
-    ));
-    assert!(matches!(
-        d.push(&single(0, 1, true, 0x41)).as_slice(),
-        [Event::Unit(u)] if !u.keyframe
-    ));
-    assert!(matches!(
-        d.push(&single(2, 2, true, 0x41)).as_slice(),
-        [Event::KeyframeNeeded]
-    ));
-    assert!(d.push(&single(3, 3, true, 0x41)).is_empty());
-    assert!(matches!(
-        d.push(&single(4, 4, true, 0x65)).as_slice(),
-        [Event::Unit(u)] if u.keyframe
-    ));
-}
-
-#[test]
 fn a_decoder_that_falls_behind_publishes_only_the_newest_picture_and_still_acknowledges_every_unit()
 {
     use phonedriver_video::image::encode_png;

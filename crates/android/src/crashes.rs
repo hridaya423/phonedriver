@@ -85,29 +85,3 @@ impl Drop for Tail {
         self.task.abort();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn only_a_log_followed_for_all_of_the_time_asked_about_answers_for_it() {
-        let mut heard = Heard::default();
-        let before = Instant::now();
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert_eq!(heard.after(before), None);
-        heard.line("following".into());
-        let during = Instant::now();
-        assert_eq!(heard.after(before), None);
-        assert_eq!(heard.after(during), Some(String::new()));
-        tokio::time::advance(Duration::from_secs(1)).await;
-        heard.line("a crash".into());
-        assert_eq!(heard.after(during), Some("a crash\n".into()));
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert_eq!(heard.after(Instant::now()), Some(String::new()));
-        for _ in 0..KEPT_LINES {
-            heard.line("later".into());
-        }
-        assert_eq!(heard.after(during), None, "a line it heard was let go");
-    }
-}

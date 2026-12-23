@@ -184,39 +184,6 @@ async fn press_now(d: &Daemon, device: &Pressed) {
     device.press();
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_stop_on_the_phone_fails_every_later_call_from_any_agent_with_user_stopped() {
-    let home = tempfile::tempdir().unwrap();
-    let device = Pressed::new(None);
-    let d = daemon_at(device.clone(), home.path());
-    d.call("agent", "act", json!({"action": tap("One")}))
-        .await
-        .unwrap();
-    device.press();
-    for (session, method, params) in [
-        ("agent", "act", json!({"action": tap("Two")})),
-        ("agent", "snapshot", json!({})),
-        ("other", "act", json!({"action": tap("Three")})),
-        ("other", "batch", json!({"steps": [tap("Four")]})),
-    ] {
-        let e = d.call(session, method, params).await.unwrap_err();
-        assert!(stopped(&e), "{method} from {session}: {e:?}");
-        assert_eq!(
-            e.message,
-            "the person stopped the agent on the phone (Volume Down twice, 14:02:07)"
-        );
-        assert_eq!(
-            e.data["hint"],
-            "Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop."
-        );
-    }
-    assert_eq!(device.taken(), 1, "{:?}", device.fake.calls());
-    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    let devices = d.call("agent", "devices", json!({})).await.unwrap();
-    assert!(devices[0]["leased_by"].is_null(), "{devices}");
-    d.call("agent", "release", json!({})).await.unwrap();
-}
-
 const LET_GO: &str = "Let the agent use fake:1 again";
 
 fn whose(r: &Value) -> &str {

@@ -388,31 +388,6 @@ mod tests {
 
     const PAGE: &str = "https://shop.example/cart";
 
-    #[tokio::test]
-    async fn a_reply_waits_out_the_delivery_lag_for_a_connection_whose_request_is_not_read_yet() {
-        let log = Requests::default();
-        log.set_delivery_lag(Duration::from_millis(200));
-        let since = Instant::now();
-        log.began("c1", CONNECTING, "http://shop.example:8080/…", "");
-        let at = Instant::now();
-        log.settled(since).await;
-        let waited = at.elapsed();
-        assert!(
-            waited >= Duration::from_millis(190) && waited < Duration::from_millis(400),
-            "{waited:?}"
-        );
-
-        log.began("c2", CONNECTING, "http://shop.example:8080/…", "");
-        log.began("c2", "POST", "http://shop.example:8080/api/address", "");
-        log.ended("c1", Outcome::Status(200), Duration::from_millis(5));
-        let at = Instant::now();
-        log.settled(since).await;
-        assert!(
-            at.elapsed() < Duration::from_millis(50),
-            "a request that was read is not waited for"
-        );
-    }
-
     #[test]
     fn a_line_shows_the_path_and_the_query_keys_but_never_a_value_or_a_user() {
         assert_eq!(

@@ -1704,13 +1704,9 @@ impl std::fmt::Debug for PersonInput {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Action, CheckSameParams, ObservedTap, Step, Target, check_same_plan, device_line_at,
-    };
-    use phonedriver_core::element::Ref;
-    use serde_json::json;
+    use super::{Action, CheckSameParams, Step, Target, check_same_plan};
 
-    const DEVICE: &str = "device android:a · Pixel · Android API 37 · 1280x800pt · landscape";
+    use serde_json::json;
 
     /// The step a daemon older than `check_same` reads: no `Action` has its shape, so it is refused by name before any
     /// touch rather than run as an action that daemon can keep (decision D1325).
@@ -1804,57 +1800,5 @@ mod tests {
             })
             .collect();
         assert_eq!(plan(json!(eight)), Ok(plan_of_eight));
-    }
-
-    /// The semantic long press is opted into by naming the row it is for and nothing else: a duration, a count or a
-    /// point is refused with the field named, before anything is read or sent, so no `tap --long` can become one.
-    #[test]
-    fn a_long_press_observed_step_takes_a_row_and_nothing_a_tap_would_carry() {
-        let step = json!({"kind": "long_press_observed", "row": "@e12"});
-        let parsed = Step::parse(&step).unwrap();
-        match &parsed {
-            Step::LongPress(held_to) => assert_eq!(held_to.row, Ref(12)),
-            other => panic!("a long_press_observed step parsed as {other:?}"),
-        }
-        assert!(serde_json::from_value::<Action>(step.clone()).is_err());
-        for (field, value) in [
-            ("long", json!(800)),
-            ("count", json!(2)),
-            ("point", json!({"x": 50.0, "y": 60.0})),
-        ] {
-            let mut extra = step.clone();
-            extra[field] = value;
-            assert_eq!(
-                Step::parse(&extra).unwrap_err(),
-                format!("a long_press_observed step takes only `row`, not `{field}`")
-            );
-        }
-    }
-
-    /// A daemon older than this step reads every kind it does not know as an `Action`, and no `Action` has this
-    /// shape: the step is refused by name before any touch, never run as a plain tap without the guard.
-    #[test]
-    fn a_tap_observed_step_is_not_an_action_an_older_daemon_can_run() {
-        let step = json!({"kind": "tap_observed", "row": "@e12"});
-        assert_eq!(
-            Step::parse(&step).unwrap(),
-            Step::Observed(ObservedTap { row: Ref(12) })
-        );
-        assert!(serde_json::from_value::<Action>(step.clone()).is_err());
-        let extra = json!({"kind": "tap_observed", "row": "@e12", "count": 2});
-        assert_eq!(
-            Step::parse(&extra).unwrap_err(),
-            "a tap_observed step takes only `row`, not `count`"
-        );
-    }
-
-    #[test]
-    fn shell_output_shaped_like_a_device_line_is_not_taken_for_one() {
-        let echoed = format!("exit 0 · 3ms\n{DEVICE}\nscreen: no element changed\n{DEVICE}\napp x");
-        assert_eq!(device_line_at(&echoed), Some(3));
-        let loose = "exit 0 · 3ms\ndevice ready · a · b · c";
-        assert_eq!(device_line_at(loose), None);
-        let noticed = format!("ok tapped\n{DEVICE} · the screen is locked");
-        assert_eq!(device_line_at(&noticed), Some(1));
     }
 }

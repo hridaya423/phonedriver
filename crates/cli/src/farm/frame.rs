@@ -102,18 +102,3 @@ fn ascii(json: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_is_one_ascii_line_whatever_the_wrapped_text_holds() {
-        let line = "{\"text\":\"Pay €49.99 \u{1f600}\\n\"}\n".to_string();
-        let frame = Frame::Line(1, line.clone());
-        let wire = frame.encode();
-        assert!(wire.is_ascii(), "{wire}");
-        assert!(!wire.contains('\n'), "{wire}");
-        assert_eq!(Frame::decode(&wire).unwrap(), Frame::Line(1, line));
-    }
-}

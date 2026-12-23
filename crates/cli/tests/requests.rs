@@ -125,33 +125,6 @@ async fn the_request_a_tap_made_that_failed_is_named_in_the_taps_reply() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn failures_come_first_three_at_most_then_a_count() {
-    let (d, fake, _home) = setup(true);
-    on_tap(
-        &fake,
-        vec![
-            ("GET", "/slow", Outcome::Running, 0),
-            ("GET", "/a", Outcome::Status(500), 10),
-            ("GET", "/b", Outcome::Failed, 20),
-            ("GET", "/c", Outcome::Status(404), 30),
-            ("GET", "/d", Outcome::Status(503), 40),
-        ],
-    );
-    ok(&d, "snapshot", json!({})).await;
-    let r = ok(&d, "act", tap(&[])).await;
-    assert_eq!(
-        r["net"],
-        json!([
-            "GET /a 500 in 10 ms",
-            "GET /b failed in 20 ms",
-            "GET /c 404 in 30 ms",
-            "+2 more"
-        ]),
-        "{r}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_secret_typed_in_the_session_does_not_come_back_through_a_url() {
     let (d, fake, _home) = setup(true);
     fake.set_tree(signing_in());

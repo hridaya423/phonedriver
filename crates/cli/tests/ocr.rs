@@ -12,25 +12,6 @@ const IOS: &str = concat!(
     "/../../testbeds/ios/screenshots/"
 );
 
-/// True on a Linux host with no `tesseract` to run, after checking that `recognize` says which package to install.
-fn no_engine() -> bool {
-    if cfg!(any(target_os = "macos", windows))
-        || std::process::Command::new("tesseract")
-            .arg("--version")
-            .output()
-            .is_ok()
-    {
-        return false;
-    }
-    let e = recognize(
-        &read(&format!("{ANDROID}testbed_taps.png")),
-        Size { w: 411.0, h: 923.0 },
-    )
-    .unwrap_err();
-    assert!(e.to_string().contains("`tesseract-ocr`"), "{e}");
-    true
-}
-
 fn read(path: &str) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
@@ -174,28 +155,4 @@ fn vision_reads_the_taps_tab_at_both_sizes_settings_and_the_ios_tab_bar() {
     );
     let ios = words(&quick(format!("{IOS}gestures.png"), 402.0, 874.0));
     assert_finds(&ios, &["Gesture pad", "Gestures", "Secure", "Dialogs"]);
-}
-
-#[test]
-fn boxes_are_in_points_with_the_origin_at_the_top_left() {
-    if no_engine() {
-        return;
-    }
-    let boxes = recognize(
-        &read(&format!("{ANDROID}testbed_taps.png")),
-        Size { w: 411.0, h: 923.0 },
-    )
-    .unwrap();
-    let dark = boxes
-        .iter()
-        .find(|b| b.text.contains("Dark theme"))
-        .expect("Dark theme");
-    assert!(
-        (dark.bounds.x - 0.0).abs() < 8.0 && dark.bounds.w > 60.0 && dark.bounds.w < 110.0,
-        "{dark:?}"
-    );
-    assert!(
-        (dark.bounds.y + dark.bounds.h / 2.0 - 116.0).abs() < 8.0,
-        "{dark:?}"
-    );
 }

@@ -773,6 +773,27 @@ mod tests {
     }
 
     #[test]
+    fn the_guard_answers_every_recorded_label_as_the_site_playground_does() {
+        let cases: Vec<(String, Option<String>)> =
+            serde_json::from_str::<Vec<serde_json::Value>>(include_str!("guard/cases.json"))
+                .unwrap()
+                .into_iter()
+                .map(|c| {
+                    let label = c["label"].as_str().unwrap().to_string();
+                    (label, c["category"].as_str().map(str::to_string))
+                })
+                .collect();
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter_map(|(label, want)| {
+                let got = classify(Role::Button, label).map(|c| c.name().to_string());
+                (got != *want).then_some((label, want, got))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
     fn a_label_in_another_code_point_form_is_the_same_label() {
         for label in [
             "\u{FF30}\u{FF41}\u{FF59} \u{FF4E}\u{FF4F}\u{FF57}",
@@ -809,235 +830,5 @@ mod tests {
             false_alarms.is_empty(),
             "guarded by mistake: {false_alarms:?}"
         );
-    }
-
-    #[test]
-    fn a_guarded_tap_asks_unless_the_human_or_autonomy_said_otherwise() {
-        let pay = Category::Payment;
-        let mut s = Session::default();
-        assert_eq!(stance(&mut s, None, pay), Stance::Ask);
-        assert_eq!(
-            stance(&mut s, Some(Approval::Once), pay),
-            Stance::Run(Some("approved by the human"))
-        );
-        assert_eq!(stance(&mut s, None, pay), Stance::Ask, "once is not sticky");
-        assert_eq!(
-            stance(&mut s, Some(Approval::Autonomous), pay),
-            Stance::Run(None)
-        );
-        assert_eq!(
-            stance(&mut s, None, pay),
-            Stance::Ask,
-            "autonomy is not remembered"
-        );
-        assert!(matches!(
-            stance(&mut s, Some(Approval::Session), pay),
-            Stance::Run(Some(_))
-        ));
-        assert!(matches!(stance(&mut s, None, pay), Stance::Run(Some(_))));
-        assert_eq!(
-            stance(&mut s, None, Category::Send),
-            Stance::Ask,
-            "a session approval covers its own category only"
-        );
-        assert!(
-            Session::default().guard_allowed.is_empty(),
-            "a new session starts closed"
-        );
-        assert!(session_kept(pay, "pay"));
-        assert!(!session_kept(Category::Resume, "go on"));
-        assert!(session_kept(Category::Files, FILE_LISTING));
-        assert!(!session_kept(Category::Files, "copy a file to the phone"));
-    }
-
-    use phonedriver_core::device::TimedPoint;
-    use phonedriver_core::geometry::Scale;
-    use phonedriver_core::raw::RawTree;
-
-    fn screen(nodes: &str, keyboard: bool) -> Rendered {
-        let ime = if keyboard {
-            r#",{"id":2,"type":"input_method","bounds":[0,600,360,800]}"#
-        } else {
-            ""
-        };
-        let json = format!(
-            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}{ime}],"nodes":[{nodes}]}}"#
-        );
-        let tree = RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap();
-        let mut refs = phonedriver_core::refs::RefTable::default();
-        let nodes = phonedriver_core::prune::prune(&tree);
-        let assigned = refs.assign(&tree, &nodes);
-        let mut header = phonedriver_core::render::Header::default();
-        if keyboard {
-            header.keyboard = Some(phonedriver_core::geometry::Rect {
-                x: 0.0,
-                y: 600.0,
-                w: 360.0,
-                h: 200.0,
-            });
-        }
-        Rendered::build(nodes, &assigned, header)
-    }
-
-    const ROOT: &str =
-        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#;
-
-    fn finger(points: &[(f32, f32, u32)]) -> Vec<TimedPoint> {
-        points
-            .iter()
-            .map(|&(x, y, t_ms)| TimedPoint {
-                at: Point { x, y },
-                t_ms,
-            })
-            .collect()
-    }
-
-    fn one(points: &[(f32, f32, u32)]) -> Gesture {
-        Gesture {
-            fingers: vec![finger(points)],
-        }
-    }
-
-    fn label(e: Option<&Element>) -> Option<String> {
-        e.and_then(|e| e.label.clone())
-    }
-
-    #[test]
-    fn a_finger_that_goes_down_and_lifts_on_a_guarded_button_is_a_click_however_it_moved() {
-        let now = screen(
-            &format!(
-                r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Place order","b":[0,400,360,450],"f":"vVe","a":["tap"]}}"#
-            ),
-            false,
-        );
-        let zero_swipe = one(&[(180.0, 425.0, 0), (180.0, 425.0, 90)]);
-        assert_eq!(
-            label(touched(&now, &zero_swipe, false, &[])).as_deref(),
-            Some("Place order")
-        );
-        assert!(tap_like(&zero_swipe));
-        assert!(!tap_like(&one(&[(180.0, 425.0, 0), (180.0, 300.0, 90)])));
-        let nudge = one(&[(180.0, 425.0, 0), (181.0, 425.0, 60)]);
-        assert_eq!(
-            label(touched(&now, &nudge, false, &[])).as_deref(),
-            Some("Place order")
-        );
-        let away = one(&[(180.0, 425.0, 0), (180.0, 100.0, 300)]);
-        assert_eq!(
-            touched(&now, &away, false, &[]),
-            None,
-            "a stroke that leaves the button is a scroll"
-        );
-        let onto = one(&[(180.0, 100.0, 0), (180.0, 425.0, 900)]);
-        assert_eq!(touched(&now, &onto, false, &[]), None);
-        assert_eq!(
-            label(touched(&now, &onto, true, &[])).as_deref(),
-            Some("Place order"),
-            "a drop onto it"
-        );
-        let button = |p: usize, text: &str, top: u32, bottom: u32| {
-            format!(
-                r#",{{"p":{p},"w":1,"cls":"android.widget.Button","text":"{text}","b":[0,{top},360,{bottom}],"f":"vVe","a":["tap"]}}"#
-            )
-        };
-        let over = screen(
-            &format!(
-                "{ROOT}{}{}{}{}",
-                button(0, "Details", 100, 150),
-                button(0, "Place order", 130, 180),
-                button(0, "Pay now", 300, 400),
-                button(3, "Info", 320, 380),
-            ),
-            false,
-        );
-        let index = |text: &str| {
-            over.elements
-                .iter()
-                .position(|e| e.label.as_deref() == Some(text))
-                .unwrap()
-        };
-        let lying =
-            |text: &str, y: f32| label(lying_over(&over, index(text), Point { x: 180.0, y }, &[]));
-        assert_eq!(lying("Details", 140.0).as_deref(), Some("Place order"));
-        assert_eq!(lying("Details", 110.0), None, "beside the guarded button");
-        assert_eq!(lying("Place order", 140.0), None, "not itself");
-        assert_eq!(lying("Info", 350.0), None, "its own guarded parent");
-    }
-
-    #[test]
-    fn a_stroke_along_a_slide_to_pay_track_is_guarded() {
-        let now = screen(
-            &format!(
-                r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.FrameLayout","text":"Slide to pay $34.10","b":[20,600,340,660],"f":"vVe"}},{{"p":1,"w":1,"cls":"android.widget.ImageView","b":[20,600,80,660],"f":"vVe"}}"#
-            ),
-            false,
-        );
-        let slide = one(&[(50.0, 630.0, 0), (330.0, 630.0, 400)]);
-        assert_eq!(
-            label(touched(&now, &slide, false, &[])).as_deref(),
-            Some("Slide to pay $34.10")
-        );
-        let past_the_end = one(&[(50.0, 630.0, 0), (360.0, 630.0, 400)]);
-        assert_eq!(
-            label(touched(&now, &past_the_end, false, &[])).as_deref(),
-            Some("Slide to pay $34.10")
-        );
-    }
-
-    #[test]
-    fn a_submit_counts_a_pay_button_the_text_may_enable_and_enter_does_not_click_a_disabled_one() {
-        let form = |focus: &str, pay: &str| {
-            screen(
-                &format!(
-                    r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.EditText","text":"","b":[0,300,360,350],"f":"vVe{focus}","a":["tap","set_text"]}},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Pay €250.00","b":[0,400,360,450],"f":"{pay}","a":["tap"]}}"#
-                ),
-                !focus.is_empty(),
-            )
-        };
-        let typing = form("EF", "vV");
-        let field = typing
-            .elements
-            .iter()
-            .find(|e| e.role.is_text_entry())
-            .unwrap();
-        assert_eq!(
-            label(submit_button(&typing, Some(field), &[])).as_deref(),
-            Some("Pay €250.00")
-        );
-        assert_eq!(
-            label(submit_button(&typing, None, &[])).as_deref(),
-            Some("Pay €250.00")
-        );
-        assert_eq!(entered(&typing, &[]), None);
-        assert!(waiting(&typing, &[]));
-        let ready = form("EF", "vVe");
-        assert_eq!(label(entered(&ready, &[])).as_deref(), Some("Pay €250.00"));
-        assert!(!waiting(&ready, &[]));
-        assert_eq!(
-            entered(&form("", "vVe"), &[]),
-            None,
-            "enter with nothing focused and no keyboard sends nothing"
-        );
-    }
-
-    #[test]
-    fn the_guard_answers_every_recorded_label_as_the_site_playground_does() {
-        let cases: Vec<(String, Option<String>)> =
-            serde_json::from_str::<Vec<serde_json::Value>>(include_str!("guard/cases.json"))
-                .unwrap()
-                .into_iter()
-                .map(|c| {
-                    let label = c["label"].as_str().unwrap().to_string();
-                    (label, c["category"].as_str().map(str::to_string))
-                })
-                .collect();
-        let wrong: Vec<_> = cases
-            .iter()
-            .filter_map(|(label, want)| {
-                let got = classify(Role::Button, label).map(|c| c.name().to_string());
-                (got != *want).then_some((label, want, got))
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }

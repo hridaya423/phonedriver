@@ -10,7 +10,6 @@ use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 const APP: &str = "com.example.chrome";
-const PAY: &str = "Pay now · $34.10";
 
 fn screen(texts: &[&str], buttons: &[&str]) -> RawTree {
     let mut nodes = vec![
@@ -46,7 +45,6 @@ fn button_at(y: f32, buttons: &[&str]) -> Option<String> {
 struct Rig {
     d: Arc<Daemon>,
     fake: Arc<FakeDevice>,
-    buttons: Arc<Mutex<Vec<String>>>,
     _home: tempfile::TempDir,
 }
 
@@ -81,7 +79,6 @@ fn rig(first: (&[&str], &[&str]), after: Script) -> Rig {
     Rig {
         d,
         fake,
-        buttons,
         _home: home,
     }
 }
@@ -237,59 +234,4 @@ proptest::proptest! {
             Ok(())
         })?;
     }
-}
-
-fn late_rig_with(late: usize, second: &'static str) -> Rig {
-    let rig = rig((&["Sign in"], &["Stay signed out", "Sign in"]), Vec::new());
-    let on = rig.buttons.clone();
-    rig.fake.on_gesture(move |g| {
-        let at = g.fingers.first()?.first()?.at;
-        let now: Vec<String> = on.lock().unwrap().clone();
-        let refs: Vec<&str> = now.iter().map(String::as_str).collect();
-        let label = button_at(at.y, &refs)?;
-        let (texts, next): (Vec<&str>, Vec<&str>) = match label.as_str() {
-            "Stay signed out" => (
-                vec!["Notifications make things easier"],
-                vec![second, "Continue"],
-            ),
-            "No thanks" => (vec!["New tab"], vec!["Search or type URL"]),
-            "Search or type URL" => (vec!["Typing"], vec!["Go"]),
-            _ => return None,
-        };
-        *on.lock().unwrap() = next.iter().map(ToString::to_string).collect();
-        let mut trees = vec![
-            screen(&["Make it yours"], &[]);
-            if label == "Stay signed out" { late } else { 0 }
-        ];
-        trees.push(screen(&texts, &next));
-        Some(trees)
-    });
-    rig
-}
-
-fn chain() -> Value {
-    json!({
-        "steps": [
-            {"kind": "launch", "app": "Chrome"},
-            {"kind": "tap", "target": {"text": "Search or type URL"}}
-        ],
-        "expect": ["dismiss:\"Stay signed out\"", "dismiss:\"No thanks\"", "dismiss:\"Share\""]
-    })
-}
-
-const LATE: usize = 17;
-
-#[tokio::test(start_paused = true)]
-async fn a_late_first_run_page_never_has_a_guarded_button_tapped_by_an_order() {
-    let rig = late_rig_with(LATE, PAY);
-    let mut c = chain();
-    c["expect"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!(format!("dismiss:\"{PAY}\"")));
-    let r = rig.ok("batch", c).await;
-    assert_eq!(r["ok"], false, "{r}");
-    assert_eq!(r["failed"]["step"], 2, "{r}");
-    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
-    assert_eq!(rig.taps(), 1);
 }

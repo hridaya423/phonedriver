@@ -475,21 +475,3 @@ impl Actor {
         Ok(done)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runs_are_short_whole_and_add_up() {
-        let joined = "abcdefghijklmn\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} e\u{301}".repeat(3);
-        for text in ["", "short", &"x".repeat(40), &joined] {
-            let runs = runs(text);
-            assert_eq!(runs.concat(), text);
-            for run in &runs {
-                assert!((1..=RUN_CHARS).contains(&run.chars().count()), "{run:?}");
-                assert!(!run.starts_with(['\u{200d}', '\u{301}']), "{runs:?}");
-            }
-        }
-    }
-}

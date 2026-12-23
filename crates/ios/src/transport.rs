@@ -447,31 +447,12 @@ mod tests {
     use std::io;
 
     use idevice::IdeviceError;
-    use phonedriver_core::error::{Error, UserAction};
+    use phonedriver_core::error::Error;
 
     use super::*;
 
     fn id() -> String {
         "ios:00008110-000A1B2C3D4E".to_string()
-    }
-
-    fn needs(action: UserAction) -> Error {
-        Error::NeedsUser { action }
-    }
-
-    fn listed(udid: &str, mux_id: u32, connection_type: Connection) -> UsbmuxdDevice {
-        UsbmuxdDevice {
-            connection_type,
-            udid: udid.to_string(),
-            device_id: mux_id,
-        }
-    }
-
-    fn on_cable(udid: &str, mux_id: u32) -> Attached {
-        Attached {
-            udid: udid.to_string(),
-            link: Link::Usb { mux_id },
-        }
     }
 
     #[tokio::test]
@@ -488,35 +469,6 @@ mod tests {
         };
         assert!(detail.starts_with("ios:A did not answer"), "{detail}");
         assert!(detail.contains("unlock it"), "{detail}");
-    }
-
-    #[test]
-    fn only_the_cable_listings_of_usbmuxd_count_and_each_device_once() {
-        let wifi = Connection::Network("192.168.1.20".parse().unwrap());
-        assert_eq!(
-            cabled_of(vec![
-                listed("A", 7, wifi),
-                listed("B", 3, Connection::Usb),
-                listed("B", 4, Connection::Usb),
-            ]),
-            vec![on_cable("B", 3)]
-        );
-    }
-
-    #[test]
-    fn a_device_that_does_not_know_this_host_needs_trust() {
-        assert_eq!(
-            classify(&id(), &IdeviceError::InvalidHostID),
-            needs(UserAction::TrustComputer)
-        );
-        assert_eq!(
-            classify(&id(), &IdeviceError::PairingDialogResponsePending),
-            needs(UserAction::TrustComputer)
-        );
-        assert_eq!(
-            classify(&id(), &IdeviceError::UserDeniedPairing),
-            needs(UserAction::TrustComputer)
-        );
     }
 
     fn lost() -> IdeviceError {

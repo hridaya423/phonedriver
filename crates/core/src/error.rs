@@ -1206,7 +1206,7 @@ impl Error {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
 
@@ -1525,6 +1525,8 @@ mod tests {
         for e in all_errors() {
             let (code, name) = code_of(&e);
             let v = e.to_rpc();
+            let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["code", "data", "message"], "{e:?}");
             assert_eq!(v["code"], json!(code), "{e:?}");
             assert_eq!(e.rpc_code(), code);
             assert_eq!(v["data"]["code_name"], json!(name), "{e:?}");
@@ -1540,13 +1542,5 @@ mod tests {
                 "hint of {name} starts with {first:?}: {hint}"
             );
         }
-    }
-
-    #[test]
-    fn rpc_value_has_exactly_the_protocol_keys() {
-        let v = Error::Transport { detail: "x".into() }.to_rpc();
-        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["code", "data", "message"]);
-        assert!(matches!(v["data"], Value::Object(_)));
     }
 }

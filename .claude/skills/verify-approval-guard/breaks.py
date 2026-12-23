@@ -30,9 +30,9 @@ src = open(f, "rb").read()
 old, new = (t.encode().replace(b"\n", b"\r\n" if b"\r\n" in src else b"\n") for t in (old, new))
 assert src.count(old) == 1, (name, src.count(old))
 open(f, "wb").write(src.replace(old, new))
-command = ["cargo", "test", "-p", "phonedriver", "--test", "all", "guard_property::"]
+command = ["cargo", "test", "-p", "phonedriver", "--test", "all", "--", "guard_property::", "guard::two_guarded_taps"]
 try:
-    subprocess.run(command + ["--no-run"], capture_output=True)
+    subprocess.run(command[:command.index("--")] + ["--no-run"], capture_output=True)
     code, out = limit.run(command, f"{OUT}/break-{name}.txt")
 finally:
     open(f, "wb").write(src)

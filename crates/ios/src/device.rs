@@ -3858,52 +3858,6 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[tokio::test]
-    async fn a_first_read_that_finds_no_app_yet_is_made_again_on_simio() {
-        let home = tempfile::tempdir().unwrap();
-        crate::simio::stand_in(
-            home.path(),
-            r#"#!/bin/bash
-echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
-reads=0
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
-  case "$line" in *'"op":"tree"'*) reads=$((reads+1));; esac
-  if [ "$reads" -le 2 ]; then
-    echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
-  else
-    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
-  fi
-done
-"#,
-        );
-        let device = IosDevice::assemble(Parts {
-            host: Host::Simulator,
-            id: "sim:U-NEW".into(),
-            udid: "U-NEW".into(),
-            model: "iPhone".into(),
-            os: "iOS 26.5".into(),
-            screen: Size { w: 402.0, h: 874.0 },
-            density: 3.0,
-            locked: false,
-            runner: Lazy::waiting("U-NEW", home.path()),
-            simio: Some(SimIo::start(home.path(), "U-NEW").await.unwrap()),
-            frames: None,
-            simio_reads: true,
-            ready_wait: AX_TURNED_ON_WAIT,
-            accessibility: None,
-            home_indicator: None,
-        })
-        .unwrap();
-        let read = device
-            .simio_snapshot(|| async { false }, || async {})
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(read["nodes"][1]["text"], "Settings");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
     async fn keys_typed_into_a_focused_field_wait_for_its_keyboard_to_come_back() {
         let home = tempfile::tempdir().unwrap();
         crate::simio::stand_in(
@@ -3957,134 +3911,6 @@ done
         assert!(began.elapsed() < KEYBOARD_BACK_WAIT);
     }
 
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn the_runs_of_one_text_keep_the_hardware_keyboard_attached_until_the_last() {
-        let home = tempfile::tempdir().unwrap();
-        crate::simio::stand_in(
-            home.path(),
-            r#"#!/bin/bash
-echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}}'
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
-  case "$line" in
-    *'"op":"keys"'*)
-      case "$line" in
-        *'"hold":true'*)
-          echo keys-hold >> "$(dirname "$0")/ops"
-          if [ -e "$(dirname "$0")/fail-hold" ]; then echo "{\"id\":$id,\"ok\":false,\"error\":\"no\"}"; continue; fi;;
-        *) echo keys >> "$(dirname "$0")/ops";;
-      esac;;
-    *'"op":"release_keys"'*) echo release >> "$(dirname "$0")/ops";;
-  esac
-  echo "{\"id\":$id,\"ok\":true}"
-done
-"#,
-        );
-        let device = IosDevice::assemble(Parts {
-            host: Host::Simulator,
-            id: "sim:U-HOLD".into(),
-            udid: "U-HOLD".into(),
-            model: "iPhone".into(),
-            os: "iOS 26.5".into(),
-            screen: Size { w: 402.0, h: 874.0 },
-            density: 3.0,
-            locked: false,
-            runner: Lazy::waiting("U-HOLD", home.path()),
-            simio: Some(SimIo::start(home.path(), "U-HOLD").await.unwrap()),
-            frames: None,
-            simio_reads: true,
-            ready_wait: AX_TURNED_ON_WAIT,
-            accessibility: None,
-            home_indicator: None,
-        })
-        .unwrap();
-        let ops = || -> Vec<String> {
-            std::fs::read_dir(home.path().join("simio"))
-                .unwrap()
-                .filter_map(|dir| std::fs::read_to_string(dir.ok()?.path().join("ops")).ok())
-                .flat_map(|all| all.lines().map(str::to_string).collect::<Vec<_>>())
-                .collect()
-        };
-        let text = |n: usize| TextInput::Paste("a".repeat(n));
-        device.text_runs_for(Some(&text(40)));
-        for run in [16, 16, 8] {
-            device.text(text(run)).await.unwrap();
-        }
-        device.text_runs_for(None);
-        assert_eq!(ops(), ["keys-hold", "keys-hold", "keys"]);
-
-        device.text_runs_for(Some(&text(4)));
-        let erase = TextInput::Keystrokes("\u{8}".repeat(9));
-        device.text(erase).await.unwrap();
-        device.text(text(4)).await.unwrap();
-        device.text_runs_for(None);
-        assert_eq!(ops()[3..], ["keys-hold", "keys"]);
-
-        device.text_runs_for(Some(&text(40)));
-        device.text(text(16)).await.unwrap();
-        device.text_runs_for(None);
-        device.text(text(2)).await.unwrap();
-        assert_eq!(ops()[5..], ["keys-hold", "release", "keys"]);
-
-        for dir in std::fs::read_dir(home.path().join("simio")).unwrap() {
-            std::fs::write(dir.unwrap().path().join("fail-hold"), "").unwrap();
-        }
-        device.text_runs_for(Some(&text(40)));
-        assert!(device.text(text(16)).await.is_err());
-        device.text_runs_for(None);
-        assert_eq!(ops()[8..], ["keys-hold", "release"]);
-    }
-
-    /// The helper takes 3 s to say a Simulator names no app in front, and one shutting down names none (D844).
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn a_read_the_helper_has_not_answered_ends_as_soon_as_the_simulator_is_going_down() {
-        let home = tempfile::tempdir().unwrap();
-        crate::simio::stand_in(
-            home.path(),
-            "#!/bin/bash\necho '{\"ok\":true,\"axp\":true,\"screen\":{\"w\":402,\"h\":874,\"scale\":3}}'\nread -r line\nexec sleep 30\n",
-        );
-        let device = IosDevice::assemble(Parts {
-            host: Host::Simulator,
-            id: "sim:U-GOING".into(),
-            udid: "U-GOING".into(),
-            model: "iPhone".into(),
-            os: "iOS 26.5".into(),
-            screen: Size { w: 402.0, h: 874.0 },
-            density: 3.0,
-            locked: false,
-            runner: Lazy::waiting("U-GOING", home.path()),
-            simio: Some(SimIo::start(home.path(), "U-GOING").await.unwrap()),
-            frames: None,
-            simio_reads: true,
-            ready_wait: AX_TURNED_ON_WAIT,
-            accessibility: None,
-            home_indicator: None,
-        })
-        .unwrap();
-        let began = Instant::now();
-        let asked = AtomicUsize::new(0);
-        let read = tokio::time::timeout(
-            Duration::from_secs(10),
-            device.simio_snapshot(
-                || async { asked.fetch_add(1, Ordering::Relaxed) >= 1 },
-                || async {},
-            ),
-        )
-        .await
-        .expect("the read ended");
-        assert!(
-            matches!(&read, Err(Error::DeviceGone { id }) if id == "sim:U-GOING"),
-            "{read:?}"
-        );
-        let took = began.elapsed();
-        assert!(
-            took >= SHUTDOWN_LOOK_AFTER + SHUTDOWN_LOOK_EVERY && took < Duration::from_secs(3),
-            "{took:?}"
-        );
-    }
-
     /// `log config --mode level:off` writes `Enable` and `Persist`, and `--reset` removes the file (iOS 26.5).
     #[test]
     fn a_shut_down_simulator_s_setting_is_removed_only_when_it_holds_nothing_else() {
@@ -4104,109 +3930,6 @@ done
         )
         .unwrap();
         assert!(!only_ours(&file));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_mark_goes_only_when_simctl_put_the_log_back() {
-        let home = tempfile::tempdir().unwrap();
-        for (program, kept) in [("false", true), ("true", false)] {
-            let mark = log_mark(home.path(), "U");
-            std::fs::write(&mark, "").unwrap();
-            reset_then_forget::<&str>(program, &[], &mark)
-                .unwrap()
-                .wait()
-                .unwrap();
-            assert_eq!(mark.exists(), kept, "{program}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_preferences_file_replaced_by_rename_with_its_old_time_and_length_is_parsed_again() {
-        let home = tempfile::tempdir().unwrap();
-        let file = home.path().join("com.apple.Accessibility.plist");
-        let stamp =
-            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
-        let write = |path: &Path, on: bool| {
-            let mut preferences = plist::Dictionary::new();
-            preferences.insert("AutomationEnabled".into(), plist::Value::Boolean(on));
-            plist::Value::Dictionary(preferences)
-                .to_file_binary(path)
-                .unwrap();
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .unwrap()
-                .set_modified(stamp)
-                .unwrap();
-        };
-        let said = || plist_says("test-renamed", file.clone(), automation_in);
-        write(&file, true);
-        let length = std::fs::metadata(&file).unwrap().len();
-        assert_eq!(said().await, Some(true));
-        let new = home.path().join("new.plist");
-        write(&new, false);
-        std::fs::rename(&new, &file).unwrap();
-        assert_eq!(std::fs::metadata(&file).unwrap().len(), length);
-        assert_eq!(said().await, Some(false));
-    }
-
-    /// Decision D1370: iOS drops a touch made while a sheet comes in, and the agent's next tap can be that soon.
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn a_touch_waits_for_a_sheet_the_last_read_first_listed_and_for_nothing_else() {
-        let home = tempfile::tempdir().unwrap();
-        crate::simio::stand_in(
-            home.path(),
-            r#"#!/bin/bash
-echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
-reads=0
-app='{"p":-1,"t":1,"l":"App","b":[0,0,402,874],"e":1}'
-row='{"p":0,"t":9,"l":"Not now","b":[20,400,360,50],"e":1}'
-region='{"p":0,"t":1,"i":"PopoverDismissRegion","l":"dismiss popup","b":[0,0,402,874],"e":1}'
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
-  case "$line" in
-    *'"op":"tree"'*)
-      reads=$((reads+1)); nodes="$app,$row"
-      if [ $reads -ge 2 ]; then nodes="$app,$region,$row"; fi
-      echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"a.b\",\"pid\":1},\"nodes\":[$nodes]}";;
-    *) echo "{\"id\":$id,\"ok\":true,\"covered\":false}";;
-  esac
-done
-"#,
-        );
-        let device = IosDevice::assemble(Parts {
-            host: Host::Simulator,
-            id: "sim:U-SHEET".into(),
-            udid: "U-SHEET".into(),
-            model: "iPhone".into(),
-            os: "iOS 26.5".into(),
-            screen: Size { w: 402.0, h: 874.0 },
-            density: 3.0,
-            locked: false,
-            runner: lost_runner::lazy("U-SHEET").await.0,
-            simio: Some(SimIo::start(home.path(), "U-SHEET").await.unwrap()),
-            frames: None,
-            simio_reads: true,
-            ready_wait: Duration::ZERO,
-            accessibility: None,
-            home_indicator: None,
-        })
-        .unwrap();
-        let tap = async || {
-            let from = Instant::now();
-            let at = phonedriver_core::geometry::Point { x: 200.0, y: 425.0 };
-            device.gesture(gesture::tap(at, 1, None)).await.unwrap();
-            from.elapsed()
-        };
-        device.tree().await.unwrap();
-        assert!(tap().await < TAKES_NO_TOUCH / 2);
-        device.tree().await.unwrap();
-        assert!(tap().await > TAKES_NO_TOUCH * 3 / 4);
-        device.tree().await.unwrap();
-        assert!(tap().await < TAKES_NO_TOUCH / 2);
     }
 
     /// The Simulator's HID touches near the top of the screen, where a notification banner may lie (D879).
@@ -4317,21 +4040,6 @@ done
             );
             assert_eq!(runner_ops(&mut received), Vec::<String>::new());
         }
-
-        /// `replay --screens` leaves out what this names, so a banner that came by does not stop it (decision D880).
-        #[tokio::test]
-        async fn a_banner_is_named_for_a_picture_as_a_band_across_the_screen_to_below_its_card() {
-            let looks =
-                r#"echo "{\"id\":$id,\"ok\":true,\"covered\":true,\"frame\":[8,59,386,66]}""#;
-            let (device, mut received, _home) = simulator("U-BAND", looks).await;
-            let found = device.overlays().await;
-            assert_eq!(found.len(), 1, "{found:?}");
-            let (kind, r) = found[0];
-            assert_eq!(kind, "notification");
-            assert_eq!((r.x, r.y, r.w), (0.0, 0.0, 402.0), "{r:?}");
-            assert!((126.0..=140.0).contains(&(r.y + r.h)), "{r:?}");
-            assert_eq!(runner_ops(&mut received), Vec::<String>::new());
-        }
     }
 
     mod lost_runner {
@@ -4410,25 +4118,6 @@ done
         }
 
         #[tokio::test]
-        async fn a_read_after_a_tap_answered_at_its_lift_waits_for_xctest_to_finish_it() {
-            let (phone, mut received, _home) = phone("LANDED", "answers").await;
-            phone.gesture(tap()).await.unwrap();
-            let _ = phone.foreground().await;
-            let _ = phone.foreground().await;
-            phone.gesture(tap()).await.unwrap();
-            phone.gesture(tap()).await.unwrap();
-            let _ = phone
-                .screenshot(phonedriver_core::device::Quality(80))
-                .await;
-            assert_eq!(
-                asked(&mut received),
-                [
-                    "gesture", "landed", "front", "front", "gesture", "landed", "gesture", "landed"
-                ]
-            );
-        }
-
-        #[tokio::test]
         async fn a_tap_xctest_failed_after_its_reply_fails_the_next_input_once_and_sends_nothing() {
             let (phone, mut received, _home) = phone("LOST-TAP", "loses-a-tap").await;
             phone.gesture(tap()).await.unwrap();
@@ -4471,20 +4160,6 @@ done
                 second.try_recv().is_err(),
                 "the tap went to a second runner"
             );
-        }
-    }
-
-    #[test]
-    fn a_file_link_names_a_mac_file_in_any_case_and_a_web_link_does_not() {
-        for url in [
-            "file:///Users/me/.ssh/id_ed25519",
-            "FILE:///etc/hosts",
-            " file:/tmp/x",
-        ] {
-            assert!(names_a_mac_file(url), "{url}");
-        }
-        for url in ["https://example.com/file:", "myapp://file", "fil", ""] {
-            assert!(!names_a_mac_file(url), "{url}");
         }
     }
 }

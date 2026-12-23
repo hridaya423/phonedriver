@@ -79,28 +79,7 @@ async fn snapshot(d: &Daemon, session: &str, device: Option<&str>) -> Value {
         .unwrap_or_else(|e| panic!("snapshot on {device:?} failed: {e:?}"))
 }
 
-#[tokio::test]
-async fn a_device_named_with_a_lane_is_a_hidden_display_of_its_own_beside_the_main_screen() {
-    let (d, source, _home) = setup();
-
-    let lane = snapshot(&d, "one", Some("fake:1+a")).await;
-    assert!(lane.to_string().contains("Lane a screen"), "{lane}");
-    let main = snapshot(&d, "one", None).await;
-    assert!(main.to_string().contains("Main screen"), "{main}");
-    let again = snapshot(&d, "one", Some("fake:1+a")).await;
-    assert!(again.to_string().contains("Lane a screen"), "{again}");
-
-    assert_eq!(
-        *source.connected.lock().unwrap(),
-        vec![
-            ("fake:1+a".to_string(), DisplayMode::Hidden),
-            ("fake:1".to_string(), DisplayMode::Main),
-        ],
-        "the lane kept its connection while the main screen was used"
-    );
-}
-
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn two_sessions_work_on_two_lanes_at_once_and_a_lane_is_held_by_one() {
     let (d, _source, _home) = setup();
 

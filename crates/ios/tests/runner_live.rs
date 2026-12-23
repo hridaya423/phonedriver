@@ -29,18 +29,6 @@ async fn answers(port: u16) -> bool {
     Client::connect(port, "probe").await.is_ok()
 }
 
-#[tokio::test]
-#[ignore]
-async fn the_runner_builds_once_per_source_hash() {
-    let first = runner::build(&home()).await.unwrap();
-    let started = Instant::now();
-    let second = runner::build(&home()).await.unwrap();
-    assert!(!second.built);
-    assert_eq!(first.xctestrun, second.xctestrun);
-    assert!(started.elapsed() < Duration::from_secs(1));
-    assert!(second.xctestrun.is_file());
-}
-
 /// Needs no device: a Mac whose Xcode is signed in to the team of its Apple Development certificate (or to
 /// `PHONEDRIVER_TEAM`). `cargo test -p phonedriver-ios --test all a_device_build -- --ignored`.
 #[tokio::test]
@@ -71,35 +59,6 @@ async fn a_device_build_is_signed_under_the_id_that_holds_the_team() {
     let again = runner::build_for(home.path(), Some(&team)).await.unwrap();
     assert!(!again.built);
     assert_eq!(again.xctestrun, first.xctestrun);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore]
-async fn two_simulators_get_two_runners_on_two_ports() {
-    let (a, b) = (
-        udid("PHONEDRIVER_TEST_DEVICE"),
-        udid("PHONEDRIVER_TEST_DEVICE2"),
-    );
-    let home = home();
-    let (ra, rb) = tokio::join!(Runner::start(&a, &home), Runner::start(&b, &home));
-    let (ra, rb) = (ra.unwrap(), rb.unwrap());
-    assert_ne!(ra.port, rb.port);
-    assert!(ra.port >= runner::PORT_BASE && rb.port >= runner::PORT_BASE);
-    assert_eq!(ra.hello.udid.as_deref(), Some(a.as_str()));
-    assert_eq!(rb.hello.udid.as_deref(), Some(b.as_str()));
-    assert_eq!(
-        ra.hello.build.as_deref(),
-        Some(runner::build_hash().as_str())
-    );
-    let (pa, pb) = (ra.port, rb.port);
-    drop(ra);
-    drop(rb);
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while (answers(pa).await || answers(pb).await) && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    assert!(!answers(pa).await, "runner on {pa} outlived its owner");
-    assert!(!answers(pb).await, "runner on {pb} outlived its owner");
 }
 
 /// Started by the next test in a process group of its own: starts a runner, prints its port, and waits to be killed.

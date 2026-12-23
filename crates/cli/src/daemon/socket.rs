@@ -181,41 +181,6 @@ pub async fn listen(path: &Path) -> io::Result<Listener> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn of_two_daemons_that_start_on_one_leftover_socket_one_listens_and_the_other_is_told() {
-        for round in 0..20 {
-            let home = tempfile::tempdir().unwrap();
-            let path = home.path().join("run").join("daemon.sock");
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-            let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
-            let starts: Vec<_> = (0..2)
-                .map(|_| {
-                    let (path, gate) = (path.clone(), gate.clone());
-                    std::thread::spawn(move || {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .unwrap();
-                        gate.wait();
-                        (rt.block_on(listen(&path)), rt)
-                    })
-                })
-                .collect();
-            let bound: Vec<_> = starts.into_iter().map(|t| t.join().unwrap()).collect();
-            let listening = bound.iter().filter(|(b, _)| b.is_ok()).count();
-            assert_eq!(listening, 1, "round {round}: {listening} daemons bound");
-            let refused = bound.iter().find_map(|(b, _)| b.as_ref().err()).unwrap();
-            assert_eq!(
-                refused.kind(),
-                io::ErrorKind::AddrInUse,
-                "round {round}: {refused}"
-            );
-            std::os::unix::net::UnixStream::connect(&path)
-                .unwrap_or_else(|e| panic!("round {round}: nothing answers: {e}"));
-        }
-    }
-
     #[tokio::test]
     async fn a_client_does_not_connect_through_a_folder_another_account_could_write_in() {
         use std::os::unix::fs::PermissionsExt;

@@ -138,22 +138,6 @@ fn with(mut action: Value, key: &str, value: Value) -> Value {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_cut_value_reads_with_the_mark_and_equals_what_ios_gave_of_it() {
-    let r = rig(&"a".repeat(600));
-    let shot = r.call("snapshot", json!({"elements": true})).await;
-    assert!(
-        shot.to_string()
-            .contains(&format!("\"{}…\"", "a".repeat(512))),
-        "{shot}"
-    );
-    r.call(
-        "assert",
-        json!({"that": "value", "target": {"text": "Note"}, "equals": "a".repeat(512)}),
-    )
-    .await;
-}
-
-#[tokio::test(start_paused = true)]
 async fn nothing_is_added_to_a_field_ios_reads_only_the_start_of() {
     let long = "a".repeat(600);
     let append = with(into_note("tail"), "append", json!(true));

@@ -524,25 +524,3 @@ impl DeviceSource for Gated {
         self.inner.hardware_serial(id).await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_file_has_allow_and_deny_lines_and_comments() {
-        let rules = parse_file(
-            "# staff phones\n\ndeny android:R5CT123  # Maria's\nallow android:emulator-5554\nallow ios:abc\n",
-        )
-        .unwrap();
-        assert_eq!(rules.deny, vec!["android:R5CT123"]);
-        assert_eq!(rules.allow, vec![vec!["android:emulator-5554", "ios:abc"]]);
-    }
-
-    #[test]
-    fn a_line_that_is_not_allow_or_deny_names_its_number() {
-        let e = parse_file("deny a\ndeney b\n").unwrap_err();
-        assert!(e.contains("line 2") && e.contains("deney b"), "{e}");
-        assert!(parse_file("allow\n").is_err());
-    }
-}

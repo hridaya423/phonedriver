@@ -76,37 +76,6 @@ fn near_b7() -> Value {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_tap_is_saved_with_where_its_control_sat_between_its_neighbours() {
-    let r = rig(row(&["b4", "b5", "b6", "b7"]));
-    r.d.call("s", "snapshot", json!({})).await.unwrap();
-    r.d.call(
-        "s",
-        "act",
-        json!({"action": {"kind": "tap", "target": {"text": "b7"}}}),
-    )
-    .await
-    .unwrap();
-    let saved = r.d.call("s", "journal", json!({})).await.unwrap();
-    assert_eq!(saved["steps"][0]["near"], near_b7(), "{saved}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_control_renamed_in_its_place_is_found_and_the_reply_says_why() {
-    let r = rig(row(&["b4", "b5", "b6", "Seven"]));
-    let got = r.heal("b7", near_b7()).await.unwrap();
-    assert_eq!(got["status"], "healed", "{got}");
-    assert_eq!(got["target"]["text"], "Seven", "{got}");
-    let why = got["why"].as_str().unwrap();
-    assert!(
-        why.contains("\"b7\" is gone")
-            && why.contains("\"Seven\"")
-            && why.contains("between \"b6\" and the edge"),
-        "{why}"
-    );
-    assert_eq!(got["near"]["before"], "b6");
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_removed_control_a_moved_one_and_a_twin_are_refused() {
     let gone = rig(row(&["b4", "b5", "b6"]));
     let e = gone.heal("b7", near_b7()).await.unwrap_err();

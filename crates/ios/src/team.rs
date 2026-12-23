@@ -170,15 +170,3 @@ pub fn bundle_id_for(team: &str, asked: Option<&str>) -> String {
 pub fn bundle_id(team: &str) -> String {
     bundle_id_for(team, std::env::var("PHONEDRIVER_BUNDLE_ID").ok().as_deref())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_team_is_the_organizational_unit_not_the_id_in_the_name() {
-        let subject = "subject=C=US,O=A Company\\, Inc.,OU=TEAM123456,CN=Apple Development: A Person (ABCDE12345),UID=ABCDE12345\n";
-        assert_eq!(team_in(subject), Some("TEAM123456"));
-        assert_eq!(team_in("subject=CN=No Team"), None);
-    }
-}

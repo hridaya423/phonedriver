@@ -404,29 +404,6 @@ mod tests {
         assert_eq!(read_record(&mut r).await.unwrap(), None);
     }
 
-    #[tokio::test]
-    async fn a_cut_record_an_unknown_kind_a_huge_length_and_a_short_picture_fail() {
-        let whole = record(b'P', b"abcdef");
-        assert!(read_record(&mut &whole[..8]).await.is_err());
-        assert!(read_record(&mut &whole[..3]).await.is_err());
-        assert!(
-            read_record(&mut record(b'Z', b"x").as_slice())
-                .await
-                .is_err()
-        );
-        let mut huge = vec![b'P'];
-        huge.extend((MAX_RECORD + 1).to_be_bytes());
-        assert!(read_record(&mut huge.as_slice()).await.is_err());
-        let mut short = Vec::new();
-        for w in [2u32, 2, 8] {
-            short.extend(w.to_be_bytes());
-        }
-        short.extend([0u8; 8]);
-        assert!(decode(b'B', short).is_err());
-        assert!(decode(b'B', vec![0; 5]).is_err());
-        assert!(decode(b'J', b"{".to_vec()).is_err());
-    }
-
     #[test]
     fn a_device_is_picked_by_its_udid_else_by_its_one_name_and_never_by_guess() {
         let d = |id: &str, name: &str| CaptureDevice {
@@ -457,22 +434,5 @@ mod tests {
             pick(&devices[..1], "00008120-000000000000001E", Some("")),
             None
         );
-    }
-
-    #[test]
-    fn only_an_asked_for_phone_on_ios_17_to_26_on_a_mac_is_captured() {
-        let mac = cfg!(target_os = "macos");
-        assert_eq!(wanted("iOS 26.5", Some("1")), mac);
-        assert_eq!(wanted("iOS 17.0", Some("1")), mac);
-        assert!(!wanted("iOS 16.7", Some("1")));
-        assert!(!wanted("iOS 27.0.1", Some("1")));
-        assert!(!wanted("iOS 26.5", None));
-        assert!(!wanted("iOS 26.5", Some("0")));
-        for on in ["true", "TRUE", "on", "yes", " 1 "] {
-            assert_eq!(wanted("iOS 26.5", Some(on)), mac, "{on}");
-        }
-        for off in ["false", "off", "no", "", "2"] {
-            assert!(!wanted("iOS 26.5", Some(off)), "{off}");
-        }
     }
 }

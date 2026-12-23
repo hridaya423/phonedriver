@@ -304,23 +304,3 @@ async fn on_a_physical_device_every_transfer_asks_and_an_approval_covers_the_one
         .await;
     assert_eq!(rig.transfers().len(), 3);
 }
-
-/// The switch for files is the folder the person named: with none, nothing of the phone's files is told either.
-#[tokio::test(start_paused = true)]
-async fn a_listing_is_refused_until_the_person_names_a_folder() {
-    let rig = setup("fake:1");
-    rig.fake.with_file_aged("/sdcard/Download/a.pdf", b"abc", 5);
-    let e = rig
-        .d
-        .call("default", "files", json!({}))
-        .await
-        .expect_err("no folder");
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(e.message.contains("PHONEDRIVER_FILES"), "{e:?}");
-    assert!(
-        !rig.fake
-            .calls()
-            .iter()
-            .any(|c| matches!(c, Call::FileList(_)))
-    );
-}

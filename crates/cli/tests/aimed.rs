@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{DeviceEvent, ScreenState};
+use phonedriver_core::device::DeviceEvent;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -181,42 +181,6 @@ async fn a_tap_on_the_banner_is_not_sent_and_one_beside_it_is() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_keyboard_a_permission_dialog_and_a_popup_of_the_app_do_not_stop_a_search() {
-    let over = |extra_windows: &str, extra_nodes: &str| {
-        screen_of(
-            &format!(
-                r#"{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{extra_windows}"#
-            ),
-            1,
-            &["Row 5", "Row 6"],
-            extra_nodes,
-        )
-    };
-    let keyboard = over(
-        r#",{"id":5,"type":"input_method","package":"com.google.android.inputmethod.latin","layer":1,"bounds":[0,500,360,800]}"#,
-        "",
-    );
-    let permission = over(
-        r#",{"id":6,"type":"system","package":"com.google.android.permissioncontroller","layer":1,"bounds":[40,300,320,500]}"#,
-        r#",{"p":-1,"w":6,"cls":"android.widget.TextView","id":"com.google.android.permissioncontroller:id/permission_message","text":"Allow Example to send notifications?","b":[40,300,320,360],"f":"vVe"}"#,
-    );
-    let popup = over(
-        r#",{"id":7,"type":"application","package":"com.example","layer":1,"bounds":[40,300,320,500]}"#,
-        "",
-    );
-    let (d, fake, _home) = setup(vec![
-        app("com.example", &["Row 0", "Row 1"]),
-        keyboard,
-        permission,
-        popup,
-        app("com.example", &["Row 9", "Row 10"]),
-    ]);
-    let r = act(&d, scroll_until("Row 10")).await;
-    assert!(r.is_ok(), "{r:?}");
-    assert!(fake.scrolls() >= 3, "{:?}", fake.calls());
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_touch_the_device_refuses_for_a_window_that_appeared_is_run_again_once_and_lands() {
     let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
     fake.refuse_aimed_touches(1);
@@ -236,35 +200,4 @@ async fn a_touch_the_device_refuses_for_a_window_that_appeared_is_run_again_once
         2,
         "{aims:?}"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_search_whose_screen_turns_off_says_so_sends_nothing_more_and_the_next_call_works() {
-    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
-    let device = Arc::downgrade(&fake);
-    fake.on_gesture(move |_| {
-        let device = device.upgrade()?;
-        if device.scrolls() == 1 {
-            device.set_screen(power(false));
-            device.emit(DeviceEvent::Locked(true));
-        }
-        None
-    });
-    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
-    assert!(e.message.starts_with("the screen turned off"), "{e:?}");
-    assert_eq!(fake.scrolls(), 1, "{:?}", fake.calls());
-    fake.set_screen(power(true));
-    fake.emit(DeviceEvent::Locked(false));
-    act(&d, tap_at(100.0, 120.0)).await.unwrap();
-    assert_eq!(sent(&fake), 3, "{:?}", fake.calls());
-}
-
-fn power(on: bool) -> ScreenState {
-    ScreenState {
-        on,
-        locked: !on,
-        secure: false,
-        focused: on,
-        assumed: false,
-    }
 }

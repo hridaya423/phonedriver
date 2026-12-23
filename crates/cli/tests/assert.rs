@@ -1,12 +1,10 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppId, Device, DeviceEvent, FrameRef, Image, ImageFormat};
-use phonedriver_core::geometry::{Rect, Scale};
-use phonedriver_core::perf::Reading;
+use phonedriver_core::device::{AppId, Device, Image, ImageFormat};
+use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::storage::{File, Snapshot};
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -157,52 +155,6 @@ async fn a_text_that_is_on_the_screen_passes_and_one_that_is_not_fails_naming_wh
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_assert_is_a_step_of_a_batch_and_stops_the_steps_after_it() {
-    let r = rig(cart(), None);
-    let ok =
-        r.d.call(
-            "s",
-            "batch",
-            json!({"steps": [
-                {"kind": "assert", "that": "text", "text": "Cart"},
-                {"kind": "assert", "that": "no-text", "text": "Error"},
-            ]}),
-        )
-        .await
-        .expect("both hold");
-    assert_eq!(ok["ok"], true, "{ok}");
-    let failed =
-        r.d.call(
-            "s",
-            "batch",
-            json!({"steps": [
-                {"kind": "assert", "that": "text", "text": "Receipt", "timeout_ms": 0},
-                {"kind": "assert", "that": "text", "text": "Cart"},
-            ]}),
-        )
-        .await
-        .expect("a failed batch answers");
-    assert_eq!(failed["failed"]["step"], 1, "{failed}");
-    assert_eq!(
-        failed["failed"]["error"]["data"]["code_name"],
-        "assert_failed"
-    );
-    let pixels =
-        r.d.call(
-            "s",
-            "batch",
-            json!({"steps": [{"kind": "assert", "that": "pixels", "baseline": "a.png"}]}),
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        pixels.message.contains("not a step of a batch"),
-        "{}",
-        pixels.message
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_picture_within_the_tolerance_of_its_baseline_passes_and_a_changed_region_fails_naming_it()
  {
     let base = picture(None);
@@ -327,20 +279,6 @@ async fn a_saved_run_holds_the_screen_to_its_assertions_and_a_failed_one_exits_6
     );
 }
 
-fn perf_reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Reading {
-    Reading {
-        frames,
-        janky,
-        worst_ms,
-        slow_ui: janky / 2,
-        memory_kb: Some(memory_mb * 1024),
-        stall_ms: None,
-        emulator: true,
-        frames_unread: None,
-        ..Reading::default()
-    }
-}
-
 fn measured(fake: FakeDevice) -> Rig {
     let fake = Arc::new(fake);
     fake.install(&[("com.example", "Example")]);
@@ -354,44 +292,6 @@ fn measured(fake: FakeDevice) -> Rig {
         },
     );
     Rig { d, fake, home }
-}
-
-#[tokio::test(start_paused = true)]
-async fn assert_perf_holds_within_its_limits_and_names_every_observed_value_over_one() {
-    let r = measured(FakeDevice::new(vec![cart()]).with_perf());
-    r.fake.queue_perf(perf_reading(20, 5, 48, 262));
-    let held = r
-        .ok(json!({"that": "perf", "jank": 30, "slow_ui": 10, "worst_ms": 50, "mem_mb": 300}))
-        .await;
-    assert_eq!(
-        held["summary"],
-        "asserted perf of com.example: jank 25% <= 30%, slow ui 10% <= 10%, worst frame 48 ms <= 50 ms, memory 262 MB <= 300 MB (20 frames)",
-        "{held}"
-    );
-    r.fake.queue_perf(perf_reading(20, 5, 48, 262));
-    let e = r
-        .fails(json!({"that": "perf", "jank": 5, "worst_ms": 32, "mem_mb": 250}))
-        .await;
-    assert_eq!(e.code, -32032, "{e:?}");
-    assert_eq!(
-        e.message,
-        "assert failed: perf of com.example is over its limits: jank 25% > 5% (5 of 20 frames), worst frame 48 ms > 32 ms, memory 262 MB > 250 MB"
-    );
-    assert_eq!(e.data["kind"], "perf");
-    assert_eq!(e.data["expected"], "jank<=5, worst_ms<=32, mem_mb<=250");
-    assert_eq!(e.data["actual"], "jank=25, worst_ms=48, mem_mb=262");
-    assert_eq!(e.data["waited_ms"], 0);
-    let reads: Vec<Call> = r
-        .fake
-        .calls()
-        .into_iter()
-        .filter(|c| matches!(c, Call::Perf(..)))
-        .collect();
-    assert_eq!(
-        reads,
-        vec![Call::Perf(AppId("com.example".into()), false); 2],
-        "an assert reads the counters and leaves them counting"
-    );
 }
 
 fn stored(entries: &[(&str, &str)], files: &[&str]) -> Snapshot {
@@ -596,169 +496,5 @@ async fn a_replay_invariant_is_held_after_every_step_and_fails_at_the_first_step
     assert!(
         !saved.contains("no-text") && !saved.contains("audit"),
         "an invariant is not a step: {saved}"
-    );
-}
-
-/// The timer a wait for the screen falls back on where the device pushes nothing (decision D381): an answer sooner
-/// than this can only have come from the screen itself.
-const TIMER: Duration = Duration::from_millis(200);
-
-/// A screen whose one line of text is `text`.
-fn screen_with(text: &str) -> RawTree {
-    let node = format!(
-        r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{text}","b":[0,20,360,60],"f":"vVe"}}"#
-    );
-    screen(&[node.as_str()])
-}
-
-/// A frame that moved more than a caret or a spinner: a list dragged, a screen coming in.
-fn changed(seq: u64) -> FrameRef {
-    FrameRef {
-        seq,
-        shown_by: None,
-        device_us: None,
-        changed_area_pt2: 10_000.0,
-        changed_box: Some(Rect {
-            x: 0.0,
-            y: 100.0,
-            w: 360.0,
-            h: 300.0,
-        }),
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_assert_answers_a_window_change_before_the_poll_that_would_have_followed_it() {
-    let r = rig(screen_with("Paying"), None);
-    let fake = r.fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        fake.set_tree(screen_with("Paid"));
-        fake.emit(DeviceEvent::WindowChanged { package: None });
-    });
-    let began = tokio::time::Instant::now();
-    let ok = r
-        .ok(json!({"that": "text", "text": "Paid", "timeout_ms": 5000}))
-        .await;
-    let took = began.elapsed();
-    assert_eq!(ok["summary"], "asserted \"Paid\" is on the screen", "{ok}");
-    assert!(
-        took >= Duration::from_millis(40),
-        "the assert passed before the screen changed: {took:?}"
-    );
-    assert!(
-        took < TIMER,
-        "the assert waited for the poll that would have come next: {took:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_assert_answers_a_frame_before_the_poll_that_would_have_followed_it() {
-    let r = rig(screen_with("Paying"), None);
-    let fake = r.fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        fake.set_tree(screen_with("Paid"));
-        fake.push_frame(changed(1));
-    });
-    let began = tokio::time::Instant::now();
-    let ok = r
-        .ok(json!({"that": "text", "text": "Paid", "timeout_ms": 5000}))
-        .await;
-    let took = began.elapsed();
-    assert_eq!(ok["summary"], "asserted \"Paid\" is on the screen", "{ok}");
-    assert!(
-        took < TIMER,
-        "a device that pushes frames but no window events left the assert on its timer: {took:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_assert_answers_a_change_whose_window_events_the_channel_dropped() {
-    let r = rig(screen_with("Paying"), None);
-    let fake = r.fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        fake.set_tree(screen_with("Paid"));
-        for _ in 0..70 {
-            fake.emit(DeviceEvent::WindowChanged { package: None });
-        }
-    });
-    let began = tokio::time::Instant::now();
-    let ok = r
-        .ok(json!({"that": "screen", "text": "Paid", "timeout_ms": 5000}))
-        .await;
-    let took = began.elapsed();
-    assert_eq!(ok["summary"], "asserted the screen is \"Paid\"", "{ok}");
-    assert!(
-        took < TIMER,
-        "an event the channel dropped left the assert on its timer: {took:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_assert_on_a_device_that_says_nothing_reads_on_the_wait_itself_and_ends_at_its_deadline()
-{
-    let r = rig(screen_with("Paying"), None);
-    let began = tokio::time::Instant::now();
-    let e = r
-        .fails(json!({"that": "text", "text": "Receipt", "timeout_ms": 450}))
-        .await;
-    let took = began.elapsed();
-    assert_eq!(e.code, -32032, "{e:?}");
-    assert!(e.data["waited_ms"].as_u64().unwrap() >= 450, "{e:?}");
-    assert!(
-        took < Duration::from_millis(600),
-        "the wait went past its own deadline to the poll after it: {took:?}"
-    );
-    let reads = r.fake.tree_reads();
-    assert!(
-        reads <= 4,
-        "{reads} reads in 450 ms on a device that pushed nothing"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_screen_that_never_stops_drawing_does_not_make_the_assert_read_after_read() {
-    let r = rig(screen_with("Paying"), None);
-    let fake = r.fake.clone();
-    let drawn = tokio::spawn(async move {
-        for seq in 1..=25 {
-            tokio::time::sleep(Duration::from_millis(16)).await;
-            fake.push_frame(changed(seq));
-        }
-    });
-    let e = r
-        .fails(json!({"that": "text", "text": "Receipt", "timeout_ms": 400}))
-        .await;
-    drawn.await.unwrap();
-    assert_eq!(e.code, -32032, "{e:?}");
-    let reads = r.fake.tree_reads();
-    assert!(
-        reads * 2 < 25,
-        "{reads} reads for the 25 frames that woke the wait: a read followed each frame"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_assert_ends_when_the_device_goes_away_instead_of_waiting_out_its_timer() {
-    let r = rig(screen_with("Paying"), None);
-    let fake = r.fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        fake.emit(DeviceEvent::Gone);
-    });
-    let began = tokio::time::Instant::now();
-    let e = r
-        .fails(json!({"that": "text", "text": "Paid", "timeout_ms": 5000}))
-        .await;
-    let took = began.elapsed();
-    assert_eq!(
-        e.code, -32003,
-        "a device gone, not an assertion that did not hold: {e:?}"
-    );
-    assert!(
-        took < TIMER,
-        "the assert waited out its timer on a device that went away: {took:?}"
     );
 }

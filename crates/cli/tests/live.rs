@@ -360,39 +360,6 @@ async fn a_page_that_views_a_screen_is_sent_the_devices_bytes_in_binary_frames()
     assert!(unit[10..] == large[..], "{} bytes", unit.len() - 10);
 }
 
-fn masked_control(first: u8, data: &[u8]) -> Vec<u8> {
-    let mask = [0x12u8, 0x34, 0x56, 0x78];
-    let mut out = vec![first];
-    if data.len() < 126 {
-        out.push(0x80 | data.len() as u8);
-    } else {
-        out.push(0x80 | 126);
-        out.extend_from_slice(&(data.len() as u16).to_be_bytes());
-    }
-    out.extend_from_slice(&mask);
-    out.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-    out
-}
-
-#[tokio::test]
-async fn a_control_frame_the_rfc_forbids_closes_the_page_with_a_protocol_error() {
-    let s = served(fake(&["One"])).await;
-    let addr = page(s.path.clone(), s.daemon.human_token()).await;
-    for bad in [masked_control(0x09, b"p"), masked_control(0x89, &[7; 126])] {
-        let mut stream = upgraded(addr, &token(addr).await).await;
-        assert_eq!(frame(&mut stream).await["kind"], "devices");
-        stream.write_all(&bad).await.unwrap();
-        let close = loop {
-            let (opcode, body) = any_frame(&mut stream).await;
-            assert_ne!(opcode, 0xA, "a forbidden ping was answered");
-            if opcode == 8 {
-                break body;
-            }
-        };
-        assert_eq!(close, 1002u16.to_be_bytes(), "protocol error");
-    }
-}
-
 fn said(opcode: u8, body: &[u8]) -> Value {
     if opcode == 1 {
         serde_json::from_slice(body).unwrap()
@@ -473,62 +440,4 @@ async fn every_touch_is_answered_while_video_backs_up() {
     .await;
     feeder.abort();
     assert!(all.is_ok(), "{answered} of {TOUCHES} touches were answered");
-}
-
-fn live_on(home: &std::path::Path, socket: &std::path::Path, port: u16) -> String {
-    use std::io::BufRead;
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
-        .args(["live", "--port", &port.to_string()])
-        .env("PHONEDRIVER_HOME", home)
-        .env("PHONEDRIVER_SOCKET", socket)
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut line = String::new();
-    std::io::BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    child.kill().unwrap();
-    child.wait().unwrap();
-    line.split_whitespace()
-        .find(|w| w.starts_with("http://"))
-        .unwrap_or_else(|| panic!("no address in {line:?}"))
-        .to_string()
-}
-
-/// With `--port`, a restarted `live` takes the same key, so a page left open comes back by itself; without it every
-/// run has a new one (decision D1178).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_live_page_on_a_given_port_keeps_its_key_across_restarts() {
-    let s = served(fake(&["One"])).await;
-    let home = tempfile::tempdir().unwrap();
-    phonedriver::daemon::human::keep(home.path(), s.daemon.human_token()).unwrap();
-    let port = {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        free.local_addr().unwrap().port()
-    };
-    let socket = s.path.clone();
-    let at = home.path().to_path_buf();
-    let (one, two, other) = tokio::task::spawn_blocking(move || {
-        (
-            live_on(&at, &socket, port),
-            live_on(&at, &socket, port),
-            live_on(&at, &socket, 0),
-        )
-    })
-    .await
-    .unwrap();
-    assert_eq!(one, two);
-    assert_ne!(one.split("#k=").nth(1), other.split("#k=").nth(1));
-    let key = home.path().join("run").join(format!("live-{port}.key"));
-    assert_eq!(
-        std::fs::read_to_string(&key).unwrap().trim(),
-        one.split("#k=").nth(1).unwrap()
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
 }

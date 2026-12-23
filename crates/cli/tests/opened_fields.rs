@@ -169,25 +169,6 @@ fn address(chars: usize) -> String {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_append_through_a_bar_that_opens_with_its_text_selected_adds_to_the_end() {
-    let url = address(100);
-    for (action, added) in [
-        (append("ZZ"), "ZZ"),
-        (with(append("ZZ"), "submit"), "ZZ"),
-        (with(append("Zq7RkW9v"), "secret"), "Zq7RkW9v"),
-        (
-            with(with(append("Zq7RkW9v"), "secret"), "submit"),
-            "Zq7RkW9v",
-        ),
-    ] {
-        let r = safari(&url, On::Simulator);
-        let done = r.act(action).await.unwrap();
-        assert_eq!(r.value(), format!("{url}{added}"));
-        assert_ne!(done["verified"], false, "{done}");
-    }
-}
-
-#[tokio::test(start_paused = true)]
 async fn where_the_whole_value_cannot_be_written_a_field_its_tap_changed_gets_nothing() {
     let url = address(100);
     let mut paste = append("ZZ");

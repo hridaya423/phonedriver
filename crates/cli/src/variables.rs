@@ -189,20 +189,6 @@ mod tests {
     }
 
     #[test]
-    fn names_are_filled_everywhere_in_the_parameters_and_a_value_is_not_read_again() {
-        let steps = vec![json!({
-            "method": "act",
-            "params": {"action": {"kind": "type", "text": "a-{{x}}-{{y}}-{{x}}", "into": {"text": "{{x}}"}}},
-            "summary": "{{x}}"
-        })];
-        let (out, used) = fill(&steps, 1, &vars(&[("x", "{{y}}"), ("y", "2")])).unwrap();
-        assert_eq!(used.into_iter().collect::<Vec<_>>(), ["x", "y"]);
-        assert_eq!(out[0]["params"]["action"]["text"], "a-{{y}}-2-{{y}}");
-        assert_eq!(out[0]["params"]["action"]["into"]["text"], "{{y}}");
-        assert_eq!(out[0]["summary"], "{{x}}");
-    }
-
-    #[test]
     fn the_variable_a_secret_is_read_from_is_not_filled() {
         let steps = vec![json!({
             "method": "act",

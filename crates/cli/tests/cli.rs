@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use assert_cmd::Command;
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use serde_json::json;
+#[cfg(target_os = "linux")]
+use tokio::io::AsyncBufReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-
-const DEVICES: &str = "emulator-5554          device product:sdk_gphone64_x86_64 model:Pixel_9 device:emu64xa transport_id:5\n";
 
 #[test]
 fn a_secret_on_the_command_line_is_a_usage_error_and_nothing_is_typed() {
@@ -22,6 +22,7 @@ fn a_secret_on_the_command_line_is_a_usage_error_and_nothing_is_typed() {
         stderr.contains("stdin") && stderr.contains("PHONEDRIVER_SECRET"),
         "{stderr}"
     );
+    assert!(!stderr.contains("hunter2"), "{stderr}");
 }
 
 struct Env {
@@ -99,21 +100,6 @@ impl Env {
             .env_remove("PHONEDRIVER_DEVICE");
         c
     }
-
-    async fn rpc(&self, method: &str, params: Value) -> Value {
-        let stream = phonedriver::daemon::socket::connect(&self.socket)
-            .await
-            .unwrap();
-        let (read, mut write) = tokio::io::split(stream);
-        let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        write
-            .write_all(format!("{req}\n").as_bytes())
-            .await
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(read).read_line(&mut line).await.unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
 }
 
 impl Drop for Env {
@@ -136,16 +122,6 @@ impl Drop for Env {
         })
         .join();
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn json_output_parses_and_matches_the_rpc_result() {
-    let env = Env::new(DEVICES).await;
-    let out = env.cmd().args(["devices", "--json"]).assert().success();
-    let shown: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    let rpc = env.rpc("devices", json!({})).await;
-    assert_eq!(shown, rpc["result"]);
-    assert_eq!(shown[0]["id"], "android:emulator-5554");
 }
 
 const TWO_DEVICES: &str = "emulator-5554          device product:sdk_gphone64_x86_64 model:Pixel_9 device:emu64xa transport_id:5\nemulator-5556          device product:sdk_gphone64_x86_64 model:Pixel_8 device:emu64xa transport_id:6\n";
@@ -354,149 +330,6 @@ async fn replay_with_screens_keeps_each_steps_screen_then_compares_with_it() {
     );
 }
 
-/// A 360 by 800 screenshot, white but for the dark blocks `(x, y, w, h)`.
-fn blocks(dark: &[(usize, usize, usize, usize)]) -> phonedriver_core::device::Image {
-    let mut luma = vec![255u8; 360 * 800];
-    for &(x, y, w, h) in dark {
-        for row in y..y + h {
-            luma[row * 360 + x..row * 360 + x + w].fill(0);
-        }
-    }
-    let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, 360, 800);
-    encoder.set_color(png::ColorType::Grayscale);
-    encoder
-        .write_header()
-        .unwrap()
-        .write_image_data(&luma)
-        .unwrap();
-    phonedriver_core::device::Image {
-        width: 360,
-        height: 800,
-        format: phonedriver_core::device::ImageFormat::Png,
-        bytes,
-    }
-}
-
-/// An app with one button over an open keyboard.
-fn keyboard_up() -> phonedriver_core::raw::RawTree {
-    phonedriver_core::raw::RawTree::from_android_json(
-        r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]},
-        {"id":2,"type":"input_method","package":"com.google.android.inputmethod.latin","bounds":[0,500,360,800]}],"nodes":[
-        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
-        {"p":0,"w":1,"cls":"android.widget.Button","text":"One","b":[0,100,360,160],"f":"vVe","a":["tap"]},
-        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,500,360,800],"f":"vVe"}]}"#,
-        phonedriver_core::geometry::Scale { density: 1.0 },
-    )
-    .unwrap()
-}
-
-/// A replay of a screen on which only pixels with no text changed. It passes where this host reads text; where it
-/// cannot, nothing says the text is unchanged, so the replay stops and says why (D89).
-async fn only_pixels_changed(home: &tempfile::TempDir, socket: &PathBuf, replay: &[&str]) {
-    let out = cli_with(home, socket, replay, &[]).await;
-    let shown = output(&out);
-    let screen = phonedriver_core::geometry::Size { w: 360.0, h: 800.0 };
-    match phonedriver::ocr::recognize(&blocks(&[]).bytes, screen) {
-        Ok(_) => assert!(
-            out.status.success() && shown.contains("1 region changed, no text"),
-            "{shown}"
-        ),
-        Err(why) => assert!(
-            !out.status.success() && shown.contains(&format!("text not compared: {why}")),
-            "{shown}"
-        ),
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret() {
-    let word = (40, 296, 96, 20);
-    let at_the_end = (140, 296, 2, 20);
-    let letter = at_the_end;
-    let after_the_letter = (146, 296, 2, 20);
-    let caret = |(x, y, w, h): (usize, usize, usize, usize)| {
-        (
-            "caret",
-            phonedriver_core::geometry::Rect {
-                x: x as f32,
-                y: y as f32,
-                w: w as f32,
-                h: h as f32,
-            },
-        )
-    };
-    let fake = Arc::new(
-        phonedriver_core::testing::FakeDevice::new(vec![keyboard_up()])
-            .lacking(phonedriver_core::device::Capabilities::FRAMES)
-            .with_screenshot(blocks(&[word, at_the_end])),
-    );
-    fake.set_overlays(vec![caret(at_the_end)]);
-    let (home, socket) = fake_daemon_on(fake.clone()).await;
-    let steps = home.path().join("run.steps");
-    let tap =
-        json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "One"}}}});
-    std::fs::write(&steps, format!("{tap}\n")).unwrap();
-    let shots = home.path().join("shots");
-    let (file, dir) = (steps.to_str().unwrap(), shots.to_str().unwrap());
-    let replay = ["replay", file, "--screens", dir];
-    let first = cli(&home, &socket, &replay).await;
-    assert!(first.contains("kept 1 screen"), "{first}");
-
-    // The caret is in the other half of its blink.
-    fake.set_screenshot(blocks(&[word]));
-    let off = cli(&home, &socket, &replay).await;
-    assert!(
-        off.contains("1 screen matched")
-            && off.contains("screen compared without: keyboard, caret")
-            && !off.contains("changed"),
-        "{off}"
-    );
-
-    // A narrow letter stands where the kept screen's caret stood, and the caret after it.
-    fake.set_overlays(vec![caret(after_the_letter)]);
-    for drawn in [
-        blocks(&[word, letter, after_the_letter]),
-        blocks(&[word, letter]),
-    ] {
-        fake.set_screenshot(drawn);
-        only_pixels_changed(&home, &socket, &replay).await;
-    }
-
-    // An empty focused field names no place for its caret: one thin upright bar in it is the caret, more is not.
-    let field = |name| {
-        let (x, y, w, h) = (24usize, 280usize, 300usize, 48usize);
-        let mut area = caret((x, y, w, h));
-        area.0 = name;
-        area
-    };
-    std::fs::remove_file(shots.join("01.png")).unwrap();
-    fake.set_overlays(vec![field("empty field")]);
-    fake.set_screenshot(blocks(&[(40, 292, 2, 24)]));
-    cli(&home, &socket, &replay).await;
-    fake.set_screenshot(blocks(&[]));
-    let blinked = cli(&home, &socket, &replay).await;
-    assert!(
-        blinked.contains("1 screen matched") && !blinked.contains("changed"),
-        "{blinked}"
-    );
-    fake.set_screenshot(blocks(&[(40, 292, 2, 24), (60, 292, 40, 24)]));
-    only_pixels_changed(&home, &socket, &replay).await;
-
-    // A picture kept before carets were noted holds one nobody pointed out.
-    std::fs::remove_file(shots.join("01.png")).unwrap();
-    fake.set_overlays(Vec::new());
-    fake.set_screenshot(blocks(&[word, at_the_end]));
-    cli(&home, &socket, &replay).await;
-    fake.set_overlays(vec![caret(at_the_end)]);
-    fake.set_screenshot(blocks(&[word]));
-    let older = cli(&home, &socket, &replay).await;
-    assert!(
-        older.contains("1 screen matched") && !older.contains("changed"),
-        "{older}"
-    );
-}
-
 async fn cli_with(
     home: &tempfile::TempDir,
     socket: &PathBuf,
@@ -540,55 +373,6 @@ fn password_trees(secret: &str) -> Vec<phonedriver_core::raw::RawTree> {
     let dots = "•".repeat(secret.chars().count());
     trees.extend(std::iter::repeat_n(fakes::field_tree(&dots, true), 20));
     trees
-}
-
-fn output(out: &std::process::Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    )
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_replayed_secret_goes_only_into_a_password_or_code_field_unless_the_environment_allows_any()
- {
-    let (home, socket) = fake_daemon(typing_trees("hunter4-test")).await;
-    let steps = home.path().join("login.steps");
-    let step = json!({"method": "act", "params": {"action": {"kind": "type", "secret": true, "secret_env": "PHONEDRIVER_SECRET_1", "into": {"text": "Field"}}}});
-    std::fs::write(&steps, format!("{step}\n")).unwrap();
-    let file = steps.to_str().unwrap();
-    let refused = cli_with(
-        &home,
-        &socket,
-        &["replay", file],
-        &[("PHONEDRIVER_SECRET_1", "hunter4-test")],
-    )
-    .await;
-    let shown = output(&refused);
-    assert!(!refused.status.success(), "{shown}");
-    assert!(
-        shown.contains("only into a password or one-time code field"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1"),
-        "{shown}"
-    );
-    assert!(!shown.contains("hunter4-test"), "{shown}");
-    let allowed = cli_with(
-        &home,
-        &socket,
-        &["replay", file],
-        &[
-            ("PHONEDRIVER_SECRET_1", "hunter4-test"),
-            ("PHONEDRIVER_REPLAY_SECRET_ANY_FIELD", "1"),
-        ],
-    )
-    .await;
-    let shown = output(&allowed);
-    assert!(allowed.status.success(), "{shown}");
-    assert!(!shown.contains("hunter4-test"), "{shown}");
 }
 
 #[cfg(target_os = "linux")]

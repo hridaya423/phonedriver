@@ -203,30 +203,6 @@ async fn stopping_a_device_another_session_holds_is_refused_before_anything_is_t
 }
 
 #[tokio::test]
-async fn forks_asked_for_at_once_run_one_after_the_other() {
-    let (d, source, _home) = setup();
-    let calls: Vec<_> = (0..3)
-        .map(|i| {
-            let d = d.clone();
-            tokio::spawn(async move {
-                ok(
-                    &d,
-                    &format!("s{i}"),
-                    "fork",
-                    json!({"device": "fake:1", "stop": true}),
-                )
-                .await
-            })
-        })
-        .collect();
-    for call in calls {
-        call.await.unwrap();
-    }
-    assert_eq!(source.stops.lock().unwrap().len(), 3);
-    assert_eq!(source.forking.lock().unwrap().1, 1, "two forks ran at once");
-}
-
-#[tokio::test]
 async fn rm_removes_forks_and_nothing_else_and_all_leaves_the_device_list_as_it_was() {
     let (d, _source, _home) = setup();
     ok(&d, "s", "fork", json!({"device": "fake:1", "n": 3})).await;

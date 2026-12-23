@@ -1121,37 +1121,6 @@ mod tests {
         node(-1, 1, "App", [0.0, 0.0, 400.0, 800.0])
     }
 
-    #[test]
-    fn a_button_becomes_a_tappable_runner_node_with_its_frame_as_left_top_right_bottom() {
-        let r = read(
-            "a.b",
-            vec![app(), node(0, 9, "OK", [10.0, 20.5, 100.0, 40.0])],
-        );
-        let t = translate(&r, false).unwrap();
-        let n = &t.wire["nodes"][1];
-        assert_eq!(n["cls"], "XCUIElementTypeButton");
-        assert_eq!(n["b"], json!([10.0, 20.5, 110.0, 60.5]));
-        assert_eq!(n["text"], "OK");
-        assert_eq!(n["a"], json!(["tap"]));
-        assert_eq!(n["f"], "vVe");
-        assert_eq!(t.wire["nodes"][0]["cls"], "XCUIElementTypeApplication");
-    }
-
-    #[test]
-    fn a_row_the_list_has_not_drawn_has_a_frame_at_the_origin_and_is_not_on_screen() {
-        let r = read(
-            "a.b",
-            vec![
-                app(),
-                node(0, 48, "Delete Contact", [0.0, 0.0, 330.0, 21.33]),
-                node(0, 48, "Name", [16.0, 100.0, 330.0, 21.33]),
-            ],
-        );
-        let t = translate(&r, false).unwrap();
-        assert!(!t.wire["nodes"][1]["f"].as_str().unwrap().contains('v'));
-        assert!(t.wire["nodes"][2]["f"].as_str().unwrap().contains('v'));
-    }
-
     /// The keys of `pd-v3-demo`'s keyboard (iPhone 17 Pro Simulator, iOS 26.5): rows from y 590, so the keyboard's
     /// top edge is at 583.
     fn with_keys(mut nodes: Vec<Value>) -> Vec<Value> {
@@ -1211,39 +1180,6 @@ mod tests {
         }
     }
 
-    /// Without a window number for it or for the keys, nothing tells the keyboard's bar from an app's control on
-    /// the edge (decision D322), and a bar that holds other elements was never seen to be the keyboard's.
-    #[test]
-    fn a_node_on_the_keyboards_top_edge_with_nothing_to_tell_whose_it_is_sends_the_screen_to_the_runner()
-     {
-        let field = node(0, 49, "", [32.0, 112.0, 338.0, 22.0]);
-        let unnumbered = vec![
-            app(),
-            field.clone(),
-            node(0, 9, "Passwords", [30.0, 539.0, 342.0, 44.0]),
-        ];
-        let mut keys_unnumbered = with_keys(vec![app(), field.clone()]);
-        for n in &mut keys_unnumbered {
-            n.as_object_mut().unwrap().remove("w");
-        }
-        keys_unnumbered.push(on_the_keys_edge(9, "Passwords", 30.0, 342.0));
-        let holding = vec![
-            app(),
-            field,
-            on_the_keys_edge(KEYS_WINDOW, "bar", 0.0, 400.0),
-            node(2, 9, "Inside", [8.0, 545.0, 60.0, 30.0]),
-        ];
-        for nodes in [with_keys(unnumbered), keys_unnumbered, with_keys(holding)] {
-            let r = read("dev.phonedriver.testbed", nodes);
-            assert_eq!(
-                translate(&r, false).unwrap_err(),
-                Unfit::Why(
-                    "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike"
-                )
-            );
-        }
-    }
-
     #[test]
     fn a_screen_the_translator_shows_with_a_gap_is_left_to_the_runner() {
         let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes), false) {
@@ -1264,69 +1200,6 @@ mod tests {
             why(vec![app(), node(0, 9, "OK", [10.0, 20.0, 100.0, 40.0])]),
             "fit"
         );
-    }
-
-    /// A page whose list has been scrolled is the same page, and the next page is not (decision D1371).
-    #[test]
-    fn an_empty_bar_is_told_with_its_page_and_listed_as_it_is_when_asked() {
-        let page = |title: &str, row: &str| {
-            read(
-                "a.b",
-                vec![
-                    app(),
-                    node(0, 48, title, [100.0, 60.0, 200.0, 20.0]),
-                    node(0, 32, "", [0.0, 100.0, 400.0, 600.0]),
-                    node(2, 9, row, [0.0, 120.0, 400.0, 52.0]),
-                    node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0]),
-                ],
-            )
-        };
-        let told = |r: &Value| match translate(r, false) {
-            Err(Unfit::EmptyBar(page)) => page,
-            other => panic!("{other:?}"),
-        };
-        let contact = page("John", "mobile");
-        assert_eq!(told(&contact), told(&page("John", "home")));
-        assert_ne!(told(&contact), told(&page("Kate", "mobile")));
-        let listed = translate(&contact, true).unwrap().wire["nodes"].clone();
-        assert_eq!(listed[4]["cls"], "XCUIElementTypeToolbar");
-    }
-
-    /// Reminders' welcome page, a page that says it is empty, and Contacts' menu behind `Message` (iPhone 17 Simulator,
-    /// iOS 26.5).
-    #[test]
-    fn a_welcome_page_and_a_context_menu_are_no_alert_and_no_scrolled_screen() {
-        let root = || node(-1, 1, "App", [0.0, 0.0, 402.0, 874.0]);
-        let with = |button: f64| {
-            read(
-                "a.b",
-                vec![
-                    root(),
-                    node(0, 48, "Welcome to Reminders", [38.0, 440.7, 326.0, 26.3]),
-                    node(0, 48, "Create new lists", [38.0, 478.0, 326.0, 108.0]),
-                    node(0, 9, "Continue", [38.0, button, 326.0, 52.0]),
-                ],
-            )
-        };
-        assert!(translate(&with(784.0), false).is_ok());
-        assert!(matches!(
-            translate(&with(606.0), false),
-            Err(Unfit::Moving(_))
-        ));
-        let mut menu = node(0, 32, "", [55.0, 306.7, 250.0, 874.0]);
-        menu["cs"] = json!([250.0, 200.0]);
-        let menu = read(
-            "a.b",
-            vec![
-                root(),
-                menu,
-                node(1, 9, "mobile", [55.0, 316.7, 250.0, 60.0]),
-                node(0, 9, "Dismiss context menu", [0.0, 0.0, 402.0, 874.0]),
-            ],
-        );
-        let listed = translate(&menu, false).unwrap().wire["nodes"].clone();
-        assert_eq!(listed[1]["b"], json!([55.0, 306.7, 305.0, 506.7]));
-        assert_eq!(listed[1]["a"], Value::Null);
     }
 
     /// Wallet's first card and the two conversations of Messages, which only XCTest lists (iPhone 17 Simulator, iOS 26.5).
@@ -1380,32 +1253,6 @@ mod tests {
             ));
         }
         read("com.apple.Preferences", nodes)
-    }
-
-    /// The list that holds each node is the one a walk up from it finds, read in one pass; the nodes hold a child
-    /// where a scan of the screen finds one.
-    #[test]
-    fn the_list_and_the_children_of_a_node_are_what_a_walk_finds() {
-        let reads = [
-            recorded("settings_list"),
-            recorded("taps"),
-            recorded("keyboard"),
-            long_list(40),
-        ];
-        for read in &reads {
-            let nodes = parse(read).unwrap();
-            let lists = lists_of(&nodes);
-            let children = children_of(&nodes);
-            for (i, n) in nodes.iter().enumerate() {
-                assert_eq!(lists[i], list_of(&nodes, i), "the list of node {i}");
-                assert_eq!(
-                    children[i],
-                    nodes.iter().any(|c| c.parent == i as i64),
-                    "the children of node {i} ({:?})",
-                    n.label
-                );
-            }
-        }
     }
 
     /// A long list reads row by row into the runner's wire: every row's text keeps its own frame and its own button,
@@ -1484,16 +1331,5 @@ mod tests {
             translate(&alert(240.0), false),
             Err(Unfit::Moving(_))
         ));
-    }
-
-    #[test]
-    fn a_list_with_more_than_it_shows_scrolls_though_none_of_its_rows_is_cut_off() {
-        let ways = |content: f64| {
-            let mut whole = long_list(4);
-            whole["nodes"][1]["cs"] = json!([402.0, content]);
-            translate(&whole, false).unwrap().wire["nodes"][1]["a"].clone()
-        };
-        assert_eq!(ways(1100.0), json!(["scroll_up", "scroll_down"]));
-        assert_eq!(ways(400.0), Value::Null);
     }
 }

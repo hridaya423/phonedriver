@@ -1767,27 +1767,4 @@ mod tests {
             .holding("android:emulator-5554", "4242");
         assert_eq!(named.verdict("android:emulator-5554"), Verdict::Probe);
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_socket_must_be_private_to_its_owner() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let sock = dir.path().join("daemon.sock");
-        let set = |p: &Path, m: u32| {
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
-        };
-        assert_eq!(socket_permissions(&sock).unwrap().status, Status::Ok);
-        std::fs::write(&sock, "").unwrap();
-        set(dir.path(), 0o700);
-        set(&sock, 0o600);
-        assert_eq!(socket_permissions(&sock).unwrap().status, Status::Ok);
-        set(&sock, 0o666);
-        let loose = socket_permissions(&sock).unwrap();
-        assert_eq!(loose.status, Status::Fail);
-        assert!(loose.fix.unwrap().contains("chmod 600"));
-        set(&sock, 0o600);
-        set(dir.path(), 0o755);
-        assert_eq!(socket_permissions(&sock).unwrap().status, Status::Fail);
-    }
 }

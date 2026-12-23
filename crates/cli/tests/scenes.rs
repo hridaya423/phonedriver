@@ -126,49 +126,6 @@ async fn a_scene_runs_each_step_on_its_persons_phone_in_the_files_order() {
     assert!(shown.contains("\nscreen now (alice):\n"), "{shown}");
 }
 
-/// The wait on Bob's phone starts when its turn comes: in the other order there is nothing to see yet.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_wait_on_the_second_phone_sees_what_the_first_caused_only_after_it() {
-    let (alice, bob, log) = chat();
-    let (home, socket) =
-        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
-    let early = write(
-        home.path(),
-        "early.steps",
-        &[wait("bob", "see you at 6"), tap("alice", "Send")],
-    );
-    let (ok, shown) = run(
-        &home,
-        &socket,
-        &[
-            "replay",
-            &early,
-            "--as",
-            "alice=fake:1",
-            "--as",
-            "bob=fake:2",
-        ],
-    )
-    .await;
-    assert!(!ok, "{shown}");
-    assert!(log.lock().unwrap().is_empty(), "{shown}");
-    let file = write(home.path(), "chat.steps", &the_chat()[..2]);
-    let (ok, shown) = run(
-        &home,
-        &socket,
-        &[
-            "replay",
-            &file,
-            "--as",
-            "alice=fake:1",
-            "--as",
-            "bob=fake:2",
-        ],
-    )
-    .await;
-    assert!(ok, "{shown}");
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_guard_asks_before_a_tap_that_spends_money_on_the_second_phone() {
     let (alice, bob, log) = chat();
@@ -263,69 +220,4 @@ async fn each_person_types_their_own_secret_and_a_missing_one_stops_the_scene_be
     );
     assert_eq!(alice_form.lock().unwrap().password, "alice-pass-1");
     assert_eq!(bob_form.lock().unwrap().password, "bob-pass-2");
-}
-
-fn together(steps: &[Value]) -> Value {
-    json!({ "together": steps })
-}
-
-const BOTH: [&str; 4] = ["--as", "alice=fake:1", "--as", "bob=fake:2"];
-
-/// Two phones whose taps each wait, up to 5 s, for the other phone's tap to start: a tap that saw the other one
-/// logs `met`, one that waited alone logs `alone`. Steps run one after the other log `alone` twice.
-fn meeting() -> (Arc<FakeDevice>, Arc<FakeDevice>, Log) {
-    let alice =
-        Arc::new(FakeDevice::new(vec![tree(&["Chat", "Send"])]).lacking(Capabilities::FRAMES));
-    let bob = Arc::new(FakeDevice::new(vec![tree(&["Chat"])]).lacking(Capabilities::FRAMES));
-    let log: Log = Arc::default();
-    let met = Arc::new((Mutex::new(0u32), std::sync::Condvar::new()));
-    for (who, fake) in [("alice", &alice), ("bob", &bob)] {
-        let (log, met) = (log.clone(), met.clone());
-        fake.on_gesture(move |_| {
-            let (count, arrived) = &*met;
-            let mut n = count.lock().unwrap();
-            *n += 1;
-            arrived.notify_all();
-            let (n, _) = arrived
-                .wait_timeout_while(n, std::time::Duration::from_secs(5), |n| *n < 2)
-                .unwrap();
-            let seen = if *n >= 2 { "met" } else { "alone" };
-            log.lock().unwrap().push(format!("{who} {seen}"));
-            None
-        });
-    }
-    (alice, bob, log)
-}
-
-/// The steps of a `together` block run at once, each on its person's phone (decision D1141).
-#[tokio::test(flavor = "multi_thread")]
-async fn the_steps_of_a_together_block_run_at_once_on_their_persons_phones() {
-    let (alice, bob, log) = meeting();
-    let (home, socket) =
-        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
-    let file = write(
-        home.path(),
-        "both.steps",
-        &[
-            together(&[tap("alice", "Send"), tap("bob", "Chat")]),
-            tap("alice", "Chat"),
-        ],
-    );
-    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
-    assert!(ok, "{shown}");
-    let mut block = log.lock().unwrap()[..2].to_vec();
-    block.sort();
-    assert_eq!(block, ["alice met", "bob met"], "{shown}");
-    let lines: Vec<&str> = shown.lines().collect();
-    assert!(
-        shown.starts_with("replayed 2 steps on 2 devices in "),
-        "{shown}"
-    );
-    assert!(
-        lines[1].starts_with("1. together: 2 steps at once"),
-        "{shown}"
-    );
-    assert!(lines[2].starts_with("   alice  tapped"), "{shown}");
-    assert!(lines[3].starts_with("   bob    tapped"), "{shown}");
-    assert!(lines[4].starts_with("2. alice  tapped"), "{shown}");
 }

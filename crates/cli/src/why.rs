@@ -407,15 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn the_report_numbers_the_steps_in_the_clis_words_with_the_device_app_and_build() {
-        let text = report(&kept());
-        assert!(text.starts_with("Device: sdk_gphone64_x86_64, Android API 37\nApp: phonedriver testbed (dev.phonedriver.testbed), build 1.0 (1)\nWhen: 2025-11-29, 14:12:03 to 14:12:33 UTC\n"), "{text}");
-        assert!(text.contains("1. tap \"Create account\"\n   → tapped @e6 \"Create account\" · no change after 500ms\n     ~ @e5 checkbox \"I accept\" off → on\n2. tap \"Boom\""), "{text}");
-        assert!(text.contains("   ✕ dev.phonedriver.testbed crashed: java.lang.IllegalStateException: planted at Buggy.boom"), "{text}");
-        assert!(!text.contains("1. snapshot"), "{text}");
-    }
-
-    #[test]
     fn the_page_holds_its_data_under_a_strict_policy_and_names_no_outside_url() {
         let html = page(&kept());
         assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'\">"));

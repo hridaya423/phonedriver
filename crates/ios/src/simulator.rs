@@ -909,25 +909,6 @@ mod tests {
 
     use super::*;
 
-    const LIST: &str = r#"{"devices":{
-      "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-        {"udid":"280D26B7-7201-4907-877C-7101DE5FE4AE","name":"Quillon","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro","state":"Booted","isAvailable":true},
-        {"udid":"11111111-2222-3333-4444-555555555555","name":"iPhone Air","state":"Shutdown","isAvailable":true}],
-      "com.apple.CoreSimulator.SimRuntime.watchOS-12-0":[]}}"#;
-
-    #[test]
-    fn keeps_booted_devices_with_their_os() {
-        assert_eq!(
-            parse_list(LIST).unwrap(),
-            vec![Simulator {
-                udid: "280D26B7-7201-4907-877C-7101DE5FE4AE".into(),
-                name: "Quillon".into(),
-                os: "iOS 26.5".into(),
-                kind: "iPhone 17 Pro".into(),
-            }]
-        );
-    }
-
     fn system(with_shell: bool) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         for program in ["usr/bin/defaults", "usr/bin/log", "bin/launchctl", "bin/df"] {
@@ -955,26 +936,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn the_log_is_scoped_to_the_apps_own_container_and_not_every_bundle_of_that_name() {
-        let container = "/Users/someone/Library/Developer/CoreSimulator/Devices/U/data/Containers/Bundle/Application/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Example.app";
-        let command = log_stream_command(Some(container)).unwrap();
-        assert!(
-            command.contains("--predicate 'processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Example.app/\" AND NOT ("),
-            "{command}"
-        );
-        assert!(log_stream_command(Some("Example.app")).is_err());
-        assert!(log_stream_command(Some("/a/not-a-uuid/Example.app")).is_err());
-    }
-
-    #[test]
-    fn an_app_folder_that_could_end_the_predicate_is_refused() {
-        for folder in ["a'b.app", "a\"b.app", "a$b.app", "Testbed"] {
-            let container = format!("/x/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/{folder}");
-            assert!(log_stream_command(Some(&container)).is_err(), "{folder}");
-        }
     }
 
     #[test]

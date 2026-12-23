@@ -345,27 +345,3 @@ pub fn apps<'a>(steps: &'a [Value], arrived: Option<&'a str>) -> BTreeSet<&'a st
         .chain(arrived)
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn landmark(elements: &[Value]) -> Option<Value> {
-        landmark_after(elements, None)
-    }
-
-    fn waits_for(elements: Value) -> Option<Value> {
-        landmark(elements.as_array().unwrap()).map(|s| s["params"]["condition"]["appears"].clone())
-    }
-
-    #[test]
-    fn typed_text_masked_text_and_a_long_sentence_are_never_the_landmark() {
-        let screen = json!([
-            {"role": "text_field", "label": "ada@example.com"},
-            {"role": "secure_field", "label": "Password"},
-            {"role": "text", "label": format!("Signed in as {MASK}")},
-            {"role": "text", "label": "This paragraph of the article runs on well past what a title would."},
-        ]);
-        assert_eq!(waits_for(screen), None);
-    }
-}

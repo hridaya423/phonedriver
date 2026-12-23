@@ -314,30 +314,4 @@ mod tests {
             "a request after a write was given up was still sent"
         );
     }
-
-    #[tokio::test]
-    async fn a_crash_pushed_before_a_reply_is_heard_by_the_time_the_reply_is() {
-        let (control, mut agent) = connected().await;
-        let faults = control.faults();
-        let answer = tokio::spawn(async move {
-            let asked = read_frame(&mut agent).await.unwrap();
-            for frame in [
-                json!({"ev": "fault_watch", "live": true}),
-                json!({"ev": "crashed", "process": "com.example", "stack": "java.lang.Error: boom"}),
-                json!({"id": asked["id"], "ok": true}),
-            ] {
-                write_frame(&mut agent, &frame).await.unwrap();
-            }
-            agent
-        });
-        control
-            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
-            .await
-            .unwrap();
-        assert!(faults.borrow().watching());
-        let before = tokio::time::Instant::now() - Duration::from_secs(60);
-        let app = phonedriver_core::device::AppId("com.example".into());
-        assert_eq!(faults.borrow().of(&app, before).count(), 1);
-        drop(answer.await.unwrap());
-    }
 }

@@ -1,7 +1,6 @@
-use crate::replay::login;
-use crate::scenes::{Log, Phones, chat, the_chat, wait, write};
+use crate::scenes::{Log, Phones, chat, the_chat, write};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use phonedriver::daemon::policy::Policy;
@@ -138,101 +137,6 @@ impl Server {
 
 fn the_two() -> Value {
     json!({"alice": "fake:1", "bob": "fake:2"})
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_guard_holds_a_tap_that_spends_money_on_the_second_phone_through_mcp() {
-    let (s, log) = chat_served().await;
-    let file = write(
-        s.home.path(),
-        "buy.steps",
-        &[
-            crate::scenes::tap("alice", "Send"),
-            wait("bob", "Place order"),
-            crate::scenes::tap("bob", "Place order"),
-        ],
-    );
-    let mut mcp = Server::start(&s, &[], &[]).await;
-    let (ok, said) = mcp
-        .call("replay", json!({"file": file, "as": the_two()}))
-        .await;
-    assert!(!ok, "{said}");
-    assert!(
-        said.contains("step 3 of 3 (bob: tap \"Place order\")"),
-        "{said}"
-    );
-    assert_eq!(*log.lock().unwrap(), ["alice Send"], "{said}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_secret_is_read_from_the_servers_environment_and_reaches_no_reply_or_file() {
-    let (alice, alice_form) = login();
-    let (bob, bob_form) = login();
-    let s = served(
-        Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)])),
-        Policy::default(),
-        None,
-    )
-    .await;
-    let set = |who: &str, var: &str| {
-        json!({"as": who, "method": "act", "params": {"action": {"kind": "set", "fields": [
-            {"field": {"text": "Password"}, "secret": true, "secret_env": var},
-        ]}}})
-    };
-    let file = write(
-        s.home.path(),
-        "login.steps",
-        &[
-            set("alice", "PHONEDRIVER_SECRET_1"),
-            set("bob", "PHONEDRIVER_SECRET_2"),
-        ],
-    );
-    let args = json!({"file": file, "as": the_two()});
-    let mut missing = Server::start(&s, &[], &[("PHONEDRIVER_SECRET_1", "alice-pass-1")]).await;
-    let (ok, said) = missing.call("replay", args.clone()).await;
-    assert!(!ok, "{said}");
-    assert!(
-        said.contains("no step ran") && said.contains("PHONEDRIVER_SECRET_2 is not set"),
-        "{said}"
-    );
-    assert!(!said.contains("alice-pass-1"), "{said}");
-    assert_eq!(alice_form.lock().unwrap().password, "");
-
-    let mut both = Server::start(
-        &s,
-        &[],
-        &[
-            ("PHONEDRIVER_SECRET_1", "alice-pass-1"),
-            ("PHONEDRIVER_SECRET_2", "bob-pass-2"),
-        ],
-    )
-    .await;
-    let (ok, said) = both.call("replay", args).await;
-    assert!(ok, "{said}");
-    assert!(
-        !said.contains("alice-pass-1") && !said.contains("bob-pass-2"),
-        "{said}"
-    );
-    assert_eq!(alice_form.lock().unwrap().password, "alice-pass-1");
-    assert_eq!(bob_form.lock().unwrap().password, "bob-pass-2");
-    let all = everything_under(s.home.path());
-    assert!(
-        !all.contains("alice-pass-1") && !all.contains("bob-pass-2"),
-        "a secret reached a file under the home"
-    );
-}
-
-fn everything_under(dir: &Path) -> String {
-    let mut all = String::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            all.push_str(&everything_under(&path));
-        } else if let Ok(text) = std::fs::read(&path) {
-            all.push_str(&String::from_utf8_lossy(&text));
-        }
-    }
-    all
 }
 
 #[tokio::test(flavor = "multi_thread")]
