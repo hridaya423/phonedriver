@@ -265,6 +265,7 @@ pub fn run(cli: Cli) -> ExitCode {
                 ask,
                 folder: None,
                 mcp: false,
+                reach: false,
             };
             if let Verb::Dev(DevVerb {
                 artifact,
@@ -346,6 +347,8 @@ pub(crate) struct Globals {
     pub folder: Option<PathBuf>,
     /// The call is the MCP server's.
     pub mcp: bool,
+    /// The steps are a `do`: one whose control is not on screen looks for the way to it.
+    pub reach: bool,
 }
 
 /// The opt-in categories of tap the human wants to be asked about, from `PHONEDRIVER_ASK` (decision D30). A name that

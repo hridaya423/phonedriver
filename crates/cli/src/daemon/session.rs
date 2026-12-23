@@ -7,6 +7,7 @@ use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
 use phonedriver_core::render::{Rendered, TextMatch, quote, shown_value};
 use phonedriver_core::similar::{SUGGEST_WITHIN, normalized_distance};
+use phonedriver_core::text::fold;
 
 use super::verify::same_phone_number;
 use crate::wire::{PointJson, Target};
@@ -25,6 +26,12 @@ struct Left {
 
 fn refs_of(r: &Rendered) -> Vec<Ref> {
     r.elements.iter().map(|e| e.r#ref).collect()
+}
+
+pub struct Behind {
+    pub page: Rendered,
+    pub door: String,
+    pub labels: Vec<String>,
 }
 
 #[derive(Default)]
@@ -67,6 +74,18 @@ pub struct Session {
     /// step makes and cleared by it, and read from no request, so an ordinary tap, an order's tap, a saved step and
     /// every other action has none and no client can be told a press the daemon does not keep.
     pub semantic: bool,
+    /// The screens the steps of a `do` ended on since its app was launched, the latest last.
+    pub pages: Vec<Rendered>,
+    /// The app the last `launch` of a `do` opened.
+    pub job_app: Option<String>,
+    /// Every screen of the page on which a `do` last looked for a field and did not find it.
+    pub form: Vec<Rendered>,
+    /// The words of the last tap a `do` made by name.
+    pub tapped: String,
+    /// Every one of them, the latest last.
+    pub taps: Vec<String>,
+    /// What each control a `do` looked behind led to, so its next field is not looked for there again.
+    pub behind: Vec<Behind>,
     /// When this session's last action began, on the actor's clock: a wait for a notification counts the ones
     /// posted since then.
     pub acted_at: Option<std::time::Duration>,
@@ -420,7 +439,20 @@ impl Session {
             });
         match (fields.next(), fields.next()) {
             (Some(one), None) => Ok(one),
-            _ => plain,
+            _ => {
+                // `Font size` is the heading and the slider under it.
+                let TextMatch::Many(refs) = find_text(now, text, None, Some(EXTRA_WORDS)) else {
+                    return plain;
+                };
+                let mut controls = refs
+                    .iter()
+                    .filter_map(|r| now.index_of(*r))
+                    .filter(|&i| now.elements[i].role != Role::Text);
+                match (controls.next(), controls.next()) {
+                    (Some(i), None) => Ok(element_at(now, i)),
+                    _ => plain,
+                }
+            }
         }
     }
 
@@ -573,6 +605,15 @@ impl Session {
         Ok(())
     }
 
+    /// Whether this is the title of the page a job's last tap opened: `Privacy` on the page `Security & privacy` is a
+    /// row further down, not the title.
+    pub fn titles(&self, e: &Element) -> bool {
+        matches!(e.role, Role::Other | Role::Text)
+            && e.label.as_deref().is_some_and(|l| {
+                !self.tapped.is_empty() && fold(l.trim()) == fold(self.tapped.trim())
+            })
+    }
+
     /// Finds where a target is on `now`. A ref the screen no longer has fails with the closest current element.
     pub fn resolve(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
         match target {
@@ -638,6 +679,11 @@ impl Session {
             Target::Text { text, role } => match find_text(now, text, *role, Some(EXTRA_WORDS)) {
                 TextMatch::One { r#ref, .. } => {
                     let i = now.index_of(r#ref).ok_or_else(|| not_found(now, text))?;
+                    if self.titles(&now.elements[i])
+                        && fold(text.trim()) != fold(self.tapped.trim())
+                    {
+                        return Err(not_found(now, text));
+                    }
                     Ok(element_at(now, i))
                 }
                 TextMatch::None => match self.named_by_remembered_hint(now, text, *role).as_slice()
@@ -1094,11 +1140,27 @@ impl Way {
 /// twice for a text it could not hold and did not move (API 37 emulator).
 const STRIP: f32 = 4.0;
 
+/// The largest element that goes on that way, or the list that fills most of it: a page around a list can say it
+/// scrolls and stay where it is (OpenTracks).
 fn further(now: &Rendered, forward: Actions, fits: impl Fn(&Element) -> bool) -> Option<&Element> {
-    now.elements
-        .iter()
-        .filter(|e| e.actions.contains(forward) && fits(e))
-        .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
+    let going = |i: &usize| {
+        let e = &now.elements[*i];
+        e.actions.contains(forward) && fits(e)
+    };
+    let area = |i: usize| now.elements[i].bounds.area();
+    let largest =
+        |of: &mut dyn Iterator<Item = usize>| of.max_by(|&a, &b| area(a).total_cmp(&area(b)));
+    let mut found = largest(&mut (0..now.elements.len()).filter(&going))?;
+    while let Some(inner) = largest(
+        &mut (0..now.elements.len())
+            .filter(&going)
+            .filter(|&i| now.ancestors(i).any(|a| a == found)),
+    )
+    .filter(|&i| area(i) * 2.0 >= area(found))
+    {
+        found = inner;
+    }
+    Some(&now.elements[found])
 }
 
 fn each_way(down: Option<&Element>, right: Option<&Element>) -> Vec<Way> {

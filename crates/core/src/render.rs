@@ -792,7 +792,7 @@ impl Rendered {
                 i
             } else {
                 self.ancestors(i)
-                    .find(|&a| pressable(&self.elements[a]))
+                    .find(|&a| pressable(&self.elements[a]) && !holds_rows(&self.elements[a]))
                     .unwrap_or(i)
             };
             if role.is_none_or(|r| self.elements[target].role == r) && !hits.contains(&target) {
@@ -811,6 +811,11 @@ impl Rendered {
             many => TextMatch::Many(many.iter().map(|&i| self.elements[i].r#ref).collect()),
         }
     }
+}
+
+/// A list that takes a long press takes it for its rows: a row's text is pressed where the row is.
+fn holds_rows(e: &Element) -> bool {
+    e.collection.is_some() && !e.actions.contains(Actions::TAP)
 }
 
 #[derive(Clone)]

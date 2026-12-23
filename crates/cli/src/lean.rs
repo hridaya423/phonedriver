@@ -24,6 +24,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("press", &["autonomous", "expect", "keep"]),
     ("shell", &["grep", "head", "settle", "force", "secret"]),
     ("batch", &["timeout_ms", "autonomous", "keep"]),
+    ("do", &["autonomous", "expect"]),
     ("set", &["timeout_ms", "autonomous", "expect", "keep"]),
     ("setting", &["force", "value"]),
     ("logs", &["head", "since", "net", "failed", "paths"]),
@@ -59,6 +60,23 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("files", &["list", "to"]),
     ("launch", &["vars"]),
     ("wait", &["human", "log", "vpn"]),
+];
+
+/// The tools the list leaves out, as `do` does their work in a job's own words. `more` runs them, and a call by name
+/// is taken as before.
+pub const UNLISTED: &[&str] = &[
+    "launch",
+    "set",
+    "type",
+    "press",
+    "swipe",
+    "wait",
+    "batch",
+    "clipboard",
+    "network",
+    "checkpoint",
+    "replay",
+    "setting",
 ];
 
 /// What `devices` also hides when every call already goes to one device (`--device` or `PHONEDRIVER_DEVICE`).

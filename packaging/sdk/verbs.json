@@ -1955,7 +1955,10 @@
    }
   }
  ],
- "unwrapped_tools": [],
+ "unwrapped_tools": [
+  "do",
+  "more"
+ ],
  "not_in_sdk": {
   "devices": [
    "use"

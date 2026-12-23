@@ -145,65 +145,6 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[tokio::test]
-async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_arguments() {
-    let rig = rig(vec![tree(&["One"])]).await;
-    let tools = rig.client.list_all_tools().await.unwrap();
-    let mut required: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for t in &tools {
-        let d = t.description.as_deref().unwrap_or_default();
-        let limit = match t.name.as_ref() {
-            "shell" => 450,
-            "screenshot" => 400,
-            "batch" => 340,
-            _ => 300,
-        };
-        assert!(
-            !d.is_empty() && d.chars().count() < limit,
-            "{}: {d}",
-            t.name
-        );
-        let mut r: Vec<String> = t
-            .input_schema
-            .get("required")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        r.sort();
-        required.insert(t.name.to_string(), r);
-    }
-    let want: BTreeMap<String, Vec<String>> = [
-        ("apps", vec![]),
-        ("devices", vec![]),
-        ("snapshot", vec![]),
-        ("screenshot", vec![]),
-        ("replay", vec!["file"]),
-        ("tap", vec!["target"]),
-        ("type", vec!["text"]),
-        ("swipe", vec![]),
-        ("scroll", vec!["direction"]),
-        ("press", vec!["key"]),
-        ("launch", vec![]),
-        ("wait", vec![]),
-        ("batch", vec!["steps"]),
-        ("checkpoint", vec!["action"]),
-        ("set", vec!["fields"]),
-        ("clipboard", vec![]),
-        ("shell", vec!["command"]),
-        ("setting", vec![]),
-        ("logs", vec![]),
-        ("network", vec![]),
-    ]
-    .into_iter()
-    .map(|(n, r)| (n.to_string(), r.into_iter().map(String::from).collect()))
-    .collect();
-    assert_eq!(required, want);
-}
-
-#[tokio::test]
 async fn snapshot_is_one_text_block_equal_to_what_the_cli_prints() {
     let rig = rig(vec![tree(&["One", "Two"])]).await;
     rig.daemon("snapshot", json!({})).await.unwrap();

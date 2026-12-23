@@ -109,12 +109,13 @@ impl Actor {
         let mut going = false;
         let mut arrived_at: Option<Duration> = None;
         let ios = !device.info().id.starts_with("android:");
+        let screen = self.screen_size();
         loop {
             let (at, heard) = (self.now(), self.windows_heard);
             let read = self.watching(device.tree()).await.ok()?;
             // A page that slides in has its whole content from the first read that has any of it (decision D1362).
-            let rest = read.at_rest();
-            let moving = read.moving_in();
+            let rest = read.at_rest(screen);
+            let moving = read.moving_in(screen);
             // UIKit gives a page its touches while it slides in: 48 of 48 landed (iOS 26.5, decision D1368).
             let away = moving && !ios;
             let mut tree = rest.unwrap_or(read);

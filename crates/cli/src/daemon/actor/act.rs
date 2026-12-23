@@ -3583,7 +3583,8 @@ impl Actor {
                     plural(scrolls.into(), "scroll")
                 );
             }
-            let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
+            let area = above_foot(&now, holder, now.elements[holder].bounds);
+            let area = above_keyboard(area, now.header.keyboard);
             let area = self
                 .drag_room(area, direction, (1.0 - gesture::FLING_DISTANCE) / 2.0)
                 .await?;
@@ -3672,9 +3673,13 @@ impl Actor {
             Some(t) => s.resolve(t, &now)?.element,
             None => scroll_container(&now, direction).cloned(),
         };
-        let area = holder
-            .as_ref()
-            .map_or_else(|| self.screen_rect(), |e| e.bounds);
+        let area = holder.as_ref().map_or_else(
+            || self.screen_rect(),
+            |e| match now.index_of(e.r#ref) {
+                Some(i) => above_foot(&now, i, e.bounds),
+                None => e.bounds,
+            },
+        );
         let area = above_keyboard(area, now.header.keyboard);
         let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
         let area = super::pick::beside_wheels(

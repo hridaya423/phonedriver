@@ -13364,3 +13364,74 @@ The drags that look for a row further down started in the same strip, so the lis
 **Proof.** iPhone 13 Pro Max, three rounds turn about: 3,327, 3,889 and 3,962 ms before, 2,943, 3,035 and 3,128 after. The right page opened each time. Dropping only the second wait gave 3,022 and 3,113 against 2,842 and 3,722, no clear gain.
 
 **Limits.** A target that comes later than the look's own read costs a drag down and back up. Opening a page by itself is no faster (D1392).
+
+## D1394. `do`: a whole job in one call, from words (2026-12-23)
+
+**Found.** On three small jobs (an alarm, a contact, tidying files) Claude Sonnet 5.6 used 283 to 319 thousand tokens with 0.2.5's tools, in 10 or 11 turns each. A turn costs what the conversation so far weighs, about 8,000 tokens in a bare session and 21,000 in a full Claude Code one, whatever the reply's length. Shorter replies had shown no gain before. The turns were spent on looking at each screen before naming what is on it.
+
+**Choice.** One MCP tool takes the job as lines a person would write: `Add city`, `Search = Tokyo`, `Repeat = weekdays`, `Call* = done`, `select *.pdf`, `back`. `job.rs` turns a line into a step of `batch`, `Item += milk | eggs | tea` adds a row for each, and `Extras::reach` lets the daemon look for a step whose control is not on the screen (`actor/reach.rs`, D1395). It stops at the first step it cannot do and shows that screen, so a wrong guess costs one turn. `do` carries `anthropic/alwaysLoad`, which saves Claude Code the turn of loading its schema.
+
+`do` with `Settings` starts Settings afresh, since it opens on the page it was last left on. A `do` of one step that worked says once that the rest of the job can go in the same call.
+
+**Limits.** MCP only. The CLI keeps `batch`. The compact profile does not list it.
+
+## D1395. How `do` finds what a step names (2026-12-23)
+
+**Choice.** In this order, each only when the one before found nothing: the name as written; a control that says the same in other words (`Cities` for `Add city`), an unnamed one whose id says it, a field by the value it shows; the page scrolled, down and up; a page's own search field, on a list of three pages or more; in the system's Settings, its search; the doors of the page (menus, tabs, settings pages, expanders), three deep and for at most 25 seconds; the pages before.
+
+On the way back over those pages, a row the job had opened is held as well: many lists keep `Archive` or `Delete` in the bar a long press brings, not on the row's own page. A step that is only a sign means the act it stands for (`+` is add, `⋮` more options). Without that it had no words, fitted every control, and tapped `Navigate up`.
+
+What keeps it from doing the wrong thing: a near match never lands on a switch or on a settings page, nothing that spends, sends or deletes is ever a door (`guard::category`), and every tap goes through the approval guard. What it did instead of the plain step is in the reply: `for "Add city"`, `through "More options"`, `by the search of Settings, on "Privacy"`.
+
+A step of `Save` on a page with no such button goes `back` when the page holds typed text and does nothing when it does not. It is refused where a button with no name sits at the top right, since that may be it.
+
+## D1396. What comes in the way of a `do` (2026-12-23)
+
+**Choice.** A welcome is gone through with its own buttons; a first page that asks for a language, a currency or a theme is left on the choice it came with. A dialog that only informs is quoted and closed. `OK` and `Cancel` written for a dialog that did not come are skipped. A permission an app asks for on the way is declined and the reply says how to allow it. Notifications asked for in the middle of a job, by the step that needs them (an alarm, a reminder), are allowed and the reply says so: Fossify Calendar told no kept nothing, and a second no made Android block the question for good. Asked for at launch, they are declined. Any other permission asked for by a `Save` stops the job there.
+
+A tip that Android puts over a switch once it is on (`Color inversion added to Quick Settings`) is closed before the switch is read.
+
+`back` means a page back: it is pressed again when it only hid the keyboard, and an app it left is opened again.
+
+## D1397. The tools `do` replaces are behind `more` (2026-12-23, amends D1301)
+
+**Choice.** `launch`, `set`, `type`, `press`, `swipe`, `wait`, `batch`, `clipboard`, `network`, `checkpoint`, `replay` and `setting` are not in the default list. `more` runs any of them by name and prints their arguments when asked with none. It unwraps the call before the approval guard sees it. A call by the old name still works. The list went from 21 tools and 9,741 bytes to 10 and 5,616.
+
+## D1398. Names for controls that have none (2026-12-23)
+
+**Found.** Loop Habit Tracker lists five habits of four cells each. The snapshot gave twenty nameless buttons, and folded the habits' names into the list, because the list takes a long press and so counted as one control. A model needed 13 turns and 7 screenshots.
+
+**Choice.** A list is never named by its rows. Three or more even cells after a row's text are `Stretch 1 of 4` to `4 of 4`. A button takes the one text drawn on it, and in a bar of icons each takes the name under it. A character of an icon font is printed as its code (`icon f00c`), where it used to print as nothing.
+
+## D1399. A dialog on its own is not a page sliding in (2026-12-23, amends D1362)
+
+**Found.** With a time picker open, Android listed only the dialog's window. D1362's rule took the size of the first window for the screen's, so a centred dialog counted as a page still sliding in. Its controls were moved to the screen's corner, the header fell outside and was left out of the reply, and every position was wrong. 0.2.5 did this too.
+
+**Choice.** The rule is given the screen's real size.
+
+**Proof.** The reminder of Loop Habit Tracker lists `8`, `00`, `AM`, the face, `CLEAR` and `DONE`. Before, the first three were missing.
+
+## D1400. `set` turns the round clock older Android apps carry (2026-12-23)
+
+**Found.** Apps still ship the clock face of Android 4 as a library. It draws its numbers itself and lists one control, `Hours circular slider: 8`, so `Reminder = 7:00` had nothing to tap.
+
+**Choice.** `set` taps the hour at its angle on the ring, then the minute. A minute that is no multiple of five is reached by a drag. Hours, minutes and half of the day are read back and corrected, and a clock that shows another time than asked is an error.
+
+**Proof.** 7:00 AM, 21:37, 12:05 AM and 6:45 PM on Android 14, each read back from the form it fills.
+
+**Limits.** The face of 24 hours, with its second ring, has not been tried on a device.
+
+## D1401. What a blind set of five jobs showed `do` and `set` to be wrong about (2026-12-23)
+
+**Found.** Ten runs of five jobs nobody had tuned for: 665 thousand tokens against 1,037 thousand with 0.2.5's tools, but three of the ten failed. Two were ours, and all of what follows holds for any app.
+
+- `Location = off` answered `already off` with location on. The row was cut by the edge of the screen, so its `On` was not listed, and a row with no state counted as off. A button that shows no state is now opened to see.
+- A list was read as `ended` with rows left. The drag began on a bar laid over the foot of the list, and a page around a list that says it scrolls was dragged in the list's place. A drag now begins above such a bar, and in the list.
+- `Font size` was taken to be Settings' row `Display`, whose second line mentions it. A row that only mentions a name is not that setting.
+- `max` and `min` set a slider to its end.
+- A field that shows a time and takes no typing is opened by the nameless button laid over it.
+- The name of a field in sight with the field itself under the keyboard: the page is scrolled down to it.
+- `Burger buns = 12` on a row that showed `6` opens the row's form and changes the one field that held `6`.
+- Two rows called `Location` in the search of Settings: one with no path under it is looked for on the front list first.
+
+**Limits.** All shown on Android 14 only.

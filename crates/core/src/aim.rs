@@ -65,7 +65,8 @@ impl Rendered {
                 // The same control listed twice, and an unnamed view over a text, which is what handles its taps.
                 let twin = (same(b, own) && (o.label.is_none() || o.label == e.label))
                     || (e.label.is_some() && o.label == e.label && nested)
-                    || (!e.takes_touch() && o.label.is_none() && b.contains(own));
+                    || (!e.takes_touch() && o.label.is_none() && b.contains(own))
+                    || self.is_its_face(j, i);
                 let apart = !o.takes_touch()
                     || own.clip(b).is_none()
                     || above == Some(false)
@@ -85,6 +86,28 @@ impl Rendered {
                 })
             })
             .collect()
+    }
+
+    /// Element `j` is a view with no words of its own laid over the button `i` and over no other control, as Files lays
+    /// `#pick_button_overlay` over `MOVE`: a tap on the button is meant for it.
+    fn is_its_face(&self, j: usize, i: usize) -> bool {
+        let (o, e) = (&self.elements[j], &self.elements[i]);
+        let covers = |b: Rect| {
+            b.clip(o.bounds)
+                .is_some_and(|both| both.area() >= 0.6 * b.area())
+        };
+        o.label.is_none()
+            && o.value.is_none()
+            && o.hint.is_none()
+            && e.label.is_some()
+            && covers(e.bounds)
+            && o.bounds.area() <= 4.0 * e.bounds.area()
+            && !(0..self.elements.len()).any(|k| {
+                k != i
+                    && k != j
+                    && self.elements[k].takes_touch()
+                    && covers(self.elements[k].bounds)
+            })
     }
 
     /// A point of element `i`, the view that closes a popup, that is away from the popup. It covers the screen, popup

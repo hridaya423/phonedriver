@@ -2,7 +2,7 @@ use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 
 use crate::element::{Actions, ItemPos, Role};
-use crate::geometry::{Rect, Scale};
+use crate::geometry::{Rect, Scale, Size};
 
 /// A platform-neutral UI tree: nodes in preorder, roles mapped, bounds in points.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -328,14 +328,10 @@ impl RawTree {
 
     /// The tree with every window that is sliding in or out where it comes to rest: a window whose root covers the
     /// screen's size rests at the origin, and the platform reports all of its nodes moved by one offset until then
-    /// (decision D1362). `None` when nothing is sliding.
-    pub fn at_rest(&self) -> Option<RawTree> {
-        let (w, h) = self
-            .windows
-            .iter()
-            .fold((0.0f32, 0.0f32), |(w, h), window| {
-                (w.max(window.bounds.w), h.max(window.bounds.h))
-            });
+    /// (decision D1362). `None` when nothing is sliding. The screen's size is given, since a dialog can be the only
+    /// window listed.
+    pub fn at_rest(&self, screen: Size) -> Option<RawTree> {
+        let Size { w, h } = screen;
         let off: Vec<(i32, f32, f32)> = self
             .nodes
             .iter()
@@ -371,8 +367,8 @@ impl RawTree {
     }
 
     /// A window is still on its way to where it rests, and Android may not give it a touch.
-    pub fn moving_in(&self) -> bool {
-        self.arriving || self.at_rest().is_some()
+    pub fn moving_in(&self, screen: Size) -> bool {
+        self.arriving || self.at_rest(screen).is_some()
     }
 
     /// The same content in the same places, to within a point: a sliding window's edges are rounded as it moves.

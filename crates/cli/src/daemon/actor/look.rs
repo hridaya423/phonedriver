@@ -181,7 +181,11 @@ impl Leg {
     fn area(&self, screen: &Rendered) -> Option<Rect> {
         let holder = screen.index_of(self.way.holder)?;
         Some(above_keyboard(
-            screen.above_floating_strip(screen.elements[holder].bounds),
+            super::reads::above_foot(
+                screen,
+                holder,
+                screen.above_floating_strip(screen.elements[holder].bounds),
+            ),
             screen.header.keyboard,
         ))
     }
@@ -323,7 +327,8 @@ impl Actor {
         let mut legs: Vec<Leg> = Vec::new();
         let mut left = LOOK_DRAGS;
         let mut stayed = false;
-        for way in looks(&now) {
+        let mut ways: std::collections::VecDeque<_> = looks(&now).into();
+        while let Some(way) = ways.pop_front() {
             if left <= 0.0 {
                 break;
             }
@@ -468,10 +473,21 @@ impl Actor {
             }
             leg.screens.push(now.clone());
             legs.push(leg);
+            // A page whose title folds away scrolls first, and the list inside it only then (Settings, API 34).
+            if moved > 0
+                && let Some(inner) = looks(&now).into_iter().find(|w| {
+                    matches!(w.direction, Direction::Down)
+                        && !legs.iter().any(|leg| leg.way.holder == w.holder)
+                        && !ways.iter().any(|other| other.holder == w.holder)
+                })
+            {
+                ways.push_front(inner);
+            }
         }
         for leg in legs.iter().rev() {
             stayed |= !self.back(s, consent, cfg, leg).await?;
         }
+        self.passed = legs.into_iter().flat_map(|leg| leg.screens).collect();
         let now = self.reread(s, held).await?;
         match s.resolve(target, &now) {
             Err(Error::NotFound {

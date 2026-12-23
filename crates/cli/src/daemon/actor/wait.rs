@@ -2,6 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
+use phonedriver_core::nochange::NoChange;
+
 use super::*;
 use crate::wire::{
     HANDOFF_TIMEOUT_MS, HumanCondition, LONG_PRESS_OBSERVED, READ, TAP_OBSERVED, Until,
@@ -63,6 +65,11 @@ fn no_reading(step: usize) -> Error {
         ),
     }
 }
+
+/// `Error::NotFound` as a reply numbers it.
+const MISSING: i32 = -32007;
+/// How many screens of a job a `do` can go back over.
+const PAGES_KEPT: usize = 8;
 
 impl Actor {
     fn on_a_simulator(&self) -> bool {
@@ -157,6 +164,13 @@ impl Actor {
         }
     }
 
+    fn add_hunted(&mut self, error: &mut serde_json::Value) {
+        let hunted = std::mem::take(&mut self.hunted);
+        if let (false, Some(said)) = (hunted.is_empty(), error["message"].as_str()) {
+            error["message"] = json!(format!("{said}, nor behind {}", hunted.join(", ")));
+        }
+    }
+
     async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
         // The grammar of every `check_same` in the batch, before its first step runs (decision D1325): a name that is
         // not an earlier `check`'s `as`, a forward reference, a name two checks took, a point or a ninth reading is a
@@ -177,9 +191,33 @@ impl Actor {
         let mut left = false;
         let began = Instant::now();
         let mut asked: Vec<(Vec<String>, Instant)> = Vec::new();
+        let mut unset: Option<StepFailure> = None;
+        s.behind.clear();
+        s.tapped.clear();
+        s.taps.clear();
+        let sets = |i: usize| p.steps.get(i).is_some_and(|step| step["kind"] == "set");
         let sent = self.inputs.load(Ordering::SeqCst);
         for (i, raw) in p.steps.iter().enumerate() {
+            if unset.is_some() && !sets(i) {
+                break;
+            }
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
+            if unset.is_some()
+                && let Step::Act(action) = &step
+                && let Some(field) = self.not_on_the_form(s, action)
+            {
+                done.push(StepResult {
+                    summary: format!("NOT set: no {field:?} on this page either"),
+                    dismissed: Vec::new(),
+                    rows: Vec::new(),
+                    fields: Vec::new(),
+                    verified: None,
+                    unverified: None,
+                    crashed: None,
+                    nochange: None,
+                });
+                continue;
+            }
             let (step, bound, semantic) = match step {
                 Step::Observed(t) => (
                     Step::Act(Action::Tap {
@@ -256,7 +294,32 @@ impl Actor {
                     };
                     s.bound = bound;
                     s.semantic = semantic;
-                    let mut acted = self.act(s, params.clone()).await;
+                    let front = |s: &Session| {
+                        let app = s.last.as_ref()?.header.app.as_ref()?;
+                        Some(app.id.clone())
+                    };
+                    let was_on = front(s);
+                    let before = s.last.clone();
+                    let coming =
+                        p.steps
+                            .get(i + 1)
+                            .and_then(|raw| match Step::parse(raw).ok()? {
+                                Step::Act(action) => {
+                                    reach::wanted(&action).map(|(target, _)| target)
+                                }
+                                _ => None,
+                            });
+                    let touches =
+                        matches!(params.action, Action::Tap { .. } | Action::Press { .. });
+                    let sooner = match p.reach {
+                        true => Box::pin(self.reach_at_once(s, &params)).await?,
+                        false => None,
+                    };
+                    let done_sooner = sooner.is_some();
+                    let mut acted = match sooner {
+                        Some(done) => done,
+                        None => self.act(s, params.clone()).await,
+                    };
                     if let (
                         true,
                         Some(target),
@@ -268,6 +331,117 @@ impl Actor {
                             Ok(None) => {}
                             Err(e) => acted = Err(e),
                         }
+                    }
+                    let mut done_sooner = done_sooner;
+                    if p.reach
+                        && !done_sooner
+                        && let Some((target, _)) = reach::wanted(&params.action)
+                        && reach::lost(&acted, &target)
+                    {
+                        // What the last tap opened can come after the screen was read: a picker, a dialog.
+                        let now = self.fresh(s).await?;
+                        if before.as_ref().is_none_or(|b| b.elements != now.elements) {
+                            let passed = std::mem::take(&mut self.passed);
+                            if let Some(done) = Box::pin(self.reach_at_once(s, &params)).await? {
+                                acted = done;
+                                done_sooner = true;
+                            }
+                            self.passed = passed;
+                        }
+                    }
+                    if p.reach
+                        && !done_sooner
+                        && let Some((target, _)) = reach::wanted(&params.action)
+                        && reach::lost(&acted, &target)
+                        && let Some(r) = Box::pin(self.reach(s, &params)).await?
+                    {
+                        acted = Ok(r);
+                    }
+                    if p.reach
+                        && let Ok(r) = acted
+                    {
+                        acted = Box::pin(self.uncover(s, &params, r)).await;
+                    }
+                    if p.reach
+                        && leaves
+                        && let Ok(r) = &mut acted
+                        && let Some(note) =
+                            Box::pin(self.decline_first_page(s, &params, coming.clone())).await?
+                    {
+                        r.summary.push_str(&format!(" · {note}"));
+                    }
+                    if p.reach
+                        && (i + 1 < p.steps.len() || reach::keeps(&params.action))
+                        && let Ok(r) = &mut acted
+                        && let Some(note) =
+                            Box::pin(self.acknowledge(s, &params, coming.as_ref())).await?
+                    {
+                        r.summary.push_str(&format!(" · {note}"));
+                    }
+                    if p.reach
+                        && let Ok(r) = &mut acted
+                    {
+                        match Box::pin(self.decline_permission(s, &params, coming.as_ref())).await {
+                            Ok(Some(note)) => r.summary.push_str(&format!(" · {note}")),
+                            Ok(None) => {}
+                            Err(e) => acted = Err(e),
+                        }
+                    }
+                    if p.reach
+                        && matches!(&params.action, Action::Press { key } if key == "back")
+                        && let Ok(r) = &mut acted
+                        && let Some(before) = &before
+                        && let Some(note) =
+                            Box::pin(self.back_in_the_app(s, &params, before, coming.as_ref()))
+                                .await?
+                    {
+                        r.summary.push_str(&format!(" · {note}"));
+                    }
+                    if p.reach
+                        && acted.is_ok()
+                        && i + 1 == p.steps.len()
+                        && matches!(params.action, Action::Set { .. } | Action::Type { .. })
+                        && s.last.as_ref().is_some_and(reach::unsaved)
+                        && let Ok(r) = &mut acted
+                    {
+                        r.summary
+                            .push_str(" · this page has no Save: `back` leaves it, and most such apps save then");
+                    }
+                    if p.reach
+                        && touches
+                        && i + 1 < p.steps.len()
+                        && let Ok(r) = &mut acted
+                        && let (Some(before), Some(now)) = (&before, &s.last)
+                        && let Some(did) = reach::effect(before, now)
+                    {
+                        r.summary.push_str(&format!(" → {did}"));
+                    }
+                    // The step's own tap opened another app (a share, a settings page): the steps after it are for it.
+                    if p.reach
+                        && acted.is_ok()
+                        && let Action::Tap {
+                            target: Target::Text { text, .. },
+                            ..
+                        } = &params.action
+                    {
+                        s.tapped.clone_from(text);
+                        s.taps.push(text.clone());
+                    }
+                    if p.reach && acted.is_ok() && front(s) != was_on {
+                        self.aimed = None;
+                        self.aimed_panels = None;
+                    }
+                    if p.reach
+                        && acted.is_ok()
+                        && let Some(now) = s.last.clone()
+                    {
+                        if leaves {
+                            s.job_app = now.header.app.as_ref().map(|a| a.id.to_string());
+                            s.pages.clear();
+                        }
+                        s.pages.push(now);
+                        let old = s.pages.len().saturating_sub(PAGES_KEPT);
+                        s.pages.drain(..old);
                     }
                     s.bound = None;
                     s.semantic = false;
@@ -298,6 +472,24 @@ impl Actor {
                     },
                     None => Err(no_reading(i)),
                 },
+                (Ok(()), Step::Select { matching }) => {
+                    let params = ActParams {
+                        drawn: false,
+                        action: Action::Press { key: "back".into() },
+                        approval: p.approval.filter(|a| *a == Approval::Autonomous || i == 0),
+                        approved: p.approved.clone().filter(|_| i == 0),
+                        ask: p.ask.clone(),
+                        settle: true,
+                        timeout_ms: p.timeout_ms,
+                        expect_change_ms: None,
+                        secret_field_only: false,
+                        on: None,
+                        next: None,
+                        expect: Vec::new(),
+                    };
+                    Box::pin(self.select_all(s, &params, &matching)).await
+                }
+                (Ok(()), Step::Look { find: None }) if p.reach => Box::pin(self.look_down(s)).await,
                 (Ok(()), Step::Look { find }) => self.look(s, find.as_deref()).await,
                 (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (
@@ -326,6 +518,33 @@ impl Actor {
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs);
                     failed = r.stopped.take().map(|f| StepFailure { step: i + 1, ..f });
+                    if let Some(f) = &mut failed {
+                        self.add_hunted(&mut f.error);
+                    }
+                    if let Some(f) = &failed
+                        && p.reach
+                        && r.crashed.is_none()
+                        && f.error["code"] == MISSING
+                        && (unset.is_some() || sets(i + 1))
+                    {
+                        done.push(StepResult {
+                            summary: format!(
+                                "NOT set: {}",
+                                f.error["message"].as_str().unwrap_or_default()
+                            ),
+                            dismissed: Vec::new(),
+                            rows: Vec::new(),
+                            fields: Vec::new(),
+                            verified: None,
+                            unverified: None,
+                            crashed: None,
+                            nochange: None,
+                        });
+                        unset = unset.or(failed.take());
+                        failed = None;
+                        last = None;
+                        continue;
+                    }
                     if let (Some(c), Some(f)) = (&r.crashed, &mut failed) {
                         faults::into_error(&mut f.error, c, self.on_a_simulator());
                         self.said(c, step_began);
@@ -333,7 +552,12 @@ impl Actor {
                     last = None;
                     break;
                 }
-                Ok(r) => {
+                Ok(mut r) => {
+                    if p.reach && matches!(r.nochange, Some(NoChange::Drew { .. })) {
+                        r.nochange = None;
+                        r.summary
+                            .push_str(" · it took the tap and is drawn differently");
+                    }
                     for touch in self.settles[said..]
                         .iter_mut()
                         .filter_map(|v| v.get_mut("touch"))
@@ -413,6 +637,7 @@ impl Actor {
                     }
                     unseen_ref = matches!(e, Error::StaleRef { unseen: true, .. });
                     let mut error = e.to_rpc();
+                    self.add_hunted(&mut error);
                     if let Some(c) = self.owed.take() {
                         faults::into_error(&mut error, &c, self.on_a_simulator());
                         self.said(&c, step_began);
@@ -425,6 +650,14 @@ impl Actor {
                     break;
                 }
             }
+        }
+        if let Some(mut first) = unset {
+            if let Some(said) = first.error["message"].as_str() {
+                first.error["message"] = json!(format!(
+                    "{said}; the fields after it are as listed, and nothing after them ran"
+                ));
+            }
+            failed = Some(first);
         }
         let closed = self
             .closing(

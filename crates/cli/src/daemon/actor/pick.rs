@@ -154,9 +154,92 @@ impl Want {
                 hour: n[0],
                 minute: n[1],
             }),
-            _ => Err(bad()),
+            _ => as_said(text).ok_or_else(bad),
         }
     }
+}
+
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+/// Whether a text a form shows is a date, or a time, as `want` is: `December 23 (Wed)` for a date, with no year.
+pub(super) fn is_such(want: Want, text: &str) -> bool {
+    let said = Want::parse(text.trim());
+    match want {
+        Want::Time { .. } => matches!(said, Ok(Want::Time { .. })),
+        Want::Date { .. } => {
+            let words = fold(text);
+            let mut words = words
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty());
+            matches!(said, Ok(Want::Date { .. }))
+                || words.clone().count() <= 5
+                    && words
+                        .clone()
+                        .any(|w| w.parse().is_ok_and(|d: u32| (1..=31).contains(&d)))
+                    && words
+                        .any(|w| w.len() >= 3 && MONTHS.contains(&w.get(..3).unwrap_or_default()))
+        }
+    }
+}
+
+/// The button that confirms a picker of `want`'s kind that is open, with nothing else on screen to set.
+pub(super) fn open_picker(now: &Rendered, want: Want) -> Option<Ref> {
+    let there = match want {
+        Want::Time { .. } => {
+            now.elements.iter().any(|e| {
+                matches!(id(e), "toggle_mode" | "material_timepicker_mode_button")
+                    || texts(e).any(|t| {
+                        let t = fold(t);
+                        t.starts_with("switch to text input mode")
+                            || t.starts_with("switch to clock mode")
+                    })
+            }) || face(now).is_some()
+                || dial(now).is_some()
+        }
+        Want::Date { .. } => now.elements.iter().any(|e| {
+            matches!(
+                id(e),
+                "date_picker_header_date" | "mtrl_picker_header_toggle"
+            )
+        }),
+    };
+    confirm(now, None)
+        .filter(|_| there && now.dialog_in_front())
+        .map(|e| e.r#ref)
+}
+
+/// A date or a time as people write it: `2:00 PM`, `7 am`, `January 14, 2027`, `14 Jan 2027`.
+fn as_said(text: &str) -> Option<Want> {
+    let text = text.trim().to_lowercase();
+    let half = [("am", 0), ("a.m.", 0), ("pm", 12), ("p.m.", 12)]
+        .iter()
+        .find_map(|(end, add)| Some((text.strip_suffix(end)?.trim(), *add)));
+    if let Some((clock, add)) = half {
+        let (hour, minute) = clock.split_once(':').unwrap_or((clock, "0"));
+        let (hour, minute): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
+        return ((1..=12).contains(&hour) && minute < 60).then_some(Want::Time {
+            hour: hour % 12 + add,
+            minute,
+        });
+    }
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let [a, b, year] = words[..] else {
+        return None;
+    };
+    let (month, day) = if a.parse::<u32>().is_ok() {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    let month = MONTHS.iter().position(|m| month.starts_with(m))? + 1;
+    let day: u32 = day.trim_end_matches(char::is_alphabetic).parse().ok()?;
+    let year: u32 = year.parse().ok().filter(|y| (1900..2200).contains(y))?;
+    Want::parse(&format!("{year:04}-{month:02}-{day:02}")).ok()
 }
 
 impl std::fmt::Display for Want {
@@ -846,6 +929,44 @@ impl Face<'_> {
     }
 }
 
+/// A clock face that draws its numbers itself and says only what it is set to: `Hours circular slider: 8`, the picker
+/// many apps carried over from Android 4 (Loop Habit Tracker). `true` with the minutes on it.
+struct Dial<'a> {
+    on: &'a Element,
+    minutes: bool,
+    shows: u32,
+}
+
+fn dial(now: &Rendered) -> Option<Dial<'_>> {
+    now.elements.iter().find_map(|on| {
+        let (what, shows) = on.label.as_deref()?.split_once(" circular slider: ")?;
+        Some(Dial {
+            on,
+            minutes: what == "Minutes",
+            shows: shows.trim().parse().ok()?,
+        })
+    })
+}
+
+impl Dial<'_> {
+    /// Where on its ring a part of a whole turn is. `inner` is the second ring of a day of 24 hours. The face with AM
+    /// and PM under it sits half their size higher.
+    fn place(&self, turn: f32, inner: bool, halves: bool) -> Target {
+        let b = self.on.bounds;
+        let size = b.w.min(b.h);
+        let middle = b.center();
+        let lift = if halves { size * 0.038 } else { 0.0 };
+        let radius = size * if inner { 0.24 } else { 0.335 };
+        let angle = turn * std::f32::consts::TAU;
+        Target::Point {
+            point: crate::wire::PointJson {
+                x: middle.x + radius * angle.sin(),
+                y: middle.y - lift - radius * angle.cos(),
+            },
+        }
+    }
+}
+
 /// The two parts of a time picker that hold the hour and the minute, left to right: text fields, or the chips that
 /// show a number and turn into a field when tapped. Material Components keeps the chip under the field it turned
 /// into, at the same place (the Clock app's `Add alarm` on the API 37 emulator, 2026-11-26), and there the field
@@ -904,7 +1025,9 @@ fn slot_number(now: &Rendered, slot: &Element) -> Option<u32> {
     if slot.role == Role::TextField {
         return slot.value.as_deref().and_then(number);
     }
-    texts(slot).find_map(number).or_else(|| {
+    // Compose says `Not selected` as the value of the chip it is not on and the hour as its hint (MedTimer).
+    let said = texts(slot).chain(slot.hint.as_deref()).find_map(number);
+    said.or_else(|| {
         now.elements
             .iter()
             .filter(|e| e.r#ref != slot.r#ref && inside(&slot.bounds, e.bounds.center()))
@@ -1888,6 +2011,9 @@ impl Actor {
             if face(&now).is_some() {
                 return self.clock_time(s, hour, minute, names, sub).await;
             }
+            if dial(&now).is_some() {
+                return self.dial_time(s, hour, minute, names, sub).await;
+            }
             return Err(not_picked(
                 "no time picker is on screen that takes typed digits, has wheels, or has a clock face with its hours on it",
             ));
@@ -2170,6 +2296,128 @@ impl Actor {
         }
         if !whole_day {
             self.pick_half(s, hour >= 12, names, sub).await?;
+        }
+        Ok(())
+    }
+
+    /// Sets a `Dial`: a tap on the hour, which turns it to the minutes, then a tap on the minute or a finger drawn to
+    /// it, each read back from what the dial says.
+    async fn dial_time(
+        &mut self,
+        s: &mut Session,
+        hour: u32,
+        minute: u32,
+        names: Option<&CalendarNames>,
+        sub: &impl Fn(Action) -> ActParams,
+    ) -> Result<(), Error> {
+        let gone = || not_picked("the clock face left the screen");
+        let part = |now: &Rendered, which: &str| {
+            now.elements.iter().find(|e| id(e) == which).map(|e| {
+                let shows = e
+                    .label
+                    .as_deref()
+                    .and_then(|l| l.trim().parse::<u32>().ok());
+                (e.r#ref, shows)
+            })
+        };
+        let tap_at = |target: Target| Action::Tap {
+            target,
+            count: None,
+            long: None,
+            select: None,
+        };
+        let mut now = self.fresh(s).await?;
+        let halves: Vec<Ref> = now
+            .elements
+            .iter()
+            .filter(|e| half(e, names).is_some() && taps(e))
+            .map(|e| e.r#ref)
+            .collect();
+        let in_halves = !halves.is_empty();
+        let shown_hour = match (in_halves, hour % 12) {
+            (false, _) => hour,
+            (true, 0) => 12,
+            (true, h) => h,
+        };
+        let mut inner = !in_halves && (hour == 0 || hour > 12);
+        for _ in 0..=TRIES {
+            if dial(&now).ok_or_else(gone)?.minutes {
+                let Some((hours, shows)) = part(&now, "hours") else {
+                    break;
+                };
+                if shows == Some(shown_hour) {
+                    break;
+                }
+                Box::pin(self.act_now(s, sub(tap(hours)))).await?;
+                now = self.fresh(s).await?;
+            }
+            let on = dial(&now).filter(|d| !d.minutes).ok_or_else(gone)?;
+            let place = on.place((hour % 12) as f32 / 12.0, inner, in_halves);
+            Box::pin(self.act_now(s, sub(tap_at(place)))).await?;
+            now = self.fresh(s).await?;
+            // Which of its two rings has the afternoon differs by version.
+            let set = part(&now, "hours").and_then(|(_, shows)| shows);
+            if set.is_some_and(|set| set != shown_hour && set % 12 == shown_hour % 12) {
+                inner = !inner;
+            }
+        }
+        if !dial(&now).ok_or_else(gone)?.minutes {
+            let (minutes, _) = part(&now, "minutes").ok_or_else(gone)?;
+            Box::pin(self.act_now(s, sub(tap(minutes)))).await?;
+            now = self.fresh(s).await?;
+        }
+        let mut aim = minute as f32;
+        for _ in 0..=TRIES {
+            let on = dial(&now).filter(|d| d.minutes).ok_or_else(gone)?;
+            if on.shows == minute {
+                break;
+            }
+            // A tap goes to the nearest five minutes; a finger that moves leaves the hand where it lifts.
+            let to = on.place(aim / 60.0, false, in_halves);
+            let action = match minute % 5 {
+                0 => tap_at(to),
+                _ => Action::Drag {
+                    from: on.place((aim + 45.0) / 60.0, false, in_halves),
+                    to,
+                },
+            };
+            Box::pin(self.act_now(s, sub(action))).await?;
+            now = self.fresh(s).await?;
+            let shows = dial(&now).ok_or_else(gone)?.shows;
+            aim += (minute as f32 - shows as f32 + 30.0).rem_euclid(60.0) - 30.0;
+        }
+        if in_halves {
+            let set = |now: &Rendered| {
+                now.elements
+                    .iter()
+                    .filter(|e| halves.contains(&e.r#ref))
+                    .any(|e| half(e, names) == Some(hour >= 12) && (halves.len() == 1 || chosen(e)))
+            };
+            if !set(&now) {
+                let other = now
+                    .elements
+                    .iter()
+                    .filter(|e| halves.contains(&e.r#ref))
+                    .find(|e| halves.len() == 1 || half(e, names) == Some(hour >= 12))
+                    .map(|e| e.r#ref)
+                    .ok_or_else(gone)?;
+                Box::pin(self.act_now(s, sub(tap(other)))).await?;
+                now = self.fresh(s).await?;
+            }
+            if !set(&now) && halves.iter().any(|h| now.index_of(*h).is_some()) {
+                return Err(not_picked("the clock did not take the half of the day"));
+            }
+        }
+        let shows = (
+            part(&now, "hours").and_then(|(_, shows)| shows),
+            dial(&now).ok_or_else(gone)?.shows,
+        );
+        if shows.0.is_some_and(|h| h != shown_hour) || shows.1 != minute {
+            return Err(not_picked(format!(
+                "the clock shows {}:{:02}, not {shown_hour:02}:{minute:02}",
+                shows.0.map_or("?".to_string(), |h| h.to_string()),
+                shows.1
+            )));
         }
         Ok(())
     }

@@ -71,6 +71,7 @@ fn persona_plan(
                     field: Target::Ref { r#ref: e.r#ref },
                     value: value.to_string(),
                     secret: blank == "password",
+                    rows: false,
                 },
                 called,
             )),
@@ -176,6 +177,8 @@ enum Way {
 }
 
 enum Goal {
+    Most,
+    Least,
     Share(f32),
     Number(f32),
 }
@@ -249,8 +252,72 @@ fn control_beside(now: &Rendered, label: &Element) -> Option<Element> {
             )
             || n.state.contains(ElementState::CHECKABLE)
     };
-    let j = check::beside_of(now, now.index_of(label.r#ref)?, control, control)?;
+    let i = now.index_of(label.r#ref)?;
+    let j = check::beside_of(now, i, control, control).or_else(|| {
+        // Material's helper text: `hour` under the field it names.
+        let l = label.bounds;
+        (0..now.elements.len())
+            .filter(|&j| now.parents[j] == now.parents[i])
+            .filter(|&j| now.elements[j].role.is_text_entry())
+            .find(|&j| {
+                let b = now.elements[j].bounds;
+                (0.0..=l.h).contains(&(l.y - b.y - b.h)) && b.x < l.x + l.w && l.x < b.x + b.w
+            })
+    });
+    let j = j.or_else(|| {
+        // Material's outlined box has its name on its top line, and a picker's row under one is a text to tap.
+        let l = label.bounds;
+        (0..now.elements.len()).find(|&j| {
+            let (e, b) = (&now.elements[j], now.elements[j].bounds);
+            j != i
+                && (e.role.is_text_entry() || e.actions.contains(Actions::TAP))
+                && (l.y..=l.y + l.h * 1.5).contains(&b.y)
+                && b.x <= l.x + 1.0
+                && l.x + l.w <= b.x + b.w + 1.0
+        })
+    })?;
     Some(now.elements[j].clone())
+}
+
+/// The one switch or box on the row of `row`, which names it.
+fn switch_on_row(now: &Rendered, row: &Element) -> Option<Element> {
+    let mut on_it = now.elements.iter().filter(|e| {
+        matches!(e.role, Role::Switch | Role::Checkbox | Role::Radio)
+            && e.r#ref != row.r#ref
+            && row.bounds.contains_point(e.bounds.center())
+    });
+    on_it.next().filter(|_| on_it.next().is_none()).cloned()
+}
+
+/// The button with no name laid over a field that shows a time or a date and takes no typing: a tap on the field does
+/// nothing, one on the button opens the picker (Compose, MedTimer).
+fn opener_of(now: &Rendered, field: &Element, want: Want) -> Option<Element> {
+    let shown = field.value.as_deref().or(field.label.as_deref())?;
+    if !super::pick::is_such(want, shown) {
+        return None;
+    }
+    let b = field.bounds;
+    now.elements
+        .iter()
+        .find(|e| {
+            let o = e.bounds;
+            e.role == Role::Button
+                && e.label.is_none()
+                && e.actions.contains(Actions::TAP)
+                && (o.x - b.x).abs() < 2.0
+                && (o.w - b.w).abs() < 2.0
+                && o.y <= b.y + b.h + 1.0
+                && o.y + o.h > b.y
+        })
+        .cloned()
+}
+
+fn is_chosen(now: &Rendered, e: &Element) -> bool {
+    let on = |e: &Element| {
+        e.state
+            .intersects(ElementState::SELECTED | ElementState::CHECKED)
+    };
+    on(e) || switch_on_row(now, e).is_some_and(|e| on(&e))
 }
 
 /// The field a found element stands for: the button inside a row that names it, else the control beside a label.
@@ -261,7 +328,16 @@ fn field_of(now: &Rendered, found: Element) -> Element {
 }
 
 fn goal(text: &str) -> Option<Goal> {
+    const MOST: &[&str] = &["max", "maximum", "largest", "biggest", "highest", "full"];
+    const LEAST: &[&str] = &["min", "minimum", "smallest", "lowest"];
     let text = text.trim();
+    let said = phonedriver_core::text::fold(text);
+    if MOST.contains(&said.as_str()) {
+        return Some(Goal::Most);
+    }
+    if LEAST.contains(&said.as_str()) {
+        return Some(Goal::Least);
+    }
     match text.strip_suffix('%') {
         Some(n) => n.trim().parse().ok().map(Goal::Share),
         None => text.parse().ok().map(Goal::Number),
@@ -296,6 +372,67 @@ fn read_back_on(
         _ => None,
     };
     Ok(check::read(now, i, asked).ok().and_then(|r| r.value))
+}
+
+/// The text field a tap brought up: the focused one, or the only one, that was not there before the tap.
+fn opened_field(before: &Rendered, now: &Rendered, was: Option<&str>) -> Option<Element> {
+    let new: Vec<&Element> = now
+        .elements
+        .iter()
+        .filter(|e| e.role.is_text_entry() && before.index_of(e.r#ref).is_none())
+        .collect();
+    let focused = new.iter().find(|e| e.state.contains(ElementState::FOCUSED));
+    match (focused, new.as_slice()) {
+        (Some(e), _) => Some((*e).clone()),
+        (None, [one]) => Some((*one).clone()),
+        _ => {
+            // A form of the whole row: its one field that holds what the row showed.
+            let was = was.filter(|was| !was.trim().is_empty())?;
+            let mut holds = new
+                .iter()
+                .filter(|e| e.value_read().is_some_and(|v| v.trim() == was.trim()));
+            let one = holds.next().filter(|_| holds.next().is_none());
+            one.map(|e| (*e).clone())
+        }
+    }
+}
+
+/// Whether an element holds `name` only among other words of what it shows, as Settings' `Display` does with `Dark
+/// theme, font size, brightness`: it leads to such a field at most.
+pub(super) fn only_mentions(e: &Element, name: &str) -> bool {
+    let name = phonedriver_core::text::fold(name.trim());
+    let holds = |t: &Option<String>| {
+        t.as_deref()
+            .map(|t| phonedriver_core::text::fold(t.trim()))
+            .filter(|t| t.contains(&name))
+    };
+    matches!(e.role, Role::Button | Role::Cell)
+        && holds(&e.label).is_none()
+        && [&e.value, &e.hint]
+            .into_iter()
+            .filter_map(holds)
+            .any(|shown| shown != name)
+}
+
+/// Whether a row puts the chosen option in a sentence of its own: `After 10 minutes of inactivity` for `10 minutes`.
+fn says(shown: &str, option: &str) -> bool {
+    let words = |t: &str| format!(" {} ", phonedriver_core::text::fold(t.trim()));
+    words(shown).contains(&words(option))
+}
+
+/// The button that takes the choice made in the dialog in front.
+pub(super) fn agree(now: &Rendered) -> Option<Ref> {
+    const AGREE: &[&str] = &["ok", "okay", "done", "set", "save", "apply", "select"];
+    now.elements
+        .iter()
+        .find(|e| {
+            e.role == Role::Button
+                && e.state.contains(ElementState::ENABLED)
+                && e.label.as_deref().is_some_and(|l| {
+                    AGREE.contains(&phonedriver_core::text::fold(l.trim()).as_str())
+                })
+        })
+        .map(|e| e.r#ref)
 }
 
 /// One field of a `set` that one agent request can write: the node it was read as, the text for it, and the name a
@@ -748,7 +885,61 @@ impl Actor {
             return Box::pin(self.set_text(s, f, &label, None, &f.field, sub)).await;
         }
         let remembered = found.is_ok() && s.named_by_memory(&f.field, &now);
-        let element = found?.element.ok_or_else(unreachable_state)?;
+        let mut element = found?.element.ok_or_else(unreachable_state)?;
+        if let Target::Text { text, .. } = &f.field
+            && only_mentions(&element, text)
+        {
+            return Err(Error::NotFound {
+                query: text.as_str().into(),
+                similar: Box::default(),
+                scrolls: Vec::new(),
+                looked: Box::default(),
+                stayed: false,
+                above: false,
+                dialog: now.dialog_over(),
+                covered: None,
+                held: None,
+                screen: None,
+            });
+        }
+        let mut now = now;
+        // The keyboard can leave a field's name in sight and not the field.
+        let bare = element.role == Role::Text
+            && element.actions.is_empty()
+            && control_beside(&now, &element).is_none();
+        if bare && scroll_container(&now, Direction::Down).is_some() {
+            Box::pin(self.act_now(
+                s,
+                sub(Action::Scroll {
+                    direction: Direction::Down,
+                    within: None,
+                    until: None,
+                    max: None,
+                    collect: None,
+                }),
+            ))
+            .await?;
+            now = self.set_read(s).await?;
+            if let Some(e) = s.resolve_field(&f.field, &now).ok().and_then(|r| r.element) {
+                element = e;
+            }
+        }
+        {
+            use std::io::Write;
+            let fld = f;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("/tmp/slots.log")
+                .unwrap();
+            writeln!(
+                f,
+                "{:?} -> {element:?} {:?}\n",
+                name(&fld.field),
+                now.header.app.as_ref().map(|a| a.id.clone())
+            )
+            .ok();
+        }
         let label = if remembered {
             format!("{label} (hint it showed when empty)")
         } else {
@@ -761,7 +952,7 @@ impl Actor {
             }
             Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
             Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, sub)).await,
-            Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, sub)).await,
+            Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, &now, sub)).await,
             Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, &now, sub)).await,
             Way::Picker(e, want) => {
                 Box::pin(self.set_picker(s, f, &label, e, want, &now, sub)).await
@@ -783,6 +974,11 @@ impl Actor {
         label: &str,
     ) -> Result<Way, Error> {
         if e.role.is_text_entry() {
+            if let Ok(want) = Want::parse(value)
+                && let Some(opener) = opener_of(now, &e, want)
+            {
+                return Ok(Way::Picker(opener, want));
+            }
             return Ok(Way::Text(e));
         }
         if let Some(inner) = text_entry_within(now, e.r#ref) {
@@ -803,6 +999,12 @@ impl Actor {
             return self.way(_s, now, control, value, label);
         }
         let onoff = matches!(value, "on" | "off");
+        if onoff
+            && matches!(e.role, Role::Cell | Role::Button)
+            && let Some(switch) = switch_on_row(now, &e)
+        {
+            return Ok(Way::Toggle(switch));
+        }
         if matches!(e.role, Role::Tab | Role::MenuItem)
             || (onoff && matches!(e.role, Role::Cell | Role::Button))
         {
@@ -811,7 +1013,9 @@ impl Actor {
         if e.role == Role::Menu {
             return Ok(Way::Dropdown(e));
         }
-        if matches!(e.role, Role::Button | Role::Cell | Role::Link | Role::Other) {
+        if matches!(e.role, Role::Button | Role::Cell | Role::Link | Role::Other)
+            || (matches!(e.role, Role::Image | Role::Text) && e.actions.contains(Actions::TAP))
+        {
             return Ok(match Want::parse(value) {
                 Ok(want) => Way::Picker(e, want),
                 Err(_) => Way::Dropdown(e),
@@ -894,6 +1098,28 @@ impl Actor {
         Ok((result, Some(typed), at, None))
     }
 
+    /// The screen after `control` was used, with the tip Android 14 lays over it closed: `Color inversion added to
+    /// Quick Settings`.
+    async fn past_tip(
+        &mut self,
+        s: &mut Session,
+        control: Ref,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Rendered, Error> {
+        let now = self.set_read(s).await?;
+        let buttons = now.elements.iter().filter(|e| e.role == Role::Button);
+        let tip = now.dialog_over()
+            && now.header.alerts.is_empty()
+            && now.index_of(control).is_none()
+            && buttons.count() <= 1
+            && now.elements.len() <= 3;
+        if !tip {
+            return Ok(now);
+        }
+        Box::pin(self.act_now(s, sub(Action::Press { key: "back".into() }))).await?;
+        self.set_read(s).await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn set_toggle(
         &mut self,
@@ -942,10 +1168,26 @@ impl Actor {
             }),
         ))
         .await?;
-        let now = self.set_read(s).await?;
-        let on = now
+        let mut now = self.past_tip(s, e.r#ref, &sub).await?;
+        let mut on = now
             .index_of(e.r#ref)
             .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
+        if on.is_none() {
+            // Bold text and other display settings build their page again, scrolled to its top (Android 14).
+            let p = sub(Action::Press { key: "back".into() });
+            let consent = Consent {
+                approval: p.approval,
+                ask: p.ask,
+                approved: p.approved,
+            };
+            if let Ok((found, _)) =
+                Box::pin(self.look_for(s, &consent, Config::action(), &f.field)).await
+                && let Some(row) = found.element
+            {
+                now = self.set_read(s).await?;
+                on = Some(is_chosen(&now, &row));
+            }
+        }
         if on != Some(want) {
             let detail = match on {
                 Some(on) => format!("{label} still shows {} after it was tapped", on_off(on)),
@@ -973,7 +1215,7 @@ impl Actor {
         let Some(goal) = goal(&f.value) else {
             return Err(Error::NotSet {
                 detail: format!(
-                    "{label} is a slider: its value is a share like `50%` or a number, not {}",
+                    "{label} is a slider: its value is a share like `50%`, a number, `max` or `min`, not {}",
                     quote(&f.value)
                 ),
             });
@@ -986,6 +1228,7 @@ impl Actor {
             });
         };
         let met = |got: f32, percent: bool| match goal {
+            Goal::Most | Goal::Least => false,
             Goal::Share(p) => percent && (got - p).abs() < 0.5,
             Goal::Number(n) => (got - n).abs() < 0.5,
         };
@@ -1008,6 +1251,8 @@ impl Actor {
         let track = if percent && e.bounds.w < 2.0 * e.bounds.h {
             let aim = match goal {
                 Goal::Share(p) | Goal::Number(p) => p,
+                Goal::Most => 100.0,
+                Goal::Least => 0.0,
             };
             let from = e.bounds.center();
             let to = Point {
@@ -1088,10 +1333,15 @@ impl Actor {
             ))
             .await?;
             *at = to;
-            let now = this.set_read(s).await?;
+            let now = this.past_tip(s, e.r#ref, &sub).await?;
             let read = now
                 .index_of(e.r#ref)
-                .and_then(|i| reading(&now.elements[i]));
+                .and_then(|i| reading(&now.elements[i]))
+                .or_else(|| {
+                    // The text size builds its page again, with a new slider (Android 14).
+                    let found = s.resolve_field(&f.field, &now).ok()?.element?;
+                    (found.role == Role::Slider).then(|| reading(&found))?
+                });
             match read {
                 Some(read) => {
                     if read.1 {
@@ -1105,7 +1355,34 @@ impl Actor {
                 }),
             }
         };
+        if matches!(goal, Goal::Most | Goal::Least) {
+            let up = matches!(goal, Goal::Most);
+            let edge = if up { left + width - 1.0 } else { left + 1.0 };
+            let mut got = (shown, percent);
+            for _ in 0..3 {
+                let before = got.0;
+                let (moved, read) = slide(self, s, edge, &mut at, &mut end).await?;
+                last = Some(moved);
+                got = read;
+                if got.0 == before {
+                    break;
+                }
+            }
+            if up && got.0 < shown || !up && got.0 > shown {
+                return Err(Error::NotSet {
+                    detail: format!("{label} went to {} instead", say(got.0, got.1)),
+                });
+            }
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: say(got.0, got.1),
+                already: got.0 == shown,
+                dismissed: Vec::new(),
+            };
+            return Ok((result, last, Some(e.r#ref), end));
+        }
         let (target, ends) = match goal {
+            Goal::Most | Goal::Least => unreachable!("set above"),
             Goal::Share(p) => (place(p), None),
             Goal::Number(n) if percent => (place(n), None),
             Goal::Number(n) => {
@@ -1134,6 +1411,7 @@ impl Actor {
         let (low, high) = ends.unwrap_or((0.0, 100.0));
         let want = match goal {
             Goal::Share(p) | Goal::Number(p) => p,
+            Goal::Most | Goal::Least => high,
         };
         // A UIKit thumb moves further than the finger, by as much as its track is shorter than the element (81% for
         // 70% on the testbed's slider), so each correction uses what the drag before it moved.
@@ -1144,6 +1422,7 @@ impl Actor {
         let close = |got: (f32, bool)| match goal {
             Goal::Share(p) => got.1 && (got.0 - p).abs() <= 1.0,
             Goal::Number(n) => (got.0 - n).abs() <= 1.0,
+            Goal::Most | Goal::Least => false,
         };
         for tries in 0..8 {
             let mut to_now =
@@ -1238,6 +1517,7 @@ impl Actor {
         f: &SetField,
         label: &str,
         e: Element,
+        seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
         let want = match f.value.as_str() {
@@ -1257,7 +1537,22 @@ impl Actor {
             e.state
                 .intersects(ElementState::SELECTED | ElementState::CHECKED)
         };
-        if chosen(&e) == want {
+        // A row that leads to its setting says how it stands: `Color inversion`, `On`.
+        let says = |e: &Element| {
+            let value = phonedriver_core::text::fold(e.value.as_deref().unwrap_or_default().trim());
+            ["on", "off"]
+                .contains(&value.as_str())
+                .then(|| value == "on")
+        };
+        // A row that opens its setting and shows no state, as when the screen's edge cuts it, says nothing of it.
+        let silent = !want
+            && says(&e).is_none()
+            && match e.role {
+                Role::Button => true,
+                Role::Cell => !seen.elements.iter().any(chosen),
+                _ => false,
+            };
+        if !silent && says(&e).unwrap_or(chosen(&e)) == want {
             let result = FieldResult {
                 field: label.to_string(),
                 shows: on_off(want).into(),
@@ -1266,7 +1561,7 @@ impl Actor {
             };
             return Ok((result, None, Some(e.r#ref), None));
         }
-        if !want {
+        if !want && says(&e).is_none() && !matches!(e.role, Role::Cell | Role::Button) {
             return Err(Error::NotSet {
                 detail: format!(
                     "{label} is a {} and is not turned off: choose another one beside it with `on`",
@@ -1285,7 +1580,12 @@ impl Actor {
         ))
         .await?;
         let now = self.set_read(s).await?;
-        match now.index_of(e.r#ref).map(|i| chosen(&now.elements[i])) {
+        let row = now.index_of(e.r#ref).map(|i| &now.elements[i]);
+        // The title of the page a row opens can carry the row's own ref.
+        let row = row
+            .filter(|r| r.role == e.role && r.bounds == e.bounds || chosen(r))
+            .filter(|r| !silent || says(r).is_some() || chosen(r));
+        match row.map(|r| says(r).unwrap_or(chosen(r)) == want) {
             Some(true) => {}
             Some(false) => {
                 return Err(Error::NotSet {
@@ -1293,6 +1593,9 @@ impl Actor {
                 });
             }
             None => {
+                if let Some(done) = self.set_on_its_page(s, f, label, &now, &sub).await? {
+                    return Ok(done);
+                }
                 return Err(Error::NotSet {
                     detail: format!("{label} left the screen when it was tapped"),
                 });
@@ -1300,7 +1603,7 @@ impl Actor {
         }
         let result = FieldResult {
             field: label.to_string(),
-            shows: "on".into(),
+            shows: on_off(want).into(),
             already: false,
             dismissed: Vec::new(),
         };
@@ -1354,22 +1657,102 @@ impl Actor {
                 select: None,
             })
         };
+        let was = held;
         Box::pin(self.act_now(s, tap(e.r#ref))).await?;
-        let now = self.set_read(s).await?;
-        let option = s
-            .resolve(
-                &Target::Text {
-                    text: f.value.clone(),
-                    role: None,
+        let mut now = self.set_read(s).await?;
+        let target = Target::Text {
+            text: f.value.clone(),
+            role: None,
+        };
+        let mut option = s.resolve(&target, &now);
+        if matches!(option, Err(Error::NotFound { .. }))
+            && super::reach::sentence(&now, &f.value).is_none()
+            && let Some(field) = opened_field(seen, &now, was.as_deref())
+        {
+            let into = Target::Ref { r#ref: field.r#ref };
+            let mut typed = Box::pin(self.set_text(s, f, label, Some(field), &into, &sub)).await?;
+            now = self.set_read(s).await?;
+            if now.header.popup
+                && let Some(ok) = agree(&now)
+            {
+                typed.1 = Some(Box::pin(self.act_now(s, tap(ok))).await?);
+                typed.3 = None;
+            }
+            return Ok(typed);
+        }
+        if matches!(option, Err(Error::NotFound { .. }))
+            && let Some(said) = super::reach::sentence(&now, &f.value)
+        {
+            for (blank, number) in said.blanks {
+                let into = Target::Ref { r#ref: blank };
+                let one = SetField {
+                    value: number,
+                    ..f.clone()
+                };
+                let field = now.index_of(blank).map(|i| now.elements[i].clone());
+                Box::pin(self.set_text(s, &one, label, field, &into, &sub)).await?;
+            }
+            now = self.set_read(s).await?;
+            let mut chosen = None;
+            if let Some(i) = said.choice.and_then(|r| now.index_of(r))
+                && !is_chosen(&now, &now.elements[i])
+            {
+                let r#ref = now.elements[i].r#ref;
+                chosen = Some(Box::pin(self.act_now(s, tap(r#ref))).await?);
+                now = self.set_read(s).await?;
+            }
+            if let Some(ok) = agree(&now).filter(|_| now.index_of(e.r#ref).is_none()) {
+                chosen = Some(Box::pin(self.act_now(s, tap(ok))).await?);
+            }
+            let (held, now) = self.read_back(s, f, &e).await?;
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: match held.as_deref() {
+                    Some(held) => shows(held),
+                    None => format!("{} (chosen, not shown after)", f.value),
                 },
-                &now,
-            )?
-            .element
-            .ok_or_else(unreachable_state)?;
-        let chosen = Box::pin(self.act_now(s, tap(option.r#ref))).await?;
-        let (held, now) = self.read_back(s, f, &e).await?;
+                already: false,
+                dismissed: Vec::new(),
+            };
+            return Ok((result, chosen, Some(e.r#ref), Some(now)));
+        }
+        if let Err(Error::NotFound { scrolls, .. }) = &option
+            && !scrolls.is_empty()
+        {
+            let p = tap(e.r#ref);
+            let consent = Consent {
+                approval: p.approval,
+                ask: p.ask,
+                approved: p.approved,
+            };
+            option = Box::pin(self.look_for(s, &consent, Config::action(), &target))
+                .await
+                .map(|(found, _)| found);
+        }
+        let option = option?.element.ok_or_else(unreachable_state)?;
+        let mut chosen = Box::pin(self.act_now(s, tap(option.r#ref))).await?;
+        let (mut held, mut now) = self.read_back(s, f, &e).await?;
+        let left_open = now.index_of(e.r#ref).is_none() && now.index_of(option.r#ref).is_some();
+        if left_open {
+            held = None;
+        }
+        if held.is_none() {
+            let done = match agree(&now).filter(|_| now.dialog_in_front()) {
+                Some(ok) => Some(tap(ok)),
+                None => now
+                    .index_of(option.r#ref)
+                    .filter(|&i| is_chosen(&now, &now.elements[i]))
+                    .map(|_| sub(Action::Press { key: "back".into() })),
+            };
+            if let Some(done) = done {
+                chosen = Box::pin(self.act_now(s, done)).await?;
+                (held, now) = self.read_back(s, f, &e).await?;
+            }
+        }
         match held {
-            Some(shown) if same(&shown) => {
+            Some(shown)
+                if same(&shown) || says(&shown, &f.value) || was.as_ref() != Some(&shown) =>
+            {
                 let result = FieldResult {
                     field: label.to_string(),
                     shows: shows(&shown),
@@ -1392,6 +1775,49 @@ impl Actor {
                 ),
             }),
         }
+    }
+
+    /// A row that opened a page of its own, whose one switch is the row's, or the one named for it (`Use color
+    /// inversion`, beside `Color inversion shortcut`): the switch is set and the page left.
+    async fn set_on_its_page(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        now: &Rendered,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Option<Done>, Error> {
+        let switches: Vec<&Element> = now
+            .elements
+            .iter()
+            .filter(|e| matches!(e.role, Role::Switch | Role::Checkbox))
+            .collect();
+        let name = match &f.field {
+            Target::Text { text, .. } => phonedriver_core::text::fold(text.trim()),
+            _ => String::new(),
+        };
+        let named: Vec<&&Element> = switches
+            .iter()
+            .filter(|e| {
+                let row = now.index_of(e.r#ref).and_then(|i| now.parents[i]);
+                let label = e
+                    .label
+                    .as_deref()
+                    .or_else(|| now.elements[row?].label.as_deref());
+                let own = phonedriver_core::text::fold(label.unwrap_or_default());
+                !name.is_empty() && own.ends_with(&name)
+            })
+            .collect();
+        let switch = match (switches.as_slice(), named.as_slice()) {
+            ([one], _) => *one,
+            (_, [one]) => **one,
+            _ => return Ok(None),
+        };
+        let mut done = Box::pin(self.set_toggle(s, f, label, switch.clone(), &sub)).await?;
+        let back = sub(Action::Press { key: "back".into() });
+        done.1 = Some(Box::pin(self.act_now(s, back)).await?);
+        done.3 = None;
+        Ok(Some(done))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1448,7 +1874,10 @@ impl Actor {
         }
         let result = FieldResult {
             field: label.to_string(),
-            shows: shows(&after.unwrap_or_else(|| want.to_string())),
+            shows: match after {
+                Some(after) if !after.is_empty() => after,
+                _ => format!("{want} (as the picker read before it closed)"),
+            },
             already: false,
             dismissed: Vec::new(),
         };

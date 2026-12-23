@@ -145,6 +145,25 @@ impl Actor {
         Ok(Some(r))
     }
 
+    /// Answers what is in front of `target` as `params` orders, with the page rule on, and says what was done.
+    pub(super) async fn clear_way(
+        &mut self,
+        s: &mut Session,
+        params: &ActParams,
+        target: Target,
+    ) -> Result<Option<String>, Error> {
+        let mut st = Standing::of(params, true, s.last.clone())?;
+        st.next = Some(target);
+        let Dismissals {
+            done,
+            ran_out,
+            failed,
+            ..
+        } = self.dismiss_all(s, &st).await?;
+        let note = said(&done, ran_out, failed);
+        Ok((!done.is_empty()).then(|| note.trim_start_matches(" · ").to_string()))
+    }
+
     /// The orders run between two fields of a `set` as between two steps of a `batch`: the next field is the next
     /// target, and the page rule is off (D178). After a switch the `set` toggled (`toggled`) the look stays open for a
     /// window that comes up late, as a permission prompt does, up to `LATE_PROMPT_WAIT` (D196). The error of a

@@ -724,7 +724,7 @@ impl Actor {
             while self.now().saturating_sub(replied) < SLIDE_LANDS {
                 tokio::time::sleep(SLIDE_LOOK).await;
                 let again = device.tree().await?;
-                let still = !again.moving_in() && again.agrees(&tree);
+                let still = !again.moving_in(self.screen_size()) && again.agrees(&tree);
                 tree = again;
                 if still {
                     break;

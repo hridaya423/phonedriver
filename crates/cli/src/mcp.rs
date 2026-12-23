@@ -182,6 +182,76 @@ struct BatchArgs {
     keep: Option<bool>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DoArgs {
+    device: Option<String>,
+    app: Option<String>,
+    #[schemars(with = "Vec<String>")]
+    steps: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "flag")]
+    autonomous: Option<bool>,
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MoreArgs {
+    tool: Option<String>,
+    #[schemars(with = "Option<std::collections::HashMap<String, serde_json::Value>>")]
+    #[allow(dead_code)]
+    args: Option<serde_json::Value>,
+}
+
+/// A `more` with arguments is the call it names, from here on: the guard, the waits and the reply are that tool's.
+fn unwrapped(mut request: CallToolRequestParams) -> CallToolRequestParams {
+    if request.name != "more" {
+        return request;
+    }
+    let Some(mut given) = request.arguments.clone() else {
+        return request;
+    };
+    let args = match given.remove("args") {
+        Some(serde_json::Value::Object(args)) => args,
+        Some(serde_json::Value::String(text)) => match serde_json::from_str(&text) {
+            Ok(args) => args,
+            Err(_) => return request,
+        },
+        _ => return request,
+    };
+    if let Some(name) = given
+        .get("tool")
+        .and_then(|t| t.as_str())
+        .filter(|t| *t != "more")
+    {
+        request.name = name.to_string().into();
+        request.arguments = Some(args);
+    }
+    request
+}
+
+impl DoArgs {
+    fn steps(&self) -> Result<Vec<serde_json::Value>, String> {
+        let app = self.app.as_ref().map(|app| {
+            let mut launch = json!({"tool": "launch", "app": app});
+            // Settings opens on the page it was left on, and a job written from words begins at its first.
+            if app.trim().eq_ignore_ascii_case("settings") {
+                launch["restart"] = json!(true);
+            }
+            Ok(launch)
+        });
+        app.into_iter()
+            .chain(self.steps.iter().enumerate().map(|(i, step)| match step {
+                serde_json::Value::String(line) => {
+                    crate::job::step(line).map_err(|why| crate::wire::refused_step(i + 1, &why))
+                }
+                step => Ok(step.clone()),
+            }))
+            .collect()
+    }
+}
+
 /// What a call asks besides its verb: to skip the guard, and its standing orders (decision D150).
 #[derive(Clone, Default)]
 struct Extras {
@@ -189,6 +259,8 @@ struct Extras {
     expect: Vec<String>,
     /// The call leaves the screen (`launch`), so what it was held at is tapped where it is instead of sending it again.
     launches: bool,
+    /// The call is a `do`: a step whose control is not on screen looks for the way to it.
+    reach: bool,
 }
 
 impl From<bool> for Extras {
@@ -197,6 +269,7 @@ impl From<bool> for Extras {
             autonomous,
             expect: Vec::new(),
             launches: false,
+            reach: false,
         }
     }
 }
@@ -212,6 +285,9 @@ struct SetField {
         deserialize_with = "flag"
     )]
     secret: Option<bool>,
+    /// Only a `do` line writes it (`Item += milk | eggs`).
+    #[serde(default)]
+    rows: bool,
 }
 
 fn set_fields(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -247,6 +323,7 @@ enum Touch {
     Scroll(ScrollArgs),
     Press(PressArgs),
     Batch(BatchArgs),
+    Do(DoArgs),
     Set(SetArgs),
     Resume(DevicesArgs),
     Launch(LaunchArgs),
@@ -262,6 +339,7 @@ impl Touch {
             Touch::Scroll(a) => (&a.expect, a.keep),
             Touch::Press(a) => (&a.expect, a.keep),
             Touch::Batch(a) => (&a.expect, a.keep),
+            Touch::Do(a) => (&a.expect, None),
             Touch::Launch(a) => (&a.expect, a.keep),
             Touch::Set(a) => (&a.expect, a.keep),
             Touch::Resume(_) => return (Vec::new(), false),
@@ -278,6 +356,7 @@ impl Touch {
             "press" => Touch::Press(serde_json::from_value(args)?),
             "launch" => Touch::Launch(serde_json::from_value(args)?),
             "batch" => Touch::Batch(serde_json::from_value(args)?),
+            "do" => Touch::Do(serde_json::from_value(args)?),
             "set" => Touch::Set(serde_json::from_value(args)?),
             "devices" => match serde_json::from_value::<DevicesArgs>(args)? {
                 a if a.resume == Some(true) => Touch::Resume(a),
@@ -294,6 +373,7 @@ struct AppsArgs {
     device: Option<String>,
     action: Option<String>,
     app: Option<String>,
+    #[serde(default, deserialize_with = "texts")]
     permissions: Option<Vec<String>>,
     /// JSON: `{"aps":{"alert":"Hi"}}`.
     payload: Option<String>,
@@ -1019,6 +1099,12 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
             None => json!({"kind": "snapshot"}),
         }]);
     }
+    if tool == "select" {
+        return match rest["matching"].as_str() {
+            Some(text) => Ok(vec![json!({"kind": "select", "matching": text})]),
+            None => Err("`select` needs `matching`".into()),
+        };
+    }
     if tool == "assert" {
         let mut step = assert_step(rest)?;
         if let Some(target) = step["target"].as_str() {
@@ -1330,6 +1416,7 @@ impl Mcp {
             ask: self.ask.clone(),
             folder: self.folder.clone(),
             mcp: true,
+            reach: false,
         }
     }
 
@@ -1510,6 +1597,7 @@ impl Mcp {
         let mut globals = self.globals(device);
         globals.timeout = timeout;
         globals.expect = extras.expect;
+        globals.reach = extras.reach;
         self.guarded_steps(
             channel,
             key,
@@ -1816,6 +1904,7 @@ impl Mcp {
             autonomous: autonomous.unwrap_or(false),
             expect: if keep { Vec::new() } else { expect.clone() },
             launches: false,
+            reach: false,
         };
         match tool {
             Touch::Launch(a) => {
@@ -1848,6 +1937,16 @@ impl Mcp {
                 let extras = extras(a.autonomous);
                 self.chain(channel, a.device, a.steps, a.timeout_ms, extras)
                     .await
+            }
+            Touch::Do(a) => {
+                let extras = Extras {
+                    reach: true,
+                    ..extras(a.autonomous)
+                };
+                match a.steps() {
+                    Ok(steps) => self.chain(channel, a.device, steps, None, extras).await,
+                    Err(why) => Outcome::Done(bad(&why)),
+                }
             }
             Touch::Set(a) => {
                 let extras = extras(a.autonomous);
@@ -2162,6 +2261,9 @@ fn set_wire(fields: &[SetField]) -> Result<serde_json::Value, String> {
         let mut one = json!({"field": target, "value": f.value});
         if f.secret == Some(true) {
             one["secret"] = json!(true);
+        }
+        if f.rows {
+            one["rows"] = json!(true);
         }
         all.push(one);
     }
@@ -3493,6 +3595,59 @@ impl Mcp {
     }
 
     #[tool(
+        name = "do",
+        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `hold X`, `swipe left`, `open https://…`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. End with `read` only to get the whole of a long page. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
+        annotations(title = "Do a job")
+    )]
+    async fn do_job(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<DoArgs>,
+    ) -> CallToolResult {
+        let looked = a.steps.len() < 2;
+        let mut done = self
+            .touch(Channel::Peer(&peer), String::new(), Touch::Do(a))
+            .await
+            .complete();
+        if looked && done.is_error != Some(true) {
+            done.content.push(ContentBlock::text(ONE_AT_A_TIME));
+        }
+        done
+    }
+
+    #[tool(
+        name = "more",
+        description = "Runs a tool that is not listed: `launch` (url, grant, restart), `set`, `type`, `press`, `swipe`, `wait` (a text, `gone:<text>`, `request:<path>`), `batch`, `clipboard`, `network` (mock, offline), `checkpoint`, `replay`, `setting` (Android 17 and iOS). With no `args` it says what they take.",
+        annotations(title = "Run another tool")
+    )]
+    async fn more(&self, Parameters(a): Parameters<MoreArgs>) -> CallToolResult {
+        let asked = a.tool.as_deref();
+        let tools: Vec<String> = router()
+            .list_all()
+            .into_iter()
+            .filter(|t| match asked {
+                Some(name) => t.name == name,
+                None => crate::lean::UNLISTED.contains(&t.name.as_ref()),
+            })
+            .map(|t| {
+                let mut schema = (*t.input_schema).clone();
+                slim_schema(&mut schema);
+                crate::lean::lean(&t.name, &mut schema, false);
+                format!(
+                    "{}: {}\n{}",
+                    t.name,
+                    t.description.unwrap_or_default(),
+                    serde_json::Value::Object(schema)
+                )
+            })
+            .collect();
+        match tools.is_empty() {
+            true => bad(&format!("no tool is named {:?}", asked.unwrap_or_default())),
+            false => CallToolResult::success(vec![ContentBlock::text(tools.join("\n"))]),
+        }
+    }
+
+    #[tool(
         description = "Steps in order until failure, one diff. {\"tool\":\"tap\",\"target\":\"@e3\"}. Also type, set, swipe, scroll, press, launch, wait, snapshot (optional `find`, in reply), check (`target` value must match `equals`), assert (`that` text|no-text|screen + `text` or value|audit|net-clean|net-seen|perf|storage).",
         annotations(title = "Run steps")
     )]
@@ -3566,6 +3721,7 @@ impl Waits {
             "replay" => ("replay", "running the steps", None),
             "shell" => ("shell", "the command is still running", None),
             "batch" => ("batch", "running the steps", None),
+            "do" => ("do", "running the steps", None),
             "set" => ("set", "setting the fields", None),
             "launch" => ("launch", "the app is not up yet", None),
             _ => ("call", "still working", None),
@@ -3583,6 +3739,8 @@ impl Waits {
     }
 }
 
+/// The tools Claude Code loads with the session instead of leaving them for a tool search, which costs a turn.
+const ALWAYS: &[&str] = &["do"];
 /// The pinned device and the saved paths go after this, the first sentence: with the paths last, after "System
 /// settings: `setting` first", a small model went to `setting` for a Settings page a path ended on. Each profile's
 /// body follows them, so no profile can leave them out (decision D1324).
@@ -3590,7 +3748,9 @@ const LEAD: &str = "Operate an Android or iOS device.";
 /// `devices`' description on a server whose calls already go to one device: it no longer offers `use`, `boot` or
 /// `release`, which the server still takes.
 const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
-const INSTRUCTIONS: &str = " Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
+/// Said after a `do` of one step, which is how a model walks an app it does not know: a turn per screen.
+const ONE_AT_A_TIME: &str = "If more is left, send all of it in one `do`, to the end: names are looked for on the pages to come, and a wrong guess only stops there.";
+const INSTRUCTIONS: &str = " Start with `do`: the app and every step of the job in one call, and again for what is left. Its reply is the proof: it says what each step changed. Never call `devices` or `apps` first. The system's own switches: `do` in Settings. Notifications: `snapshot` with `notifications`. `more` runs the tools not listed here. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
 /// Sent only when `PHONEDRIVER_APP_SCOPE` is set: the refusal itself names the way out, and this says not to look for
 /// another (decision D1218).
 const SCOPED: &str = " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it.";
@@ -3652,6 +3812,7 @@ impl ServerHandler for Mcp {
         request: CallToolRequestParams,
         context: RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let request = unwrapped(request);
         let token = request
             .meta
             .as_ref()
@@ -3672,7 +3833,15 @@ impl ServerHandler for Mcp {
             if mrtr
                 && (matches!(
                     request.name.as_ref(),
-                    "tap" | "type" | "batch" | "swipe" | "scroll" | "press" | "set" | "launch"
+                    "tap"
+                        | "type"
+                        | "batch"
+                        | "do"
+                        | "swipe"
+                        | "scroll"
+                        | "press"
+                        | "set"
+                        | "launch"
                 ) || request.name == "devices" && resumes(&request))
             {
                 return self.call_guarded(request, &context).await;
@@ -3741,6 +3910,7 @@ impl ServerHandler for Mcp {
                 t.input_schema = Arc::new(schema);
             }
         } else {
+            tools.retain(|t| !crate::lean::UNLISTED.contains(&t.name.as_ref()));
             for t in &mut tools {
                 let mut schema = (*t.input_schema).clone();
                 slim_schema(&mut schema);
@@ -3750,6 +3920,14 @@ impl ServerHandler for Mcp {
                     t.description = Some(PINNED_DEVICES.into());
                 }
             }
+        }
+        for t in tools
+            .iter_mut()
+            .filter(|t| ALWAYS.contains(&t.name.as_ref()))
+        {
+            let mut meta = serde_json::Map::new();
+            meta.insert("anthropic/alwaysLoad".into(), json!(true));
+            t.meta = Some(rmcp::model::MetaObject(meta));
         }
         tools.extend(self.exposed.1.iter().map(crate::expose::Run::tool));
         Ok(rmcp::model::ListToolsResult {

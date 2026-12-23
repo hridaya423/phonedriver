@@ -176,6 +176,9 @@ pub struct SetField {
     pub value: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret: bool,
+    /// The value is a line for each of as many rows, which a `do` adds one after the other (`Item += milk | eggs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rows: bool,
 }
 
 impl std::fmt::Debug for SetField {
@@ -1288,6 +1291,10 @@ pub enum Step {
     Look {
         find: Option<String>,
     },
+    /// Every row of a list whose label fits, selected.
+    Select {
+        matching: String,
+    },
     /// A tap of the one row the caller chose from the screen this session showed it (decision D1323), sent only
     /// when that row and every row of the list it is in still read as they read then.
     Observed(ObservedTap),
@@ -1416,6 +1423,14 @@ impl Step {
                 condition,
                 timeout_ms,
             });
+        }
+        if v["kind"] == "select" {
+            return match v["matching"].as_str().map(str::trim) {
+                Some(text) if !text.is_empty() => Ok(Step::Select {
+                    matching: text.into(),
+                }),
+                _ => Err("a select step's `matching` is text".into()),
+            };
         }
         if v["kind"] == "assert" {
             let mut own = v.clone();
@@ -1597,6 +1612,9 @@ pub struct BatchParams {
     /// Standing orders for every step of the batch (decision D150).
     #[serde(default)]
     pub expect: Vec<String>,
+    /// A step whose control is not on screen looks for the way to it.
+    #[serde(default)]
+    pub reach: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

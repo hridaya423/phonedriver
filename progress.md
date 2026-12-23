@@ -16098,3 +16098,14 @@ On top of the clean base (D1355): the content reply, launch polling, chained tap
 
 **Not done.** No physical phone has run this. It was not built on macOS (the mini has 3.5 GB free). `type` with its check still waits for the settle. On a physical phone the crash log is still read after a new screen (68 ms, median). Chained taps are no faster. Turning animations off took new screens from 697 to 478 ms in one round and is only allowed on emulators.
 
+
+## 2026-12-23: token efficiency, a whole job in one call (work in progress, D1394 to D1401)
+
+**Changed.** The `do` tool takes a whole job as plain lines and the daemon finds what each names. Ten MCP tools are listed by default, the rest are behind `more`. `set` turns round clocks, moves sliders to `max`, opens fields that take no typing, and no longer calls a setting `already off` when the screen does not show its state. A list is read to its end under a bar.
+
+**Evidence.** Claude Sonnet 5.6 in a bare session, jobs checked in the phone's own database or settings, redroid Android 14:
+
+- A set of five jobs nobody had tuned for: 1,037 thousand tokens and 4 of 5 right with 0.2.5's tools (one run each); 665 thousand and 7 of 10 right with `do` (two runs each).
+- After the fixes that set led to, one run of all 28 earlier jobs: 28 right. The five above took 308 thousand, which is no blind number any more.
+
+**Not done.** A new unseen set. The iPhone and the Simulator with `do`. Settings searches in one call take up to two minutes.

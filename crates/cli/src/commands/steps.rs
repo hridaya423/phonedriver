@@ -363,6 +363,9 @@ pub(crate) async fn run_batch(
     if !g.expect.is_empty() {
         p["expect"] = json!(g.expect);
     }
+    if g.reach {
+        p["reach"] = json!(true);
+    }
     let r = client.call("batch", p).await?;
     show_batch(&r, g.json, sent, earlier)
 }

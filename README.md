@@ -207,9 +207,11 @@ The repository is also a GitHub Action that boots an emulator or a Simulator, in
 - One call can tap a whole path: `tap {"target":"More options","then":["Settings","Dark theme"]}`. Models tap one step at a time unless told otherwise, so the server's instructions tell them to send paths. An agent on the command line gets the same from the skill (`phonedriver init --skill` installs it, `phonedriver skill` prints it).
 
 <details>
-<summary>The 20 MCP tools</summary>
+<summary>The MCP tools</summary>
 
-`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `shell`, `setting`, `logs`, `network` and `replay`. With `PHONEDRIVER_FILES` set, `files` makes 21.
+A model sees ten. `do` takes a whole job as plain lines (`Add alarm`, `Time = 07:15`, `Repeat = weekdays`) and finds each control itself. `snapshot`, `screenshot`, `tap`, `scroll`, `apps`, `devices`, `shell` and `logs` are for the cases it does not cover.
+
+`more` runs the rest by name: `launch`, `type`, `set`, `press`, `swipe`, `wait`, `batch`, `checkpoint`, `clipboard`, `setting`, `network` and `replay`. With `PHONEDRIVER_FILES` set there is also `files`.
 
 `snapshot`, `screenshot`, `wait`, `logs` and `network` are marked read-only, so a client can run them without a permission prompt. The `phonedriver` CLI has the same commands (`network` is `sensor network` there), for scripts and for agents that prefer a shell. A device you used from a terminal goes to your agent after 30 seconds idle. Every command and argument is in the [reference](docs/reference.md), and everything new in each release is in the [changelog](CHANGELOG.md).
 

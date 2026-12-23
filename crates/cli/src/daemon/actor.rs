@@ -403,6 +403,8 @@ pub fn spawn(
         faults_said: Vec::new(),
         asked: Vec::new(),
         owed: None,
+        passed: Vec::new(),
+        hunted: Vec::new(),
         stuck: None,
         once_spent: false,
         guarded_out: false,
@@ -566,6 +568,10 @@ struct Actor {
     asked: Vec<String>,
     /// What the failed action just run has to say of a crash, for the reply that prints the failure.
     owed: Option<Crashed>,
+    /// The screens the last look for a text passed without finding it.
+    passed: Vec<Rendered>,
+    /// The controls a `do` opened, and left again, looking for a step's own.
+    hunted: Vec<String>,
     /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
     stuck: Option<Crashed>,
     /// The call's `once` has let a held input through, and covers no other (decision D825).
@@ -652,6 +658,7 @@ mod person;
 pub mod pick;
 mod press;
 mod profile;
+mod reach;
 mod reads;
 mod report;
 mod sensor;

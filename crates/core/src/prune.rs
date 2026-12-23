@@ -116,6 +116,10 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             hide_repeats(tree, &children, i, label, &mut absorbed_by);
             continue;
         }
+        // A list that takes a long press is no control named by its rows (Loop Habit Tracker).
+        if node.collection.is_some() && !node.actions.contains(Actions::TAP) {
+            continue;
+        }
         let mut stack: Vec<usize> = children[i].iter().rev().copied().collect();
         while let Some(d) = stack.pop() {
             let child = &tree.nodes[d];
@@ -220,6 +224,16 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         let mut texts = merged[i]
             .iter()
             .filter_map(|&d| tree.nodes[d].label.as_deref());
+        // Contacts puts the letter a row is filed under before its name.
+        let letter = merged[i].iter().copied().take(2).collect::<Vec<_>>();
+        if let [first, name] = letter.as_slice()
+            && let (Some(first), Some(name)) = (&tree.nodes[*first].label, &tree.nodes[*name].label)
+            && first.chars().count() == 1
+            && name.chars().count() > 1
+            && name.to_lowercase().starts_with(&first.to_lowercase())
+        {
+            texts.next();
+        }
         let (label, hint) = match texts.next() {
             Some(first) => {
                 let mut hints: Vec<&str> = Vec::new();
@@ -236,6 +250,7 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             None => (node.label.clone(), node.hint.clone()),
         };
         let label = if state_word(&label) { None } else { label };
+        let label = label.map(|l| glyph(&l).unwrap_or(l));
         let scrollable =
             node.actions.intersects(Actions::SCROLL) || node.flags.contains(NodeFlags::SCROLLABLE);
         let separator = node.actions.is_empty()
@@ -305,7 +320,7 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             absorbed: merged[i].clone(),
         });
     }
-    web_link_names(web_forms(fold_wrappers(drop_echoes(out))))
+    web_link_names(web_forms(name_buttons(fold_wrappers(drop_echoes(out)))))
 }
 
 /// Flutter's `Semantics(identifier:)` around a button gives the id to a node of its own, with the button's bounds and
@@ -762,6 +777,137 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             if c != b {
                 drop[c] = true;
             }
+        }
+    }
+    remove(nodes, &drop)
+}
+
+/// The text of an icon font: one private-use character, which shows as nothing in a line. Its code is what such fonts
+/// are looked up by (Font Awesome's check mark is f00c).
+fn glyph(label: &str) -> Option<String> {
+    let mut chars = label.trim().chars();
+    let one = chars.next().filter(|_| chars.next().is_none())?;
+    matches!(one, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}')
+        .then(|| format!("icon {:x}", u32::from(one)))
+}
+
+/// The widest gap between an icon and the name under it, and how far off its middle the name may be.
+const CAPTION: f32 = 12.0;
+/// The tallest control that one text on it names: a player's whole surface is not named by its clock.
+const NAMED: f32 = 96.0;
+
+/// A button with no name whose name is a text beside it in the tree, not in it: drawn on it (Google Photos' `Edit`
+/// group and button), or under each of two or more icons in a bar. The text goes and the button takes its name, so a
+/// tap by that name lands on what takes it, and the guard judges the button by it.
+fn name_buttons(mut nodes: Vec<Node>) -> Vec<Node> {
+    let mut kids: std::collections::HashMap<Option<usize>, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        kids.entry(n.parent).or_default().push(i);
+    }
+    let within = within_web(&nodes);
+    let mut drop = vec![false; nodes.len()];
+    let mut named: Vec<(usize, usize)> = Vec::new();
+    let mut in_rows: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for all in kids.values() {
+        let leaf = |i: usize| !kids.contains_key(&Some(i)) && !within[i];
+        let only = |n: &Node| n.value.is_none() && n.hint.is_none() && n.collection.is_none();
+        let buttons: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let n = &nodes[i];
+                leaf(i)
+                    && only(n)
+                    && n.label.is_none()
+                    && n.bounds.h <= NAMED
+                    && n.actions.contains(Actions::TAP)
+                    && matches!(n.role, Role::Button | Role::Other | Role::Image)
+            })
+            .collect();
+        if buttons.is_empty() {
+            continue;
+        }
+        let texts: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let n = &nodes[i];
+                leaf(i) && only(n) && n.label.is_some() && n.actions.is_empty()
+            })
+            .collect();
+        let on = |b: usize, t: usize| {
+            let (b, t) = (nodes[b].bounds, nodes[t].bounds);
+            b.contains_point(t.center()) || t.contains_point(b.center())
+        };
+        let under = |b: usize, t: usize| {
+            let (b, t) = (nodes[b].bounds, nodes[t].bounds);
+            let gap = t.y - (b.y + b.h);
+            (-CAPTION..=CAPTION).contains(&gap) && (t.center().x - b.center().x).abs() <= CAPTION
+        };
+        let pairs = |near: &dyn Fn(usize, usize) -> bool| -> Vec<(usize, usize)> {
+            let one = |mut found: std::vec::IntoIter<usize>| match (found.next(), found.next()) {
+                (Some(one), None) => Some(one),
+                _ => None,
+            };
+            buttons
+                .iter()
+                .filter_map(|&b| {
+                    let of = |x: Vec<usize>| one(x.into_iter());
+                    let t = of(texts.iter().copied().filter(|&t| near(b, t)).collect())?;
+                    let back = of(buttons.iter().copied().filter(|&o| near(o, t)).collect())?;
+                    (back == b).then_some((b, t))
+                })
+                .collect()
+        };
+        // A table drawn with no names in its cells: each is of the row whose text is before it.
+        for &t in &texts {
+            let row = nodes[t].bounds;
+            let beside = |o: usize| {
+                let b = nodes[o].bounds;
+                o != t && (b.y..=b.y + b.h).contains(&row.center().y)
+            };
+            let mut cells: Vec<usize> = buttons
+                .iter()
+                .copied()
+                .filter(|&b| beside(b) && nodes[b].bounds.x + 1.0 >= row.x + row.w)
+                .collect();
+            let first = cells.first().map(|&b| nodes[b].bounds);
+            let even = first.is_some_and(|f| {
+                cells.iter().all(|&b| {
+                    let b = nodes[b].bounds;
+                    (b.w - f.w).abs() < 2.0 && (b.h - f.h).abs() < 2.0
+                })
+            });
+            if cells.len() < 3 || !even || texts.iter().any(|&o| beside(o)) {
+                continue;
+            }
+            cells.sort_by(|&a, &b| nodes[a].bounds.x.total_cmp(&nodes[b].bounds.x));
+            for (n, &b) in cells.iter().enumerate() {
+                in_rows.push((b, t, n + 1, cells.len()));
+            }
+        }
+        named.extend(pairs(&on));
+        let bar = pairs(&under);
+        if bar.len() >= 2 {
+            named.extend(bar);
+        }
+    }
+    for (b, t) in named {
+        if drop[t] || nodes[b].label.is_some() {
+            continue;
+        }
+        nodes[b].label = nodes[t].label.clone();
+        nodes[b].role = Role::Button;
+        let raw = nodes[t].raw;
+        nodes[b].absorbed.push(raw);
+        drop[t] = true;
+    }
+    for (b, t, n, of) in in_rows {
+        if nodes[b].label.is_none()
+            && let Some(row) = nodes[t].label.clone()
+        {
+            nodes[b].label = Some(format!("{row} {n} of {of}"));
         }
     }
     remove(nodes, &drop)

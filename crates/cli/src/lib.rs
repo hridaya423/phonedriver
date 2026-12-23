@@ -19,6 +19,7 @@ mod fanout;
 pub mod farm;
 pub mod init;
 mod ios_wifi;
+mod job;
 mod lean;
 pub mod live;
 mod matrix;

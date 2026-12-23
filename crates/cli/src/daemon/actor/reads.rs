@@ -174,6 +174,41 @@ pub(super) fn above_keyboard(area: Rect, keyboard: Option<Rect>) -> Rect {
     }
 }
 
+/// What of a list is above the bar of buttons laid over its foot, where a drag would begin on the bar and move nothing
+/// (OpenTracks).
+pub(super) fn above_foot(now: &Rendered, holder: usize, area: Rect) -> Rect {
+    let end = area.y + area.h;
+    let over: Vec<Rect> = (holder + 1..now.elements.len())
+        .filter(|&j| {
+            let (e, b) = (&now.elements[j], now.elements[j].bounds);
+            e.actions.contains(Actions::TAP)
+                && b.y > area.y + area.h / 2.0
+                && b.y < end
+                && area.contains_point(b.center())
+                && !now.ancestors(j).any(|a| a == holder)
+        })
+        .map(|j| now.elements[j].bounds)
+        .collect();
+    let middle = area.center().x;
+    let foot = over
+        .iter()
+        .filter(|b| {
+            (b.x..=b.x + b.w).contains(&middle)
+                || over
+                    .iter()
+                    .any(|o| o != *b && (o.center().y - b.center().y).abs() < 2.0)
+        })
+        .map(|b| b.y)
+        .fold(end, f32::min);
+    match foot - area.y >= MIN_SCROLL_SPAN {
+        true => Rect {
+            h: foot - area.y,
+            ..area
+        },
+        false => area,
+    }
+}
+
 pub(super) const MIN_SCROLL_SPAN: f32 = 120.0;
 
 /// Where a name is against a list whose rows are in alphabetical order (Settings' list of apps): `(behind, far)`,
