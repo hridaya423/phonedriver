@@ -207,6 +207,8 @@ bitflags! {
         const DETERMINATE = 1 << 8;
         /// The device cut the value, which ends with `…`.
         const CUT = 1 << 9;
+        /// A slider that is not at its end, whatever its value says: `100%` on a text size that goes to `200%`.
+        const BELOW_MAX = 1 << 10;
     }
 }
 

@@ -78,6 +78,25 @@ fn inverted(png: &[u8]) -> Vec<u8> {
     out
 }
 
+/// True on a Linux host with no `tesseract` to run, after checking that `recognize` says which package to install.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn no_engine() -> bool {
+    if std::process::Command::new("tesseract")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        return false;
+    }
+    let e = recognize(
+        &read(&format!("{ANDROID}testbed_taps.png")),
+        Size { w: 411.0, h: 923.0 },
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("`tesseract-ocr`"), "{e}");
+    true
+}
+
 /// Tesseract after the picture is cleaned up for it; as the picture comes it reads one of these 30 strings.
 #[cfg(not(any(target_os = "macos", windows)))]
 #[test]

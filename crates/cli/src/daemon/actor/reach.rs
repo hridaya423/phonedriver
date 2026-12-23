@@ -1931,7 +1931,11 @@ impl Actor {
                 approved: params.approved.clone(),
             };
             let asked = words(want);
-            match self.look_for(s, &consent, Config::action(), &named).await {
+            let page = Target::Text {
+                text: want.strip_prefix("Use ").unwrap_or(want).into(),
+                role: None,
+            };
+            match self.look_for(s, &consent, Config::action(), &page).await {
                 Ok((found, _))
                     if found
                         .element

@@ -311,6 +311,8 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             bounds,
             state: if role == Role::ProgressIndicator && node.shows_amount() {
                 state_of(node.flags) | ElementState::DETERMINATE
+            } else if role == Role::Slider && node.range.is_some_and(|r| r.cur < r.max) {
+                state_of(node.flags) | ElementState::BELOW_MAX
             } else {
                 state_of(node.flags)
             },

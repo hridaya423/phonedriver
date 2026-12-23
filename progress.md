@@ -16108,6 +16108,10 @@ On top of the clean base (D1355): the content reply, launch polling, chained tap
 - A set of five jobs nobody had tuned for: 1,037 thousand tokens and 4 of 5 right with 0.2.5's tools (one run each); 665 thousand and 7 of 10 right with `do` (two runs each).
 - After the fixes that set led to, one run of all 28 earlier jobs: 28 right. The five above took 308 thousand, which is no blind number any more.
 
+- The five again, three runs each: 13 of 15 right. One miss took `Font size = 100%` for the largest (fixed); one lost its connection to the test phone.
+
+**CI after the push.** Linux failed to build: the test cull had removed four helpers that only Linux-only tests use. They are back. The SDK check read only the listed tools; it now reads the rest through `more`. On a Linux box: clippy clean with and without default features, 515 tests passed, the SDK check, 289 TypeScript SDK tests and 4 launcher tests passed.
+
 **Not done.** A new unseen set. The iPhone and the Simulator with `do`. Settings searches in one call take up to two minutes.
 
 

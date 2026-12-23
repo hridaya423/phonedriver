@@ -13431,6 +13431,7 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 - `max` and `min` set a slider to its end.
 - A field that shows a time and takes no typing is opened by the nameless button laid over it.
 - The name of a field in sight with the field itself under the keyboard: the page is scrolled down to it.
+- `Font size = 100%`, meant as the largest, answered `already 100%` while the size goes to 200%. A slider at `100%` that is not at its end says so, and that `max` is.
 - `Burger buns = 12` on a row that showed `6` opens the row's form and changes the one field that held `6`.
 - Two rows called `Location` in the search of Settings: one with no path under it is looked for on the front list first.
 

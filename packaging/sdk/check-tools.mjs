@@ -69,12 +69,24 @@ export function compare(verbs, tools) {
   return problems;
 }
 
+/** The tools the list leaves out, from what `more` says of them: a `name: description` line, then the schema. */
+function unlisted(text) {
+  const tools = [];
+  let name;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("{")) tools.push({ name, inputSchema: JSON.parse(line) });
+    else name = line.slice(0, line.indexOf(":"));
+  }
+  return tools;
+}
+
 export async function toolsOf(bin) {
   const home = mkdtempSync(join(tmpdir(), "pd-sdk-check-"));
   const child = spawn(bin, ["mcp"], { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, PHONEDRIVER_HOME: home, PHONEDRIVER_FILES: home }, windowsHide: true });
   try {
     return await new Promise((resolve, reject) => {
       let buffer = "";
+      let tools = [];
       const timer = setTimeout(() => reject(new Error(`${bin} mcp did not answer tools/list in 20 s`)), 20_000);
       child.on("error", reject);
       child.on("close", () => reject(new Error(`${bin} mcp exited before answering`)));
@@ -88,8 +100,11 @@ export async function toolsOf(bin) {
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n");
           } else if (message.id === 2) {
+            tools = message.result.tools;
+            child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "more", arguments: {} } }) + "\n");
+          } else if (message.id === 3) {
             clearTimeout(timer);
-            resolve(message.result.tools);
+            resolve([...tools, ...unlisted(message.result.content[0].text)]);
           }
         }
       });

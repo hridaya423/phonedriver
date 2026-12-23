@@ -1234,10 +1234,15 @@ impl Actor {
         };
         let say =
             |got: f32, percent: bool| format!("{}{}", amount(got), if percent { "%" } else { "" });
+        let more = |e: &Element| match e.state.contains(ElementState::BELOW_MAX) {
+            true => " (not its largest: that is `max`)",
+            false => "",
+        };
         if met(shown, percent) {
+            let more = if shown == 100.0 { more(&e) } else { "" };
             let result = FieldResult {
                 field: label.to_string(),
-                shows: say(shown, percent),
+                shows: format!("{}{more}", say(shown, percent)),
                 already: true,
                 dismissed: Vec::new(),
             };
@@ -1504,7 +1509,18 @@ impl Actor {
         }
         let result = FieldResult {
             field: label.to_string(),
-            shows: say(got.0, got.1),
+            shows: format!(
+                "{}{}",
+                say(got.0, got.1),
+                match (got, &end) {
+                    ((100.0, true), Some(now)) => now
+                        .elements
+                        .iter()
+                        .find(|x| x.role == Role::Slider && reading(x) == Some(got))
+                        .map_or("", more),
+                    _ => "",
+                }
+            ),
             already: false,
             dismissed: Vec::new(),
         };

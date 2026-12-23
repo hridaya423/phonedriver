@@ -6,9 +6,12 @@ use std::sync::Arc;
 use assert_cmd::Command;
 use serde_json::json;
 #[cfg(target_os = "linux")]
-use tokio::io::AsyncBufReadExt;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+
+#[cfg(target_os = "linux")]
+const DEVICES: &str = "emulator-5554          device product:sdk_gphone64_x86_64 model:Pixel_9 device:emu64xa transport_id:5\n";
 
 #[test]
 fn a_secret_on_the_command_line_is_a_usage_error_and_nothing_is_typed() {
@@ -99,6 +102,24 @@ impl Env {
             .env_remove("PHONEDRIVER_SESSION")
             .env_remove("PHONEDRIVER_DEVICE");
         c
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Env {
+    async fn rpc(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let stream = phonedriver::daemon::socket::connect(&self.socket)
+            .await
+            .unwrap();
+        let (read, mut write) = tokio::io::split(stream);
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        write
+            .write_all(format!("{req}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(read).read_line(&mut line).await.unwrap();
+        serde_json::from_str(&line).unwrap()
     }
 }
 
@@ -426,7 +447,11 @@ async fn replay_screens_masks_the_text_it_read_from_a_screen_that_shows_the_secr
         ],
     )
     .await;
-    let shown = output(&out);
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(!out.status.success(), "{shown}");
     assert!(shown.contains("its screen is not the one in"), "{shown}");
     assert!(shown.contains("+ \"•••\""), "{shown}");
