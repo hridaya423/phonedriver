@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { JsonLd } from "@/components/Bits";
 import { PageTop } from "@/components/PageTop";
+import { Writing } from "@/components/SectionArt";
 import { TASKS, board, op, ratio } from "@/lib/bench";
 import { POSTS, page } from "@/lib/content";
 import { unbroken } from "@/lib/md";
@@ -20,7 +21,7 @@ export default function Blog() {
   const figs: [string, string][] = [
     ["314 ms", "first Simulator read, no XCTest runner"],
     [`${Math.round(read.phonedriver)} ms`, "to read a 1,000-row list"],
-    [ratio(read.headline_adb), "faster screen reads"],
+    ["170×", "faster screen reads in this test"],
     [ratio(b.total("mobile-mcp").tokens / b.total("phonedriver").tokens), "fewer tokens than mobile-mcp"],
     ["Pay?", "the tap it holds"],
     [String(TASKS.length), "jobs only a phone can do"],
@@ -40,15 +41,14 @@ export default function Blog() {
             }),
           }]} />
       <PageTop
-        say="What did you learn building it?"
-        short="What did you learn?"
+        illustration={<Writing />}
         crumbs={[["Blog", "/blog/"]]}
         list={
           <div className="list rail">
             {POSTS.map((s, i) => {
               const m = page("blog", s).meta;
               return (
-                <Link className="row dated fig" href={`/blog/${s}/`} key={s} {...(i ? {} : { "data-land": "", "data-at": ".93" })}>
+                <Link className={i === 0 ? "row dated fig latest" : "row dated fig"} href={`/blog/${s}/`} key={s}>
                   <time className="lab" dateTime={m.date}>{m.date}</time>
                   <div>
                     <h2>
@@ -57,7 +57,7 @@ export default function Blog() {
                     <p>{m.description}</p>
                   </div>
                   <b className="row-fig">
-                    {figs[i][0]}
+                    {figs[i][0].replace(/x$/, "×")}
                     <small>{figs[i][1]}</small>
                   </b>
                 </Link>
@@ -67,7 +67,7 @@ export default function Blog() {
         }
       >
         <h1>Blog</h1>
-        <p className="lede">Engineering stories, real bugs, and the places where reality disagreed with my first guess.</p>
+        <p className="lede">Field notes from building phonedriver. Reproduce the bugs, inspect the traces and see what fixed them.</p>
       </PageTop>
     </>
   );

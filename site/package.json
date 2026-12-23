@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/sync-assets.mjs && node scripts/footer-mark.ts && node scripts/stars.ts && next build",
+    "build": "node scripts/stars.ts && node scripts/sync-assets.mjs && node scripts/footer-mark.ts && next build",
     "check": "node scripts/check.mjs",
     "typecheck": "tsc --noEmit",
     "brand": "node scripts/brand.ts",

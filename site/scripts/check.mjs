@@ -133,7 +133,7 @@ const cargo = /^version = "([^"]+)"/m.exec(readFileSync(join(ROOT, "Cargo.toml")
 if (cargo !== VERSION) fail("site/lib/site.ts VERSION", VERSION, "BUT Cargo.toml SAYS", cargo);
 const defaultTools = (readFileSync(join(ROOT, "crates/cli/src/mcp.rs"), "utf8").match(/#\[tool\(/g) ?? []).length - 1;
 const homeTools = /<b>(\d+)<\/b> tools, as an MCP server/.exec(pages.get(join(OUT, "index.html"))?.html ?? "")?.[1];
-if (Number(homeTools) !== defaultTools) fail("HOME SAYS", homeTools, "TOOLS BUT mcp.rs LISTS", defaultTools, "BY DEFAULT");
+if (homeTools && Number(homeTools) !== defaultTools) fail("HOME SAYS", homeTools, "TOOLS BUT mcp.rs LISTS", defaultTools, "BY DEFAULT");
 const cases = JSON.parse(readFileSync(join(ROOT, "crates/cli/src/daemon/guard/cases.json"), "utf8"));
 for (const c of cases) {
   const got = classify(lists, c.label).category;

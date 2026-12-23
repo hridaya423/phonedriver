@@ -1,7 +1,7 @@
 const TIME = 300;
 const EASE = "cubic-bezier(.23,1,.32,1)";
 
-/** Opens and closes every `<details>` by its height, the same way in each browser: WebKit dropped a closing answer at once, and one list opening while another closes needs both to move together. Lists that share a `name` stay exclusive, but the name comes off at the first tap so the browser does not shut the other one in a single frame. The tapped row is held where it was tapped; before, it moved 103 px on the home FAQ at 390 px. */
+/** Opens and closes every `<details>` by its height, the same way in each browser: WebKit dropped a closing answer at once, and one list opening while another closes needs both to move together. Lists that share a `name` stay exclusive, but the name comes off at the first tap so the browser does not shut the other one in a single frame. Only grouped rows need anchoring while a sibling collapses. Anchoring an independent row undoes the reader’s scroll during expansion. */
 export function mountFold(root: HTMLElement): () => void {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const moving = new Map<HTMLDetailsElement, Animation>();
@@ -41,8 +41,9 @@ export function mountFold(root: HTMLElement): () => void {
       for (const x of root.querySelectorAll<HTMLDetailsElement>(`details[data-group="${d.dataset.group}"][open]:not([data-closing])`)) if (x !== d) fold(x, false);
     }
     fold(d, opening);
-    const until = performance.now() + TIME + 60;
     cancelAnimationFrame(raf);
+    if (!d.dataset.group) return;
+    const until = performance.now() + TIME + 60;
     const hold = () => {
       const moved = summary.getBoundingClientRect().top - top;
       if (Math.abs(moved) > 0.5) scrollBy({ top: moved, behavior: "instant" });

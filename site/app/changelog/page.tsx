@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Html, JsonLd } from "@/components/Bits";
+import { Html, JsonLd, OnPage } from "@/components/Bits";
 import { PageTop } from "@/components/PageTop";
-import { render } from "@/lib/md";
+import { ReleaseLog } from "@/components/SectionArt";
+import { render, type Toc } from "@/lib/md";
 import { meta } from "@/lib/meta";
 import { AUTHOR, LATEST, PUBLISHER, RELEASED, REPO, ROOT, VERSION, url } from "@/lib/site";
 
@@ -18,6 +19,8 @@ if (RELEASED_AT < 0) throw new Error(`CHANGELOG.md has no section for ${VERSION}
 const BODY = SOURCE.slice(RELEASED_AT).join("\n");
 
 export default function Changelog() {
+  const toc: Toc = [];
+  const notes = render(BODY, toc);
   return (
     <>
       <JsonLd
@@ -38,21 +41,21 @@ export default function Changelog() {
           },
         ]}
       />
-      <PageTop
-        say="What changed since last time?"
-        short="What changed?"
-        crumbs={[["Changelog", "/changelog/"]]}
-        list={
-          <article className="prose log" data-land="" data-at=".93">
-            <Html className="body" html={render(BODY)} />
-          </article>
-        }
-      >
+      <PageTop illustration={<ReleaseLog versions={toc.slice(0, 3).map(({ text }) => text)} />} crumbs={[["Changelog", "/changelog/"]]}>
         <h1>Changelog</h1>
         <p className="lede">
-          Every release, newest first. The latest version is {VERSION}. Binaries and checksums are on <a href={`${REPO}/releases`}>GitHub Releases</a>.
+          Every release, newest first. The latest version is {VERSION}. Binaries and checksums are on{" "}
+          <a href={`${REPO}/releases`}>GitHub Releases</a>.
         </p>
       </PageTop>
+      <div className="wrap">
+        <article className="prose log">
+          <div className="article">
+            <Html className="body" html={notes} />
+            <OnPage toc={toc} label="Releases" />
+          </div>
+        </article>
+      </div>
     </>
   );
 }

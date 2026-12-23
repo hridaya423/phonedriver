@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Crumbs, Html, JsonLd, OnPage } from "@/components/Bits";
+import { Writing } from "@/components/SectionArt";
 import { BlogFigure } from "@/components/BlogFigures";
 import { POSTS, page, words } from "@/lib/content";
 import { meta } from "@/lib/meta";
@@ -15,12 +16,20 @@ const card = (slug: string) => `/og/post-${POSTS.indexOf(slug) + 1}.png`;
 export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
   const p = page("blog", slug);
-  return meta({ path: p.path, title: p.meta.seo || ttl(p.meta.title), description: p.meta.meta || p.meta.description, og: card(slug), article: true, md: true });
+  return meta({
+    path: p.path,
+    title: p.meta.seo || ttl(p.meta.title),
+    description: p.meta.meta || p.meta.description,
+    og: card(slug),
+    article: true,
+    md: true,
+  });
 }
 
 export default async function Post({ params }: Props) {
   const { slug } = await params;
   const p = page("blog", slug);
+  const next = POSTS[(POSTS.indexOf(slug) + 1) % POSTS.length];
   const n = words(p.text);
   const m = p.meta;
   return (
@@ -46,9 +55,18 @@ export default async function Post({ params }: Props) {
         ]}
       />
       <div className="wrap">
-        <Crumbs items={[["Blog", "/blog/"], [m.short, p.path]]} md />
+        <Crumbs
+          items={[
+            ["Blog", "/blog/"],
+            [m.short, p.path],
+          ]}
+          md
+        />
         <article className="prose post">
-          <h1>{m.title}</h1>
+          <header className="article-title">
+            <h1>{m.title}</h1>
+            <Writing />
+          </header>
           <p className="lede">{m.description}</p>
           <p className="byline">
             <a href="https://github.com/hridaya423">Hridya Agrawal</a> · <time dateTime={m.date}>{m.date}</time>
@@ -72,11 +90,17 @@ export default async function Post({ params }: Props) {
             <div className="body">
               {p.blocks.map((b, i) => (b.kind === "figure" ? <BlogFigure key={`f-${i}`} id={b.id} /> : <Html key={`h-${i}`} html={b.html} />))}
               <p className="small">
-                Want to try it on your own phone? Start with <Link href="/docs/install/">the install guide</Link> or <Link href="/docs/claude-code/">the Claude Code guide</Link>. Found a bug or a flaw in my numbers? <a href={`${REPO}/issues`}>Open an issue</a>.
+                Want to try it on your own phone? Start with <Link href="/docs/install/">the install guide</Link> or{" "}
+                <Link href="/docs/claude-code/">the Claude Code guide</Link>. Found a bug or a flaw in my numbers?{" "}
+                <a href={`${REPO}/issues`}>Open an issue</a>.
               </p>
             </div>
             <OnPage toc={p.toc} />
           </div>
+          <nav className="related" aria-label="Next post">
+            <h2>Read next</h2>
+            <Link href={`/blog/${next}/`}>{page("blog", next).meta.title}</Link>
+          </nav>
         </article>
       </div>
     </>

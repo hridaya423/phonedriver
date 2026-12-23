@@ -1,3 +1,19 @@
+# Swell
+
+The first screen gives developers a command to copy and an alternative prompt for their agent. Tap the dot above the i to send it into the wave. The halftone starts on the v, opens out across the e and r, and echoes the dots in the timing figure and footer. On phones the larger dots keep the spaces between them visible. Keep the letters still. The hero fills the first viewport. The wave thins into dots above and below its crest and carries the background of the speed section up into the hero. The speed figure stays sharp and still. A WebGL shader moves dotted trails behind the type and faster streaks of light across its face. Browsers without WebGL show the same measurement as text. Tap the number to pause or resume. Both tools share a time axis, with one tick per run and a bar for the median. The footer switch overrides the system theme and remembers the choice locally.
+
+The speed comparison on four device types and the token cost of nine jobs share one dark background. On the emulator tab, the replay leads into the token comparison. The first three operations stay visible. See more opens the other operations and the methodology. A second curve of dots brings back the reader’s theme before the phone demo. The product examples share the header margins. Scrolling moves the wave and filmstrip slightly and brings each example into place. Keep native scrolling and show the settled layout for reduced motion. The Settings example then shows how the agent reads the screen. The printer feeds out the pizza order from the recording. Keep the approval prompt and buttons fixed below the paper. Approving or declining the tap stamps the paper without touching a device. Five recordings start on Screens, with Taps available for inspecting commands. The last recording shows where replay stops when a network changes.
+
+Use recorded screens and timings. Keep controls usable by touch and keyboard, and skip animation when the reader prefers reduced motion. See the site README for the asset pipeline.
+
+## Inside the site
+
+The section headers use the wave’s dots to draw an open book, a balance scale, a fountain pen signing a page, two speech bubbles and a spiral-bound release log. The log shows the first three versions listed on Changelog. On Compare, the beam settles once while both pans hang level. The Benchmarks stopwatch sweeps to the median time for reading a 1,000-row list, with one tick per millisecond. The introduction includes the token saving across nine Android tasks. Its navigation stays below the main header as the reader scrolls.
+
+Docs uses the same guide groups for filtering, the sidebar and the previous and next links. Give code examples a separate row for the language and copy button so even long commands stay readable. The orange dot in the section list follows the reader through guides, comparisons, posts, release notes and answers. Keep the original measurements with each post when the benchmark changes.
+
+# Previous plan, archived
+
 # The home page below the hero: one route
 
 This file is the plan for everything under the hero. Decision D44 in `docs/decisions.md` is the short form. The hero itself (centred copy, the stage, the chauffeur drawn in characters) is decision D54.

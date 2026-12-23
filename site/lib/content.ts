@@ -4,32 +4,14 @@ import { FIGURE_FALLBACK, type FigureId } from "./blog-figure-meta";
 import { front, plain, render, splitBlocks, type Block, type Toc } from "./md";
 import { BOOT, REPO, SITE_URL } from "./site";
 
-export const DOCS = [
-  "install",
-  "claude-code",
-  "codex",
-  "vs-code",
-  "cursor-and-mcp-clients",
-  "android-emulator",
-  "android-phone",
-  "ios-simulator",
-  "several-agents-on-one-phone",
-  "iphone",
-  "iphone-from-windows",
-  "test-a-mobile-app",
-  "replay-in-ci",
-  "qa-and-ci",
-  "sdks",
-  "forks-and-scenes",
-  "app-sight",
-  "approval-guard",
-  "live",
-  "passwords",
-  "no-telemetry",
-  "shell",
-  "read-a-web-page",
-  "troubleshooting",
+export const GROUPS: [string, string[]][] = [
+  ["Start", ["install", "claude-code", "codex", "vs-code", "cursor-and-mcp-clients"]],
+  ["Connect a phone", ["android-emulator", "android-phone", "several-agents-on-one-phone", "ios-simulator", "iphone", "iphone-from-windows"]],
+  ["Put it to work", ["test-a-mobile-app", "replay-in-ci", "qa-and-ci", "sdks", "forks-and-scenes", "app-sight", "read-a-web-page"]],
+  ["Run it safely", ["approval-guard", "live", "passwords", "no-telemetry", "shell", "troubleshooting"]],
 ];
+
+export const DOCS = GROUPS.flatMap(([, slugs]) => slugs);
 
 export const COMPARE: [string, string][] = [
   ["adb", "phonedriver vs adb"],

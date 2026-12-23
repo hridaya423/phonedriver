@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { METRICS, WIDTH } from "@/lib/brand";
-import { GLAMA, REPO, SPONSORS, X, X_HANDLE } from "@/lib/site";
+import { GLAMA, REPO, SPONSORS, X } from "@/lib/site";
+import { ThemeSwitch } from "./ThemeSwitch";
 import { FootMark } from "./FootMark";
-import { Wordmark } from "./Wordmark";
+import { mark, PAINT } from "@/lib/chauffeur";
+import { START } from "@/lib/data";
 
 const VIEW = `0 ${METRICS.top} ${WIDTH} ${METRICS.height}`;
 
@@ -12,11 +14,20 @@ export function Footer() {
       <div className="wrap">
         <div className="fgrid">
           <div>
-            <p className="fbrand">
-              <Wordmark />
-              <span className="vh">phonedriver</span>
+            <p className="footer-cta">
+              Give your agent
+              <br />a phone.
             </p>
-            <p className="small">Give your AI agent a phone. Free and open source under AGPL-3.0.</p>
+            <button className="get-command" data-copy={START} aria-label="Copy setup command">
+              ${" "}
+              <span data-label="" role="status">
+                {START}
+              </span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <rect x="8" y="8" width="13" height="13" rx="3" />
+                <path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2" />
+              </svg>
+            </button>
           </div>
           <nav aria-label="Learn">
             <p className="lab">Learn</p>
@@ -30,25 +41,31 @@ export function Footer() {
           <nav aria-label="Project">
             <p className="lab">Project</p>
             <a href={REPO}>GitHub</a>
-            <a href={SPONSORS}>Sponsor</a>
             <Link href="/changelog/">Changelog</Link>
-            <a href={`${REPO}/discussions`}>Discussions</a>
+            <a href={SPONSORS}>Sponsor</a>
             <a href={X} rel="me">
-              {X_HANDLE} on X
+              Follow on X
             </a>
-            <a href={GLAMA}>Glama MCP</a>
-            <a href={`${REPO}/blob/main/LICENSE`}>License: AGPL-3.0</a>
-            <a href={`${REPO}/blob/main/SECURITY.md`}>Security</a>
-            <a href={`${REPO}/blob/main/docs/decisions.md`}>Design decisions</a>
             <a href="/llms.txt">llms.txt</a>
             <a href="/blog/feed.xml">RSS</a>
           </nav>
         </div>
-        <p className="small legal">
-          phonedriver sends <Link href="/docs/no-telemetry/">no telemetry</Link>. This site sets no cookies and loads no third-party scripts. The phonedriver lettering is drawn for this project. JetBrains Mono and Inter Display are
-          under the SIL Open Font License 1.1.
-        </p>
-        <FootMark sweep={Math.round(WIDTH * 0.62)} view={VIEW} />
+        <div className="signature">
+          <span dangerouslySetInnerHTML={{ __html: mark("text", PAINT.icon, 160) }} />
+          <FootMark sweep={Math.round(WIDTH * 0.62)} view={VIEW} />
+        </div>
+        <div className="legal">
+          <a href={REPO + "/blob/main/LICENSE"}>Open source · AGPL-3.0</a>
+          <Link href="/docs/no-telemetry/">No telemetry</Link>
+          <a href={REPO + "/blob/main/SECURITY.md"}>Security</a>
+          <a href={REPO + "/discussions"}>Discussions</a>
+          <a href={GLAMA}>Glama MCP</a>
+          <a href={REPO + "/blob/main/docs/decisions.md"}>Design decisions</a>
+          <div className="footer-tools">
+            <a href="#main">Back to top</a>
+            <ThemeSwitch />
+          </div>
+        </div>
       </div>
     </footer>
   );
