@@ -338,10 +338,15 @@ impl RawTree {
 
     /// The same content in the same places, to within a point: a sliding window's edges are rounded as it moves.
     pub fn agrees(&self, other: &RawTree) -> bool {
-        let near = |a: Rect, b: Rect| {
+        self.agrees_within(other, |_| 1.0)
+    }
+
+    /// The same content, each node in the same place to within the points `slack` gives it.
+    pub fn agrees_within(&self, other: &RawTree, slack: impl Fn(usize) -> f32) -> bool {
+        let near = |a: Rect, b: Rect, by: f32| {
             [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)]
                 .iter()
-                .all(|(a, b)| (a - b).abs() <= 1.0)
+                .all(|(a, b)| (a - b).abs() <= by)
         };
         self.windows.len() == other.windows.len()
             && self
@@ -350,14 +355,19 @@ impl RawTree {
                 .zip(&other.windows)
                 .all(|(a, b)| a.id == b.id && a.kind == b.kind)
             && self.nodes.len() == other.nodes.len()
-            && self.nodes.iter().zip(&other.nodes).all(|(a, b)| {
-                near(a.bounds, b.bounds)
-                    && RawNode {
-                        bounds: b.bounds,
-                        own_width: b.own_width,
-                        ..a.clone()
-                    } == *b
-            })
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .enumerate()
+                .all(|(i, (a, b))| {
+                    near(a.bounds, b.bounds, slack(i))
+                        && RawNode {
+                            bounds: b.bounds,
+                            own_width: b.own_width,
+                            ..a.clone()
+                        } == *b
+                })
     }
 
     /// A progress indicator is visible, or a web view has no children yet.
@@ -566,6 +576,24 @@ impl RawTree {
             screen_off: false,
             arriving,
         })
+    }
+
+    /// Takes these nodes out, and all they hold.
+    pub fn remove(&mut self, roots: &[usize]) {
+        let mut place: Vec<Option<usize>> = Vec::with_capacity(self.nodes.len());
+        let mut kept = 0;
+        for (i, n) in self.nodes.iter_mut().enumerate() {
+            let parent = n.parent.map(|p| place[p]);
+            let goes = roots.contains(&i) || parent == Some(None);
+            place.push((!goes).then_some(kept));
+            if !goes {
+                n.parent = parent.flatten();
+                kept += 1;
+            }
+        }
+        let mut stay = place.iter();
+        self.nodes
+            .retain(|_| stay.next().is_some_and(Option::is_some));
     }
 
     pub fn children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {

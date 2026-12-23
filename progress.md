@@ -15915,6 +15915,29 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-23, the iPhone's reader, prompts and the Honor X8 (D1374 to D1376)
+
+**Measured** against 0.2.1, turn about, medians in ms, 0 errors. Simulator: iPhone 17, iOS 26.5, three rounds, the mini at load 7 (`sim_ab.py`); "iPhone path" is `PHONEDRIVER_SIM_RUNNER=1`. Honor X8: Android 13, two rounds (`phone_ab.py`).
+
+| action | iPhone path | Simulator | Honor X8 |
+|---|---|---|---|
+| back | 1,197 to 364 | 1,292 to 277 | 843 to 353 |
+| new screen | 1,007 to 662 | 999 to 714 | 1,283 to 812 |
+| same page | 335 to 230 | 338 to 200 | 690 to 387 |
+| scroll | 813 to 587 | 820 to 612 | 1,167 to 252 |
+| two chained taps (three on the phone) | 1,678 to 1,199 | 1,696 to 1,083 | 3,218 to 2,433 |
+| launch | 1,646 to 1,494 | 1,651 to 1,602 | 1,371 to 753 |
+| home | 1,088 to 1,133 | 1,145 to 1,087 | |
+| open a sheet | 665 to 604 | 672 to 736 | |
+
+The iOS scroll rows mix scrolls down (about 290) with scrolls against the top, where iOS bounces for 0.7 s. Home and sheets did not change beyond noise.
+
+**Against the screen a second later**, full replies that differ: iPhone path 9 of 33 (0.2.1: 2 of 36), Simulator 1 of 33 (0.2.1: 2 of 36). Six of the nine are About's last row, a `cell` that Settings turns into a `button` once the page has landed; three are Contacts' `Call`, which 0.2.1 misses too.
+
+**Proof.** Taps with no pause against the testbed's log, on each path: dialogs 0 wrong of 48, rows after a scroll 0 of 18. Reminders, Wallet and Messages list as many lines through simio as through XCTest. Honor X8: 24 of 24 scrolls moved. win-pc, `cargo test --locked`: 177, 528, 91, 7, 74, 3, 116, 4, 16 and 18 passed, 0 failed; clippy `--all-targets -- -D warnings` clean. iOS crate on the mini: 129 and 4 passed, before the last change (the switch of readers at launch in D1375), which 18 launches of Calendar, Messages and Wallet cover.
+
+**Not done.** No physical iPhone has run this.
+
 ## 2026-12-23, Simulators and scrolls (D1368 to D1372)
 
 **Measured** against the published 0.2.1 on an iPhone 17 Simulator (iOS 26.5) on the Mac mini, turn about, three rounds, load average 2.5 to 4, 0 errors in both (`.context/boom`, `sim_ab.py`), medians in ms:

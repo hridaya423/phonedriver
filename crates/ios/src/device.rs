@@ -123,6 +123,19 @@ const TAKES_NO_TOUCH: Duration = Duration::from_millis(600);
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
+/// Apple's apps whose first screen simio cannot list, so that opening one needs the runner, which takes seconds to start
+/// (decisions D1372, D1375).
+const READ_BY_XCTEST: [&str; 6] = [
+    "com.apple.mobilesafari",
+    "com.apple.mobilecal",
+    "com.apple.Preview",
+    "com.apple.Maps",
+    "com.apple.MobileSMS",
+    "com.apple.Passbook",
+];
+/// How old a read may be, with no input since, and still be the screen `press back` looks for its button on: the
+/// daemon reads the screen right before it.
+const JUST_READ: Duration = Duration::from_millis(150);
 /// How long a read that caught a screen on its way in is made again: a page that slides in is cut off by the screen's
 /// edge for up to 0.8 s (iOS 26.5, decision D1368).
 const ARRIVES_WAIT: Duration = Duration::from_secs(1);
@@ -409,6 +422,8 @@ impl Lazy {
 /// What a Simulator's tree reads go through while simio serves them: until the runner is needed, then the runner for
 /// the rest of the session, so that the elements of one screen are never listed from two sources.
 struct Reads {
+    /// The last read, when it began and how many inputs had started by then; `None` for one an input ran beside.
+    last: Mutex<Option<(Instant, usize, RawTree)>>,
     simio: AtomicBool,
     /// Whether simio also presses the home and lock buttons and takes screenshots: true from the start of a Simulator
     /// that did not start its runner with it.
@@ -1002,6 +1017,7 @@ impl IosDevice {
             runner,
             tap: Default::default(),
             reads: Reads {
+                last: Mutex::new(None),
                 simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
                 hid: std::env::var(SIM_HID).as_deref() != Ok("0"),
@@ -1405,7 +1421,12 @@ impl IosDevice {
                 ok => ok,
             };
         }
-        self.input(Op::Gesture, map::gesture_request(&g)).await?;
+        self.over_the_page_settles().await;
+        let request = match rest {
+            true => map::scroll_request(gesture::brisk(g, BRISK_REST_MS)),
+            false => map::gesture_request(&g),
+        };
+        self.input(Op::Gesture, request).await?;
         Ok(())
     }
 
@@ -1414,7 +1435,6 @@ impl IosDevice {
     /// rest of the session, since a screen listed from two sources would change its elements between two reads.
     async fn snapshot(&self, max_depth: u32) -> Result<Value> {
         self.activity.used();
-        self.await_tap().await;
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
             match self
@@ -2072,19 +2092,22 @@ impl DeviceCore for IosDevice {
 #[async_trait]
 impl DeviceScreen for IosDevice {
     async fn tree(&self) -> Result<RawTree> {
+        let (began, inputs) = (Instant::now(), self.activity.between_inputs());
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
         let tree = map::raw_tree(reply, screen)?;
         self.note_over_the_page(&tree);
         self.learn_status_bar(screen, tree.status_bar);
+        *self.reads.last.lock().unwrap_or_else(|e| e.into_inner()) =
+            inputs.map(|inputs| (began, inputs, tree.clone()));
         Ok(tree)
     }
     fn current_screen(&self) -> Option<Size> {
         Some(self.screen())
     }
-    /// While simio reads: a tree took 21 to 60 ms, and XCTest's three times that.
+    /// A tree took simio 21 to 60 ms and XCTest 35 to 60 (iOS 26.5, decision D1374).
     fn tree_leads(&self) -> bool {
-        self.reads.simio.load(Ordering::Relaxed)
+        true
     }
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
     fn frames_follow(&self) -> bool {
@@ -2395,8 +2418,20 @@ impl DeviceInput for IosDevice {
         }
     }
     async fn back(&self) -> Result<Option<&'static str>> {
+        let just_read = self
+            .reads
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(at, inputs, _)| {
+                at.elapsed() < JUST_READ && self.activity.between_inputs() == Some(*inputs)
+            });
         let _busy = Busy::new(&self.activity);
-        let tree = self.tree().await?;
+        let tree = match just_read {
+            Some((.., tree)) => tree,
+            None => self.tree().await?,
+        };
         if tree.nodes.iter().any(|n| n.role == Role::Keyboard) {
             return self.hide_keyboard().await;
         }
@@ -2551,6 +2586,11 @@ impl DeviceApps for IosDevice {
             let _busy = Busy::new(&self.activity);
             match self.host {
                 Host::Simulator => {
+                    if READ_BY_XCTEST.contains(&app.0.as_str()) {
+                        self.hand_over(&format!("{} was opened", app.0));
+                        let runner = self.runner.clone();
+                        tokio::spawn(async move { runner.get().await.map(drop) });
+                    }
                     let direct = match &self.simio {
                         Some(simio) => simio.lock().await.launch(&app.0).await.is_ok(),
                         None => false,
@@ -2572,7 +2612,15 @@ impl DeviceApps for IosDevice {
         } else {
             APP_START_RETRY
         };
-        while Instant::now() < deadline && self.foreground().await?.as_ref() != Some(app) {
+        while Instant::now() < deadline {
+            let front = self.foreground().await?;
+            // SpringBoard stays in front for as long as a prompt is up, over whichever app (decision D1376).
+            if front.as_ref() == Some(app)
+                || front.is_some_and(|f| f.0 == crate::simtree::SPRINGBOARD)
+                    && !phonedriver_core::alert::find(&self.tree().await?, self.screen()).is_empty()
+            {
+                break;
+            }
             tokio::time::sleep(step).await;
         }
         Ok(())

@@ -7,6 +7,12 @@ use super::*;
 const HELD: Duration = Duration::from_millis(50);
 /// The same for a screen whose windows changed: a page adds its last rows after its first.
 const HELD_NEW: Duration = Duration::from_millis(100);
+/// The same for an iOS page that slides in: it is whole from the first or second read that has any of it, and XCTest
+/// takes 65 to 80 ms for a read meanwhile (decision D1374).
+const HELD_SLIDING: Duration = Duration::from_millis(75);
+/// The same for the first page of an iOS app: Contacts lists a card's `Message` and `Mail` 130 to 150 ms after the
+/// rest of the card (iOS 26.5, 4 of 4 launches).
+const HELD_LAUNCHED: Duration = Duration::from_millis(250);
 /// Between the end of one read and the start of the next.
 const PAUSE: Duration = Duration::from_millis(10);
 /// The same while something on it says it is loading. Settings' `Internet` lists its whole page 1.3 s after the tap
@@ -44,10 +50,7 @@ impl Actor {
             return None;
         }
         s.last.as_ref()?;
-        let device = self
-            .device()
-            .ok()
-            .filter(|d| d.tree_leads() && frames_flow(&**d))?;
+        let device = self.device().ok().filter(|d| d.tree_leads())?;
         let tree = match self.just_read() {
             Some(tree) => tree,
             None => device.tree().await.ok()?,
@@ -84,16 +87,23 @@ impl Actor {
         let device = self.device().ok()?;
         let first = cfg.expect_change.unwrap_or_default();
         let mut held = self.launched_on.take();
+        let launched = held.is_some();
         let from = self.now();
         let mut changed: Option<Duration> = None;
         let dragged = std::mem::take(&mut self.dragged);
+        let mut going = false;
+        let ios = !device.info().id.starts_with("android:");
         loop {
             let (at, heard) = (self.now(), self.windows_heard);
             let read = self.watching(device.tree()).await.ok()?;
             // A page that slides in has its whole content from the first read that has any of it (decision D1362).
             let rest = read.at_rest();
             let moving = read.moving_in();
-            let tree = rest.unwrap_or(read);
+            // UIKit gives a page its touches while it slides in: 48 of 48 landed (iOS 26.5, decision D1368).
+            let away = moving && !ios;
+            let mut tree = rest.unwrap_or(read);
+            let old_bar =
+                ios && (tree.arriving || going) && old_bar_stays(before, &mut tree, &mut going);
             let mut pause = PAUSE;
             let spent = self.now().saturating_sub(from);
             let followed = if tree.loading() {
@@ -116,19 +126,25 @@ impl Actor {
                     return None;
                 }
                 held = None;
-            } else if let Some((_, since, heard)) = held.as_ref().filter(|(t, ..)| t.agrees(&tree))
-            {
+            } else if let Some((_, since, heard)) = held.as_ref().filter(|(t, ..)| match ios {
+                true => at_rest_or_nearly(t, &tree),
+                false => t.agrees(&tree),
+            }) {
                 let hold = if tree.loading() {
                     HELD_LOADING
+                } else if launched && ios {
+                    HELD_LAUNCHED
                 } else if same_windows(before, &tree) && !moving {
                     HELD
+                } else if tree.arriving && ios {
+                    HELD_SLIDING
                 } else {
                     HELD_NEW
                 };
                 let keyboard = keyboard_due(before, &tree) && spent < KEYBOARD;
                 let stood = at.saturating_sub(*since);
                 pause = hold.saturating_sub(stood).clamp(PAUSE, HELD_NEW);
-                if stood >= hold && !keyboard && !(moving && next.is_some()) {
+                if stood >= hold && !keyboard && !old_bar && !(away && next.is_some()) {
                     let heard = *heard;
                     let now = self.rendered(s, &tree, None);
                     let diff = s.last.as_ref().map(|prev| diff(prev, &now));
@@ -200,6 +216,7 @@ impl Actor {
             let from = self.now();
             let mut held: Option<(RawTree, Duration)> = None;
             let mut moved = false;
+            let ios = !device.info().id.starts_with("android:");
             loop {
                 let at = self.now();
                 let spent = at.saturating_sub(from);
@@ -215,7 +232,8 @@ impl Actor {
                 {
                     break;
                 }
-                match held.as_ref().filter(|(t, _)| t.agrees(&tree)) {
+                let still = |t: &RawTree| t.agrees_within(&tree, |_| if ios { EASES } else { 1.0 });
+                match held.as_ref().filter(|(t, _)| still(t)) {
                     Some((_, since)) if moved && at.saturating_sub(*since) >= HELD => {
                         let st = State::Done {
                             settled: true,
@@ -245,6 +263,106 @@ impl Actor {
     }
 }
 
+/// How far iOS 26 stretches a toolbar's edges while the page it belongs to comes or leaves: 8 points at most in
+/// Settings and Contacts.
+const BAR_STRETCH: f32 = 12.0;
+
+/// How far a list that eases to its rest moves between two reads by the time an agent has nothing left to wait for: one
+/// pulled past its top took 0.5 s to its place and 0.2 s more for the last 6 points (Settings, iOS 26.5).
+const EASES: f32 = 4.0;
+
+/// The same content in the same places, or within what the end of an iOS ease still moves it; a toolbar that iOS 26 is
+/// stretching into its shape, and what has no name, such as the glass behind it, may be further off.
+fn at_rest_or_nearly(a: &RawTree, b: &RawTree) -> bool {
+    let mut bar = vec![false; a.nodes.len()];
+    for (i, n) in a.nodes.iter().enumerate() {
+        bar[i] = n.class.ends_with("Toolbar") || n.parent.is_some_and(|p| bar[p]);
+    }
+    let bottom = bottom_of(a);
+    a.agrees_within(b, |i| {
+        match bar[i] || a.nodes[i].label.is_none() || a.nodes[i].bounds.y >= bottom - BAR_ZONE {
+            true => BAR_STRETCH,
+            false => EASES,
+        }
+    })
+}
+
+/// How far up from the bottom of the screen iOS 26 floats a page's toolbar.
+const BAR_ZONE: f32 = 100.0;
+
+/// While a page slides in, the toolbar of the page it covers is still listed (iOS 26.5, decision D1374): first as it
+/// was, then stretched, then empty. What of it has begun to go is taken out of `tree`, and `going` remembers that for
+/// the reads after. True while a part is as it was, or a bar is empty that has not been seen to go: that may be the
+/// new page's own.
+fn old_bar_stays(before: &RawTree, tree: &mut RawTree, going: &mut bool) -> bool {
+    let bottom = bottom_of(tree);
+    let near = |a: &Rect, b: &Rect, by: f32| {
+        (a.x - b.x).abs() <= by
+            && (a.y - b.y).abs() <= by
+            && (a.x + a.w - b.x - b.w).abs() <= by
+            && (a.y + a.h - b.y - b.h).abs() <= by
+    };
+    let mut in_tabs = vec![false; tree.nodes.len()];
+    let mut named = vec![false; tree.nodes.len()];
+    let mut stays = false;
+    let mut gone = Vec::new();
+    for (i, n) in tree.nodes.iter().enumerate() {
+        in_tabs[i] = n.class.ends_with("TabBar") || n.parent.is_some_and(|p| in_tabs[p]);
+        let Some(label) = n.label.as_ref().filter(|_| !in_tabs[i]) else {
+            continue;
+        };
+        if n.bounds.y < bottom - BAR_ZONE || n.class.ends_with("Toolbar") {
+            continue;
+        }
+        let was = |by: f32| {
+            before.nodes.iter().any(|b| {
+                b.class == n.class
+                    && b.label.as_ref() == Some(label)
+                    && near(&n.bounds, &b.bounds, by)
+            })
+        };
+        if was(0.5) {
+            stays = true;
+            named[i] = true;
+        } else if was(BAR_STRETCH) {
+            *going = true;
+            gone.push(i);
+        } else {
+            named[i] = true;
+        }
+    }
+    // An app busy with its next page answers the first read once the bar has emptied already (Settings, 430 ms).
+    let floats = |t: &RawTree| {
+        t.nodes
+            .iter()
+            .any(|n| n.class.ends_with("SearchField") && n.bounds.y >= bottom - BAR_ZONE)
+    };
+    *going |= floats(before) && !floats(tree);
+    for i in (1..tree.nodes.len()).rev() {
+        if let (true, Some(p)) = (named[i], tree.nodes[i].parent) {
+            named[p] = true;
+        }
+    }
+    for (i, n) in tree.nodes.iter().enumerate() {
+        if n.class.ends_with("Toolbar") && n.bounds.y >= bottom - BAR_ZONE && !named[i] {
+            match going {
+                true => gone.push(i),
+                false => stays = true,
+            }
+        }
+    }
+    if !gone.is_empty() {
+        tree.remove(&gone);
+    }
+    stays
+}
+
+fn bottom_of(tree: &RawTree) -> f32 {
+    tree.windows
+        .iter()
+        .fold(0.0f32, |h, w| h.max(w.bounds.y + w.bounds.h))
+}
+
 fn whole(tree: &RawTree) -> bool {
     !tree.nodes.is_empty() && !tree.cut && tree.unread.is_none() && !tree.screen_off
 }
@@ -265,5 +383,61 @@ fn keyboard_due(before: &RawTree, now: &RawTree) -> bool {
     match keyboard_up(now) {
         true => keyboard_up(before) && field_focused(before) && !field_focused(now),
         false => field_focused(now) && !field_focused(before),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings' root and `General` sliding in over it, cut to what the rule reads (iOS 26.5, decision D1374).
+    fn page(bar: &[(&str, &str, [f32; 4])]) -> RawTree {
+        let node = |parent: Option<usize>, (class, label, b): (&str, &str, [f32; 4])| {
+            serde_json::json!({
+                "p": parent.map_or(-1, |p| p as i64), "cls": format!("XCUIElementType{class}"), "text": label,
+                "b": [b[0], b[1], b[0] + b[2], b[1] + b[3]], "f": "vVe",
+            })
+        };
+        let mut nodes = vec![node(
+            None,
+            ("Application", "Settings", [0.0, 0.0, 402.0, 874.0]),
+        )];
+        for (i, &part) in bar.iter().enumerate() {
+            let in_bar = i > 0 && bar[0].0 == "Toolbar";
+            nodes.push(node(Some(usize::from(in_bar)), part));
+        }
+        let json = serde_json::json!({"nodes": nodes}).to_string();
+        let mut tree = RawTree::from_ios_json(&json).unwrap();
+        tree.windows.push(phonedriver_core::raw::RawWindow {
+            id: 0,
+            kind: "application".into(),
+            package: None,
+            layer: 0,
+            bounds: tree.nodes[0].bounds,
+            title: None,
+        });
+        tree
+    }
+
+    #[test]
+    fn the_toolbar_of_the_page_that_leaves_is_not_listed_and_the_new_pages_own_is() {
+        const BAR: (&str, &str, [f32; 4]) = ("Toolbar", "Toolbar", [0.0, 788.0, 402.0, 86.0]);
+        let search = |by: f32| {
+            let at = [33.0 - by, 803.0 - by, 336.0 + 2.0 * by, 38.0 + 2.0 * by];
+            ("SearchField", "Search", at)
+        };
+        let reply = ("Button", "Reply", [330.0, 803.0, 44.0, 44.0]);
+        let (searched, bare) = (vec![search(0.0)], vec![]);
+        for (before, then, waits, left) in [
+            (&searched, vec![BAR, search(0.0)], true, 3),
+            (&searched, vec![BAR, search(5.0)], false, 1),
+            (&searched, vec![BAR], false, 1),
+            (&searched, vec![BAR, reply], false, 3),
+            (&bare, vec![BAR], true, 2),
+        ] {
+            let (mut tree, mut going) = (page(&then), false);
+            let stays = old_bar_stays(&page(before), &mut tree, &mut going);
+            assert_eq!((stays, tree.nodes.len()), (waits, left), "{then:?}");
+        }
     }
 }

@@ -1818,11 +1818,15 @@ impl Actor {
                     && late.elapsed() < LATE_START_WAIT
                     && elsewhere(&*device, &found.id, &front, empty_counts).await
                 {
-                    let (crashed_now, named) = {
+                    let (crashed_now, named, covered) = {
                         let tree = device.tree().await?;
-                        (crash_named(&tree, screen, &found.name), names_it(&tree))
+                        // No app comes to the front of an iPhone under a prompt of the system's (decision D1376).
+                        let covered = !device.info().id.starts_with("android:")
+                            && !phonedriver_core::alert::find(&tree, screen).is_empty();
+                        let named = names_it(&tree);
+                        (crash_named(&tree, screen, &found.name), named, covered)
                     };
-                    if crashed_now {
+                    if crashed_now || covered && !named {
                         break;
                     }
                     if named {

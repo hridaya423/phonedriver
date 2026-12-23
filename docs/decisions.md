@@ -13159,7 +13159,7 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 
 **Proof.** API 37 emulator, 40 scrolls for each build in Settings, a native, a React Native and a Flutter list: every scroll moved, on the same rows as 0.2.1's give or take one. Simulator: 0 of 120 taps on a row went wrong when sent right after a scroll.
 
-**Limits.** No physical phone has played the short drag yet; the Honor X8 was asleep and locked.
+**Limits.** No iPhone has played the short drag yet. On an Honor X8 24 of 24 moved, median 322 ms against 857, on 0.2.1's rows or one row further (React Native and Flutter).
 
 ## D1370. The next touch waits for a sheet or alert to finish, and the reply does not (Simulator, 2026-12-23)
 
@@ -13186,3 +13186,31 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 **Proof.** After the change Safari (a web page), Calendar and Preview (content past the edge), Maps, Messages and Wallet fall back, and the other nine do not. For Files, Reminders, Fitness and Health the lines through both trees say the same; Maps, Messages and Wallet are complete, where the fast tree alone had 9 of 24, 5 of 7 and 5 of 8 lines.
 
 **Limits.** The fast tree also leaves out `Edit` in the navigation bar of Shortcuts, a link inside a text in News, and `Get Mail` and the contact photos in Contacts. 0.2.1 has the first gap too. Nothing in the tree gives them away.
+
+## D1374. A reply read through XCTest comes from the content too (iPhone path, 2026-12-23, amends D673, D1368, D1369, D1370)
+
+**Found.** Measured on an iPhone 17 Simulator with `PHONEDRIVER_SIM_RUNNER=1`, which reads and touches through the same runner as a physical iPhone. A runner's tree takes 33 to 53 ms, 60 to 80 during a slide, yet a reply waited 600 to 1,600 ms for polled screenshots to go quiet. After a tap the new page is whole in the first or second read. The page it covers stays listed 0.3 of the screen's width to the side until about 0.6 s. The floating search bar iOS 26 puts at the bottom stretches by up to 8 points, turns into an empty `Toolbar` and goes.
+
+**Choice.** The content reply runs on every device. The runner's tree leaves out the page that leaves, as simio's does, and what is left of its bar. A page that slides in is held for 75 ms, one read more. The first page of a launch is held for 250 ms: Contacts lists a card's `Message` and `Mail` 130 to 150 ms after the rest. A list within 4 points of where it was counts as still, since iOS spends 0.2 s on the last 6. The runner plays the short drag of D1369 and answers at the lift. `press back` uses the read made for it less than 150 ms before.
+
+**Rejected.** Answering a scroll against the top of a list before its bounce ends: iOS takes a touch during it as a stop. That scroll stays near 0.9 s.
+
+**Limits.** No physical iPhone has run this yet. About's last row is told as a `cell` for the first 0.5 s and as a `button` after, since Settings itself changes it once the page has landed; its name and place are the same. The `Call` button of a contact comes about 0.4 s after a launch, and 0.2.1 leaves it out too.
+
+## D1375. The runner starts with the launch of an app that needs it (Simulator, 2026-12-23, amends D156)
+
+**Found.** Six of Apple's apps have a first screen simio cannot list (D1372). The runner was started only once the read had failed.
+
+**Choice.** Launching one of the six starts the runner beside it, and the screen is read through it from then on. Left to find the gap by itself, simio answered with 5 of Calendar's 37 lines in 1 of 12 cold launches and with 5 of Messages' 7. Starting it in every session was not done: `xcodebuild` would run for all the sessions that never need it.
+
+**Proof.** First launch in a session, daemon and runner both new, four pairs each, medians in ms, load average 7 to 11: Calendar 5,024 to 2,917, Wallet 4,652 to 2,465. Messages went from 1,309 to 2,472 and lists its 7 lines, where it answered with 5. All 18 launches gave the whole screen; the first Calendar took 5.7 s.
+
+**Limits.** An app of someone else's that needs the runner still pays for its start once a session.
+
+## D1376. A launch does not wait for an app to come out from under a prompt (iOS, 2026-12-23)
+
+**Found.** While a prompt of the system's is up, such as one for the location, SpringBoard stays in front whichever app is opened. A launch waited 5 s and then 6 s more for its app, and only then said that an alert is in front.
+
+**Choice.** Both waits end at a read with an alert on it. The reply is the same.
+
+**Proof.** Settings launched under Maps' prompt, two each: 12,467 and 12,409 ms before, 1,265 and 1,920 after, with the same words.

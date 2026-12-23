@@ -141,7 +141,7 @@ const KEYBOARD_KEY: u64 = 0x20;
 /// The system alert's box around its text and buttons, in points on each side.
 const ALERT_PADDING: f64 = 16.0;
 
-const SPRINGBOARD: &str = "com.apple.springboard";
+pub(crate) const SPRINGBOARD: &str = "com.apple.springboard";
 /// The region that closes a SwiftUI sheet, which is how a sheet shows in both trees (decision D190).
 pub const DISMISS_REGION: &str = "PopoverDismissRegion";
 
@@ -274,7 +274,7 @@ fn sheet_region<'a>(nodes: Vec<Node<'a>>) -> (Vec<Node<'a>>, bool) {
 }
 
 /// How far to the side of the screen UIKit moves the page under one that slides in, in parts of the screen's width.
-const PARALLAX: f64 = 0.3;
+pub const PARALLAX: f64 = 0.3;
 
 /// While a page slides in over another, the translator lists both: the new one where it comes to rest from the first
 /// read that has it, the old one 121 points left of a 402-point screen until the slide is over, 0.6 to 0.8 s after

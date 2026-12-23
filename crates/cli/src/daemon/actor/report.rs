@@ -21,7 +21,8 @@ impl Actor {
         }
         self.unobserved = None;
         let device = self.device()?;
-        let follows = device.frames_follow();
+        // Content that changed says itself that the app had the input.
+        let follows = device.frames_follow() || self.before.is_some();
         let started = if follows {
             started
         } else {
@@ -38,7 +39,10 @@ impl Actor {
             (false, false) => "no_frames",
             _ => "no_next",
         };
-        let next = self.ready.take().filter(|_| verify.is_none() && frames);
+        let next = self
+            .ready
+            .take()
+            .filter(|_| verify.is_none() && (frames || self.before.is_some()));
         self.shadow.offered(next.is_some(), why_not);
         let before = self.before.take().filter(|_| verify.is_none());
         let said = summary.clone();
@@ -57,6 +61,7 @@ impl Actor {
                     None => {
                         let ready = next
                             .as_ref()
+                            .filter(|_| frames)
                             .map(|(next, arrives)| (&mut *s, next, *arrives));
                         self.settle_probing(cfg, started, true, ready).await
                     }

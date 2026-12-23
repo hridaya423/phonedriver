@@ -7,6 +7,8 @@ use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::raw::{NodeFlags, RawNode, RawTree, RawWindow};
 use serde_json::{Value, json};
 
+use crate::simtree::PARALLAX;
+
 /// The screen in points as the app sees it now: the application element's frame follows the orientation, while the
 /// size the runner reported at connect does not.
 pub fn screen_of(reply: &Value) -> Option<Size> {
@@ -27,6 +29,7 @@ pub fn raw_tree(mut reply: Value, screen: Size) -> Result<RawTree, Error> {
         detail: format!("the runner sent a snapshot that does not parse: {e}"),
     })?;
     tree.arriving = arriving;
+    without_the_leaving_page(&mut tree, screen);
     let full = Rect {
         x: 0.0,
         y: 0.0,
@@ -67,6 +70,23 @@ pub fn raw_tree(mut reply: Value, screen: Size) -> Result<RawTree, Error> {
         });
     }
     Ok(tree)
+}
+
+/// While a page slides in over another, XCTest lists both, as the translator does: the new one where it comes to rest,
+/// the old one [`PARALLAX`] of the screen's width to the side until the slide is over, about 0.6 s after the tap
+/// (iOS 26.5, decision D1374).
+fn without_the_leaving_page(tree: &mut RawTree, screen: Size) {
+    let leaves = |b: Rect| {
+        (b.x.abs() - PARALLAX as f32 * screen.w).abs() <= 1.5
+            && (b.w - screen.w).abs() <= 1.0
+            && (b.h - screen.h).abs() <= 1.0
+    };
+    let page = (0..tree.nodes.len()).filter(|&i| leaves(tree.nodes[i].bounds));
+    let page: Vec<usize> = page.collect();
+    if !page.is_empty() {
+        tree.remove(&page);
+        tree.arriving = true;
+    }
 }
 
 /// XCTest marks a cell that is wholly off the screen invisible, and puts what the cell holds at the top left corner of
@@ -539,6 +559,14 @@ pub fn gesture_request(g: &Gesture) -> Value {
     if lifts_at_once(g) {
         request["early"] = true.into();
     }
+    request
+}
+
+/// A drag that rests before its lift, answered at the lift: the list is where it stays from then on, and XCTest is done
+/// about 205 ms later (decision D1374).
+pub fn scroll_request(g: Gesture) -> Value {
+    let mut request = pointers_request(&g);
+    request["early"] = true.into();
     request
 }
 
@@ -1038,6 +1066,29 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// XCTest's own nesting: the pages are twelve levels down, not children of the application (iOS 26.5).
+    #[test]
+    fn a_page_that_slides_in_is_read_without_the_one_it_covers() {
+        let page = |x: f64| [x, 0.0, x + 402.0, 874.0];
+        let node = |p: i64, cls: &str, text: &str, b: [f64; 4]| json!({"p": p, "cls": format!("XCUIElementType{cls}"), "text": text, "b": b, "f": "vVe"});
+        let reply = json!({"app": {"bundle_id": "com.apple.Preferences", "pid": 1}, "nodes": [
+            node(-1, "Application", "Settings", page(0.0)),
+            node(0, "Other", "", page(0.0)),
+            node(1, "Other", "", page(-120.67)),
+            node(2, "Button", "Bluetooth", [-105.0, 300.0, 265.0, 352.0]),
+            node(1, "Other", "", page(0.0)),
+            node(4, "Button", "About", [16.0, 300.0, 386.0, 352.0]),
+        ]});
+        let tree = raw_tree(reply, Size { w: 402.0, h: 874.0 }).unwrap();
+        let named: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|n| n.label.as_deref())
+            .collect();
+        assert_eq!(named, ["Settings", "About"]);
+        assert!(tree.arriving);
+    }
 
     #[test]
     fn a_parent_that_is_the_node_itself_or_comes_after_it_is_no_parent() {
