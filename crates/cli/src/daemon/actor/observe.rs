@@ -37,7 +37,6 @@ impl Actor {
             self.live = None;
             self.awake = None;
         }
-        self.shadow.arm();
         self.now()
     }
 
@@ -157,12 +156,7 @@ impl Actor {
         }
         let now = self.now();
         let ended = now.saturating_sub(started);
-        let report = if probe {
-            self.shadow.end(started, now)
-        } else {
-            None
-        };
-        if let Some(record) = settle_record(&cfg, &st, ended, report, fed) {
+        if let Some(record) = settle_record(&cfg, &st, ended, fed) {
             self.settles.push(record);
         }
         self.animating = self.motion().map(|m| m.animating()).unwrap_or_default();
@@ -522,16 +516,6 @@ impl Actor {
                                 pair = before
                                     .zip(found)
                                     .filter(|(a, b)| a.bounds == b.bounds && a.nodes == b.nodes);
-                                if self.shadow.full() {
-                                    let done = self.now();
-                                    self.shadow.read(
-                                        at,
-                                        done,
-                                        found.is_some(),
-                                        heard != self.windows_heard,
-                                        drawn.as_slice(),
-                                    );
-                                }
                                 if arrives
                                     && let Some(over) = agreed_over(pair, drawn, &unseen)
                                     && self.now() >= over + cfg.quiet
@@ -776,6 +760,16 @@ impl Actor {
         if !keyboard_up(&tree) {
             self.keyboard_since = None;
         }
+        self.aimable(s, tree, heard).await
+    }
+
+    /// The screen a tree shows, kept as the one the next touch is aimed on.
+    pub(super) async fn aimable(
+        &mut self,
+        s: &mut Session,
+        tree: RawTree,
+        heard: u64,
+    ) -> Result<Rendered, Error> {
         let mut rendered = self.build(s, &tree, None);
         self.aim_read(&tree, heard);
         if s.ocr {
@@ -1032,14 +1026,8 @@ fn nothing_since(drawn: &[(Duration, Rect)], unseen: &[Duration], at: Duration) 
     drawn.iter().all(|(t, _)| *t <= at) && unseen.iter().all(|t| *t <= at)
 }
 
-/// How a settle that ended was set and what it was fed, plus what its shadow found, for the trace (`--trace-full`).
-fn settle_record(
-    cfg: &Config,
-    out: &State,
-    ended: Duration,
-    report: Option<shadow::Report>,
-    fed: Vec<Value>,
-) -> Option<Value> {
+/// How a settle that ended was set and what it was fed, for the trace (`--trace-full`).
+fn settle_record(cfg: &Config, out: &State, ended: Duration, fed: Vec<Value>) -> Option<Value> {
     let State::Done {
         settled,
         changed,
@@ -1050,15 +1038,12 @@ fn settle_record(
         return None;
     };
     let ms = |d: Duration| (d.as_micros() as f64 / 100.0).round() / 10.0;
-    let mut record = json!({
+    let record = json!({
         "expect_ms": cfg.expect_change.map(ms), "quiet_ms": ms(cfg.quiet), "timeout_ms": ms(cfg.timeout),
         "first_area": cfg.first_change_area, "significant_area": cfg.significant_area,
         "settled": settled, "changed": changed, "settle_ms": ms(elapsed),
         "ended_ms": ms(ended), "fed": fed,
     });
-    if let Some(report) = report {
-        report.write_into(&mut record, ms);
-    }
     Some(record)
 }
 

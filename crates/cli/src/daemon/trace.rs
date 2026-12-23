@@ -40,10 +40,6 @@ impl Traces {
         }
     }
 
-    pub fn options(&self) -> TraceOptions {
-        self.options
-    }
-
     pub fn close(&self, session: &str) {
         self.files
             .lock()

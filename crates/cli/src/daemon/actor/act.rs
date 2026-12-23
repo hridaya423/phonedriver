@@ -1131,26 +1131,6 @@ impl Actor {
         if let Some(c) = &self.stuck {
             return Err(faults::left_unread(c));
         }
-        // A caller that asked for a state this action cannot show is told so before anything of the action is done:
-        // `until` is a tap's own state, and a tap that picks the row showing a value, or any other action, never gets
-        // to it (plan 2).
-        if p.until_checked.is_some() {
-            match &p.action {
-                Action::Tap {
-                    select: Some(_), ..
-                } => {
-                    return Err(Checked::refusal(
-                        "until reads a switch's or a check box's own state, and select picks the row that shows a value",
-                    ));
-                }
-                Action::Tap { .. } => {}
-                _ => {
-                    return Err(Checked::refusal(
-                        "until is the state a tap gives one control, and this action is not a tap",
-                    ));
-                }
-            }
-        }
         self.aim_afresh();
         let bound = bound_to(&p.action, s);
         if let Action::Clear { target } = p.action.clone()
@@ -1201,7 +1181,6 @@ impl Actor {
                 on: None,
                 next: None,
                 expect: Vec::new(),
-                until_checked: None,
             };
             let open = sub(Action::Tap {
                 target: target.clone(),
@@ -1282,6 +1261,23 @@ impl Actor {
                             looked = said;
                             r
                         }
+                        Ok(r)
+                            if p.settle
+                                && !r.under_keyboard
+                                && !r.beside_bar
+                                && matches!(r.covered, Some((_, Direction::Down))) =>
+                        {
+                            let clear = match &r.element {
+                                Some(e) => {
+                                    self.clear_of_the_bar(s, &consent, cfg, &target, e).await?
+                                }
+                                None => None,
+                            };
+                            if clear.is_some() {
+                                looked = "scrolled down, then ".into();
+                            }
+                            clear.unwrap_or(r)
+                        }
                         r => r?,
                     }
                 };
@@ -1292,19 +1288,6 @@ impl Actor {
                 }) {
                     return Err(Error::Disabled { r#ref: e.r#ref });
                 }
-                // The state the caller asked to see, bound to the control the read that aimed this tap found: a
-                // request no single tap on it can give is refused here, with nothing touched (plan 2).
-                let checked = match p.until_checked {
-                    Some(want) => Some(Checked::armed(
-                        self.aimed_on.as_ref(),
-                        found.as_ref(),
-                        count.unwrap_or(1),
-                        long.is_some() || s.semantic,
-                        p.settle,
-                        want,
-                    )?),
-                    None => None,
-                };
                 let mut hid = false;
                 let (at, element, found, covered, beside_bar) = match (under_keyboard, &found) {
                     (true, Some(e)) => {
@@ -1363,9 +1346,7 @@ impl Actor {
                     long.is_some() || semantic.is_some(),
                     p.settle,
                 );
-                let before = self
-                    .before_the_input(s, p.settle && checked.is_none())
-                    .await;
+                let before = self.before_the_input(s, p.settle).await;
                 let started = self.begin_action();
                 self.before = before;
                 self.bars_touched = semantic.is_none()
@@ -1406,26 +1387,6 @@ impl Actor {
                 };
                 let summary = format!("{looked}{summary}");
                 let summary = approved_summary(summary, approved);
-                // The one state the caller asked for, read from the app as soon as it shows it: the reply then says
-                // that and no more, the screen the agent was last shown stays what the next diff is against, and the
-                // next input resolves from a fresh read (`plan 2`). Nothing conclusive here leaves the call to the
-                // ordinary settle, inside the deadline it always had.
-                // A device that sends no frames cannot say when the app presented anything, so the state is left to
-                // the settle it always had rather than spent on a wait with nothing to wait for.
-                if let Some(to) = checked.as_ref().filter(|_| frames_flow(&*device)) {
-                    let t = Instant::now();
-                    let seen = self.witnessed_soon(s, to, cfg, started).await?;
-                    self.lap("witness", t);
-                    if let Some(now) = seen {
-                        let ms = self.now().saturating_sub(started).as_millis() as u32;
-                        let r = to.reply(&now, s, summary, ms);
-                        // The reply read the screen, so it is not the screen the agent was last shown: the next
-                        // diff is against that one, and the next input resolves from a fresh read.
-                        self.unobserved = None;
-                        s.unsure = true;
-                        return Ok(landed(r));
-                    }
-                }
                 if let Some(e) = found.as_ref().filter(|e| {
                     let can_change = match e.role {
                         Role::Checkbox => true,
@@ -1459,10 +1420,7 @@ impl Actor {
                         let t = Instant::now();
                         let r = self.confirm(s, press, r).await?;
                         self.lap("confirm", t);
-                        match &checked {
-                            Some(to) => Ok(to.reported(r, s.last.as_ref())),
-                            None => Ok(r),
-                        }
+                        Ok(r)
                     }
                     None => Ok(r),
                 }
@@ -2442,6 +2400,11 @@ impl Actor {
                     },
                     spent_before_enter,
                 ));
+                let native = !web && field.as_ref().is_some_and(|f| f.role.is_text_entry());
+                let before_typing = match native && !submit {
+                    true => self.before_the_input(s, p.settle).await,
+                    false => None,
+                };
                 let started = self.begin_action();
                 let mut field = field;
                 let mut zoomed = false;
@@ -2644,6 +2607,30 @@ impl Actor {
                         self.still_typing_into(s).await?;
                     }
                 }
+                let input = match (mode, secure) {
+                    (TypeMode::Paste, true) => TextInput::PasteSecret(text.clone()),
+                    (TypeMode::Paste, false) => TextInput::Paste(text.clone()),
+                    (TypeMode::Set, true) if replace => TextInput::SetSecret(text.clone()),
+                    (TypeMode::Set, true) => TextInput::SetSecret(format!("{before}{text}")),
+                    (TypeMode::Set, false) if replace => TextInput::SetValue(text.clone()),
+                    (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
+                    (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
+                };
+                struct ClearRuns(Arc<dyn Device>);
+                impl Drop for ClearRuns {
+                    fn drop(&mut self) {
+                        self.0.text_runs_for(None);
+                    }
+                }
+                let typed_as_keys = sim
+                    && mode != TypeMode::Set
+                    && !text.is_empty()
+                    && !placed
+                    && !replaced_in_place;
+                let _clear_runs = typed_as_keys.then(|| {
+                    device.text_runs_for(Some(&input));
+                    ClearRuns(Arc::clone(&device))
+                });
                 let mut kept_back = 0;
                 if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
                     if !can_set
@@ -2691,15 +2678,6 @@ impl Actor {
                         self.still_typing_into(s).await?;
                     }
                 }
-                let input = match (mode, secure) {
-                    (TypeMode::Paste, true) => TextInput::PasteSecret(text.clone()),
-                    (TypeMode::Paste, false) => TextInput::Paste(text.clone()),
-                    (TypeMode::Set, true) if replace => TextInput::SetSecret(text.clone()),
-                    (TypeMode::Set, true) => TextInput::SetSecret(format!("{before}{text}")),
-                    (TypeMode::Set, false) if replace => TextInput::SetValue(text.clone()),
-                    (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
-                    (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
-                };
                 let mut written = replaced_in_place;
                 if let (true, Some(f), Some(app)) = (place_addition, &field, &meant_for) {
                     let whole = TextInput::SetValue(format!("{before}{text}"));
@@ -2754,14 +2732,6 @@ impl Actor {
                             } else {
                                 before.chars().count()
                             };
-                            struct ClearRuns(Arc<dyn Device>);
-                            impl Drop for ClearRuns {
-                                fn drop(&mut self) {
-                                    self.0.text_runs_for(None);
-                                }
-                            }
-                            device.text_runs_for(Some(&input));
-                            let _clear_runs = ClearRuns(Arc::clone(&device));
                             let run = one_run(mode, secure);
                             self.type_in_runs(s, f.r#ref, app, &text, held, run).await
                         }
@@ -2839,6 +2809,7 @@ impl Actor {
                     }
                 };
                 let field_ref = field.map(|f| f.r#ref);
+                self.before = before_typing;
                 let verify = Verify {
                     field: field_ref,
                     expect,
@@ -3188,7 +3159,10 @@ impl Actor {
             return Ok(r);
         };
         let t = Instant::now();
-        let tree = self.device()?.tree().await?;
+        let tree = match self.shown() {
+            Some(tree) => tree,
+            None => self.device()?.tree().await?,
+        };
         let tap = nochange::Tap { at, target, reply };
         let motion = self.motion().cloned();
         r.nochange = nochange::explain(&tap, rendered, &tree, |region| {
@@ -3428,7 +3402,7 @@ impl Actor {
             .chain(device.system_bars())
             .chain(now.header.keyboard)
             .chain(inner_controls(&now, i))
-            .chain(now.covered_by(i).map(|(bar, _)| bar.bounds))
+            .chain(now.covered_by(i).map(|(_, area, _)| area))
             .collect();
         match now.aim(i, at, &rivals, hit, &kept_out) {
             Aim::Here => Ok(at),
@@ -4137,7 +4111,12 @@ async fn app_content(
     // made the first refs stale at once, so a polled device must read the same count three times in a row. A
     // device with frames settles on them after this wait and reads again until two reads agree, so one read that
     // shows the app is enough here; a second matching read cost about 200 ms per launch on the emulator.
-    let needed = if frames_flow(device) { 0 } else { 3 };
+    // A reply from the content holds its first screen still by itself (decision D1377).
+    let needed = if frames_flow(device) || device.tree_leads() {
+        0
+    } else {
+        3
+    };
     while started.elapsed() < bound {
         let read_at = Instant::now();
         let tree = device.tree().await?;

@@ -195,10 +195,6 @@ pub struct Client {
     /// ask for the picture in the reply only (`inline_only`). Only a `true` does: a daemon that does not know the
     /// parameter refuses a request carrying it, so it is asked only by a client that heard this.
     inline_shot: bool,
-    /// Whether the daemon on this connection said, in the reply to this connection's own `hello`, that an `act` takes
-    /// `until_checked`: the one control state a tap asked to see. Only a `true` does: a daemon that does not know the
-    /// field refuses the whole call carrying it, so it is sent only to a daemon that heard this.
-    until_checked: bool,
     /// What the last reply says of the time its call queued behind another, when its text has no summary to say it.
     pub late: Option<String>,
 }
@@ -213,12 +209,6 @@ fn keeps_check_same(greeted: &Value) -> bool {
 /// `check_same`, a value that is not `true` counts as absent.
 fn keeps_inline_shot(greeted: &Value) -> bool {
     greeted["inline_shot"] == Value::Bool(true)
-}
-
-/// Whether a reply to `hello` says an `act` takes `until_checked`, the state a tap asked to see. As with `check_same`,
-/// a value that is not `true` counts as absent, so a greeting this client cannot read never sends the field.
-fn keeps_until_checked(greeted: &Value) -> bool {
-    greeted["until_checked"] == Value::Bool(true)
 }
 
 impl Client {
@@ -242,7 +232,6 @@ impl Client {
             Ok(greeted) => {
                 client.check_same = keeps_check_same(&greeted);
                 client.inline_shot = keeps_inline_shot(&greeted);
-                client.until_checked = keeps_until_checked(&greeted);
                 if let Some(note) = greeted["note"].as_str() {
                     eprintln!("note: {note}");
                 }
@@ -257,7 +246,6 @@ impl Client {
                 let greeted = fresh.call_raw("hello", hello(kind, &session)).await?;
                 fresh.check_same = keeps_check_same(&greeted);
                 fresh.inline_shot = keeps_inline_shot(&greeted);
-                fresh.until_checked = keeps_until_checked(&greeted);
                 Ok(fresh)
             }
             Err(e) => Err(e.into()),
@@ -281,7 +269,6 @@ impl Client {
         let greeted = client.call_raw("hello", hello(kind, session)).await?;
         client.check_same = keeps_check_same(&greeted);
         client.inline_shot = keeps_inline_shot(&greeted);
-        client.until_checked = keeps_until_checked(&greeted);
         Ok(client)
     }
 
@@ -294,7 +281,6 @@ impl Client {
             session: session.to_string(),
             check_same: false,
             inline_shot: false,
-            until_checked: false,
             late: None,
         })
     }
@@ -386,11 +372,6 @@ impl Client {
     /// Whether this connection's daemon takes a screenshot with the picture in the reply only, as its greeting said.
     pub fn keeps_inline_shot(&self) -> bool {
         self.inline_shot
-    }
-
-    /// Whether this connection's daemon takes `until_checked`, the state a tap asked to see, as its greeting said.
-    pub fn keeps_until_checked(&self) -> bool {
-        self.until_checked
     }
 
     /// The next event of a connection that sent `watch`, in the shape the daemon pushed it.
@@ -838,18 +819,6 @@ mod tests {
             json!(null),
         ] {
             assert!(!keeps_check_same(&quiet), "{quiet}");
-        }
-        assert!(keeps_until_checked(
-            &json!({"version": "1", "pid": 2, "until_checked": true})
-        ));
-        for quiet in [
-            json!({"version": "1", "pid": 2}),
-            json!({"until_checked": false}),
-            json!({"until_checked": "true"}),
-            json!({"until_checked": 1}),
-            json!(null),
-        ] {
-            assert!(!keeps_until_checked(&quiet), "{quiet}");
         }
     }
 

@@ -253,7 +253,6 @@ impl Actor {
                         on: None,
                         next,
                         expect: p.expect.clone(),
-                        until_checked: None,
                     };
                     s.bound = bound;
                     s.semantic = semantic;

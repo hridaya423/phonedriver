@@ -15915,6 +15915,36 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-23, a physical iPhone and the audit (D1377 to D1386)
+
+The owner lent an iPhone 13 Pro Max (iOS 27.0.1, USB). The second behind a touch was a fault in the runner, not the phone: a request that came during a snapshot swallowed its wake-up. An outside audit of the code then named reads made twice, and three experiments nobody uses.
+
+**Measured** on the iPhone, medians in ms, three rounds turn about with 0.2.1, 0 errors in 138 calls (`iph_ab.py`; the largest single value in brackets).
+
+| action | 0.2.1 | now |
+|---|---|---|
+| restart of an app | 5,400 | 1,072 (1,632) |
+| launch, app already running | 3,386 | 560 (807) |
+| tap, new screen | 2,553 | 1,625 (3,262) |
+| tap, same page | 1,606 | 493 (3,445) |
+| tab | 1,488 | 519 (537) |
+| back | 1,829 | 1,056 (9,404, see D1385) |
+| scroll | 2,114 | 1,171 (1,637) |
+| home | 2,277 | 1,312 (1,356) |
+| two taps in one call | 5,697 | 5,061 (5,070) |
+| snapshot | 141 | 139 |
+| screenshot | 138 | 128 |
+
+On an iPhone 17 Simulator, three rounds turn about, with other work on the Mac (load 9 to 14), 0.2.1 to now: through the iPhone's reader back 1,173 to 386, a new screen 1,128 to 578, a launch 1,869 to 1,129, two taps 1,708 to 769, scrolls 807 and 835; through its own reader back 1,227 to 269, a new screen 1,123 to 938, two taps 1,699 to 748, scrolls 818 and 830. Launches through its own reader did not gain: 1,587 and 1,869 here, 1,478 and 1,485 in a run before.
+
+**Proof.** `raw5.py`: 32 bursts of touch, read, screenshot and `landed` in 8 orders, none slow. A real prompt on iOS 27 read and answered. A real banner named in 6 of 6 looks. Honor X8, two rounds against the commit before: 0 errors, no slower. After D1380 to D1385: 0 wrong of 42 follow-ups sent at once on the Honor X8, 0 of 48 dialog taps and 0 of 18 rows on each Simulator reader.
+
+win-pc: `cargo clippy --workspace --all-targets --locked -- -D warnings` clean. `cargo test --locked --no-fail-fast`: 171, 515, 91, 7, 75, 3, 116, 4, 16 and 18 passed, 1 failed: `mcp::tests::a_greeting_from_a_daemon_that_went_away_is_replaced_before_the_first_call`, a fault of the test: its second fake daemon took the name of a closed Windows pipe too early. It waits for the name now (10 of 10 while two copies of the suite ran beside it, 172 of 172 each). `_property::` 13 passed. Mac mini: iOS crate 129 and 4 passed, core 75 and 3. `a_row_further_down_a_list_under_a_floating_search_field_is_found` fails without its fix. Breaks B10 of `verify-secrets` and B7 of `verify-approval-guard` failed their checks as they should.
+
+**Open.** The iPhone ran out of storage (0 bytes free; our two apps hold 6 MB), so iOS refused the last runner: D1384 and D1385 have run on Simulators only. `tap General` from the top of Settings on the iPhone scrolled to the end and did not find it, once; the cause is not known (D1378). Two calls met our tests on that phone; `iph_ab.py` now looks for a call before each step and keeps its hands off while one is up.
+
+**Stopped early.** Two calls reached the iPhone during runs. One test touch may have met a call's screen, so testing on it stopped. Left for it: the full comparison with the final build, the drags of D1378 that look for a row further down, two taps in one call, and one tap on `Dark theme` 1 s after a restart that was reported as not confirmed (1 of 6). The Honor X8 was unplugged before `cont1.py` ran on the change of D1380.
+
 ## 2026-12-23, the iPhone's reader, prompts and the Honor X8 (D1374 to D1376)
 
 **Measured** against 0.2.1, turn about, medians in ms, 0 errors. Simulator: iPhone 17, iOS 26.5, three rounds, the mini at load 7 (`sim_ab.py`); "iPhone path" is `PHONEDRIVER_SIM_RUNNER=1`. Honor X8: Android 13, two rounds (`phone_ab.py`).

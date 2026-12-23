@@ -12875,7 +12875,7 @@ outlast the quiet is measured and the end does not follow this account.
 
 **Reopen if** a device trace shows a one-finger tap reaching `InputDispatcher` with a stamp or mode the plan would not have given it, or a stopped agent injecting anything on that path.
 
-## D1338. A tap can ask for one control's own state and be answered from the app's tree before the screen is quiet (2026-12-21, 0.2.5 MCP speed plan section 2)
+## D1338. A tap can ask for one control's own state and be answered from the app's tree before the screen is quiet (2026-12-21, 0.2.5 MCP speed plan section 2) [superseded by D1382]
 
 **Problem.** Section 2 of the 0.2.5 MCP speed plan asks for one fact instead of a whole settled screen: a caller that tapped a switch to turn it on needs to know that it is on, not what else the screen did. The settle answers only after the whole screen has been quiet for `quiet`, and the sixteen switch taps instrumented on win-pc raised no window event at all, so a completion driven by the device's events would not have fired there. What the app does report, in its own tree, is the control's state.
 
@@ -12895,7 +12895,7 @@ outlast the quiet is measured and the end does not follow this account.
 
 **Reopen if** a device shows a state this path reported that the app never showed; a read it believed was of the screen before the tap; or a caller needs the same fact from a batch step or the CLI.
 
-## D1339. While one state is being witnessed, what the device reports is classified, and only a read proves it (2026-12-21; the `until` path of D1338)
+## D1339. While one state is being witnessed, what the device reports is classified, and only a read proves it (2026-12-21; the `until` path of D1338) [superseded by D1382]
 
 **Problem.** The state has to be answered while the screen is still animating, and the devices report things in three shapes at once: frames, window events, and the losses and power changes that make anything already read doubtful. A completion built on "an event arrived" answers a question nobody asked, and one built on a single read answers from a screen the tap may not have reached yet.
 
@@ -12907,7 +12907,7 @@ outlast the quiet is measured and the end does not follow this account.
 
 **Reopen if** a device shows a state read from a screen that had presented nothing, or a loss that let a stale read through as proof.
 
-## D1340. Android can recheck a switch or checkbox on the device (2026-12-22, extends D1338)
+## D1340. Android can recheck a switch or checkbox on the device (2026-12-22, extends D1338) [superseded by D1382]
 
 **Choice.** The experiment requires `PHONEDRIVER_NATIVE_CHECK=1` on the daemon and a tap with `until.checked`. Bind the target before input using its reference table entry, window and Android source ID. On Pixel_API_37, clipping changed a switch's height by four millionths of a point. Matching the rendered rectangle to raw bounds discarded a valid target.
 
@@ -13195,7 +13195,7 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 
 **Rejected.** Answering a scroll against the top of a list before its bounce ends: iOS takes a touch during it as a stop. That scroll stays near 0.9 s.
 
-**Limits.** No physical iPhone has run this yet. About's last row is told as a `cell` for the first 0.5 s and as a `button` after, since Settings itself changes it once the page has landed; its name and place are the same. The `Call` button of a contact comes about 0.4 s after a launch, and 0.2.1 leaves it out too.
+**Limits.** An iPhone 13 Pro Max ran it the same day, and D1377 is what it needed there. About's last row is told as a `cell` for the first 0.5 s and as a `button` after, since Settings itself changes it once the page has landed; its name and place are the same. The `Call` button of a contact comes about 0.4 s after a launch, and 0.2.1 leaves it out too.
 
 ## D1375. The runner starts with the launch of an app that needs it (Simulator, 2026-12-23, amends D156)
 
@@ -13214,3 +13214,89 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 **Choice.** Both waits end at a read with an alert on it. The reply is the same.
 
 **Proof.** Settings launched under Maps' prompt, two each: 12,467 and 12,409 ms before, 1,265 and 1,920 after, with the same words.
+
+## D1377. On a physical iPhone nothing shares XCTest's thread with a read, and a request never waits for the next one (iOS, 2026-12-23, amends D1005, D1374)
+
+**Found.** Measured on an iPhone 13 Pro Max with iOS 27.0.1 over USB. The first read after a touch took about 1.2 s where the next took 0.1. XCTest waits for a snapshot inside the main run loop, and the runner serves other requests from that same loop. A `landed` or a polled screenshot that arrived meanwhile took the wake-up meant for the snapshot, since `CFRunLoopStop` ends only the innermost loop, and the snapshot then slept until some later request came. With polling off it never returned. Three smaller waits hid behind it: polled screenshots ran while a call read the tree; the first screenshot after a reply showed the action's own change and was taken for a screen that moves by itself, which sent the next call down the slow path; and a page of Settings at rest goes on dropping and moving empty views for 0.7 s.
+
+**Choice.** The runner holds what arrives during a `snapshot` and serves it after, and wakes the outer loop after each request. The daemon polls no screenshots from the start of a call's reads until 250 ms after them. A change seen within 0.8 s of a reply is ours. Two reads agree when what a reply would list agrees. The runner looks for a system prompt by the types of SpringBoard's top five levels (17 ms, was 57). `press back` counts the age of its read from the read's end.
+
+**Proof.** 32 bursts in 8 orders of touch, `landed`, read and screenshot: none slow, first read after a touch 94 to 160 ms. On the iOS 26.5 Simulator a location prompt of Maps lists the same five nodes at the same places as 0.2.1, and its button takes the tap.
+
+On the iPhone (iOS 27.0.1) the testbed's notification prompt was read the same way, 0.75 s after the tap that raised it, and `Allow` took the tap. The runner's look for a notification banner under a touch in the top 200 points went the same way: 24 to 60 ms where the query took 63 to 88, and it named the banner's place in 6 of 6 looks at a real one.
+
+**Limits.** Contacts, started cold, lists `Message`, `Call` and `Mail` 0.2 to 0.8 s after the reply, which names them in one row's text; holding the reply 0.45 s was not enough and was dropped. A call's banner is not a notification banner: a touch near the top can land on it.
+
+## D1378. A row under a floating bar is moved clear, then tapped (iOS, 2026-12-23)
+
+**Found.** On iOS 27, Settings floats its search field over the list in a toolbar as large as the screen. Touches from about 30 points above the field to the bottom edge go nowhere, over the whole width: a tap at y 716 did nothing, one at 711 opened the row, and the field starts at 746. A tap on `Keyboard` there said `tapped` and nothing opened. 0.2.1 does the same.
+
+**Choice.** The strip from 34 points above a floating search field to the screen's end counts as covered. The tap drags the page by what the row needs and taps it where it then is; the reply says `scrolled down, then tapped`. A row that stays covered is not touched, and the error names the bar.
+
+**Proof.** The row opened twice of two on the iPhone. `a_row_under_a_floating_search_field_is_moved_clear_and_tapped_where_it_went`.
+
+The drags that look for a row further down started in the same strip, so the list never moved and the tap said that nothing matches (seen on the iPhone with 0.2.1 and with this build). They start above it now; `a_row_further_down_a_list_under_a_floating_search_field_is_found`.
+
+**Limits.** The 34 points were measured on one screen of one phone. The second fix ran on the iPhone once: the drags moved the list to its end and `General` was still not found, though it is in that list. The cause is not known; the phone ran out of storage before the search could be repeated.
+
+## D1379. Apps are ended and opened by the system, not by XCTest's waits (iOS runner, 2026-12-23)
+
+**Found.** `XCUIApplication.terminate` took 1,034 ms on the iPhone and `activate` 1,250. The daemon already waits for the app to be in front.
+
+**Choice.** The runner ends an app through XCTest's daemon session (105 ms) and opens it through `LSApplicationWorkspace` (100 ms). If the first has not ended the app in 1 s, or the second refuses, XCTest's own call follows. A new request, `front`, names the app in front without reading its screen; a launch asks it up to four times.
+
+**Proof.** Four of four restarts of the testbed cleared its state. Restarting Settings took 5.5 s on 0.2.1 and takes 1.5 to 1.7; the testbed takes 0.6 to 1.0.
+
+## D1380. A read already made is not made again (2026-12-23)
+
+**Found.** An audit by another model of the code and the recorded calls. A drag's wait threw away the tree it had just seen come to rest, and the next line read it again. On every device, a call within 0.6 s of a reply waited for a second read that only an Android page still sliding in needs (D1362). A tap that changed nothing read the screen once more to say why. The fallback's two reads had to be equal to the last point and view, and were spaced from the end of one to the start of the next.
+
+**Choice.** A drag hands on its last read. The second read is made on Android only, after a reply that showed a new screen or one in motion. The reason for `no change` is found on the tree the reply was built from. On iOS the fallback compares as D1377 does and spaces its reads from their starts.
+
+## D1381. Typing is answered when its field shows the text (2026-12-23, amends D1356)
+
+**Found.** On an Honor X8 a `type` into a native field took 650 ms at the median; the text was in after about 200. The rest was 150 ms without a moving pixel, then two equal reads.
+
+**Choice.** `type` into a native field, without Enter, waits for content as a tap does, and answers only from a read whose field passes the check the reply reports (`verified`). If it does not within 0.4 s, the call waits as before. Enter and web fields are unchanged.
+
+**Proof.** The same six texts on the Honor X8, single runs, in ms: 764, 682, 651, 648 and 738 before, 380, 369, 405, 470 and 816 after; the first, which raises the keyboard, 425 and 816, and its reply now says what the keyboard covers. On the iPhone 1,163 to 2,356 before and 1,057 to 2,594 after: most of that is the touch, the erase and XCTest's typing, so no gain is claimed there.
+
+## D1382. Three experiments are taken out (2026-12-23, supersedes D1338, D1339, D1340)
+
+**Found.** `tap` still took a hidden `until: {checked}`, which answers from one switch's own state. No tool list named it, no release had it, and an ordinary tap on a switch now answers as soon (D1356). `PHONEDRIVER_SET_EARLY_TOGGLES` did the same for `set` and was off. A `shadow_*` record in full traces measured whether the next step's target could be known earlier, which D1356 settled.
+
+**Choice.** All three are gone, 1,800 lines with their tests. One of those tests also held that a lost frame puts off the end of a step on its next target, and stays as a test of its own.
+
+## D1383. The caret's handle is not another app (Android, 2026-12-23, settles D777)
+
+**Found.** A `type` on the Honor X8 said `another app (unknown) is over the screen`. The trace D777 asked for named the window: `Pop-Up Window`, an application window of 40 by 40 points under the caret, with no package and no nodes. It is the text field's own drag handle.
+
+**Choice.** An application window of at most 48 points a side, with no package and nothing in it, is not told as lying over the screen. What stops a touch is unchanged.
+
+## D1384. The erase and the text of one `type` share one hardware keyboard (iOS Simulator, 2026-12-23, amends D1172)
+
+**Found.** A multi-line text view takes no set value, so `type` erases it with keys and then types. Each attached simio's hardware keyboard, detached it and waited 1.1 s for the software keyboard to come back.
+
+**Choice.** `text_runs_for` is told before the erase, and an erase counts as no characters of the text, so the keyboard stays attached until the last run. A bare Shift goes before every run, not only after an attach: without it iOS capitalised the first letter of a field just emptied.
+
+**Rejected.** Sending keys that need no Shift with no hardware keyboard attached took 0.7 s in all, but iOS then treats them as its own keyboard's: 8 of 11 texts came capitalised or corrected (`omw brb` as `On my way! Brb`).
+
+**Proof.** Eleven texts into the testbed's `Multiline`, one run each, as the command line saw it: 3,390 to 3,962 ms with 0.2.1 after the first, 1,829 to 2,711 now. iOS changed 3 of 11 with 0.2.1 and 3 of 11 now, and the reply said `NOT verified` each time. `the_runs_of_one_text_keep_the_hardware_keyboard_attached_until_the_last`.
+
+## D1385. `back` goes round a notification banner (iOS runner, 2026-12-23, amends D93)
+
+**Found.** One `press back` on the iPhone took 9.4 s, 8.4 of them before the touch. The runner waits up to 8 s for a banner over the point it is to touch, and a page's back button lies where banners do.
+
+**Choice.** The request for a back button's tap carries the edge swipe as `under_banner`. When a banner lies over the button the runner plays the swipe, which starts halfway down the screen, and the reply says `via edge-swipe`. Every other touch waits as before.
+
+**Proof.** iOS 26.5 Simulator through the runner, a real banner over Settings' General page: 5,673 and 5,629 ms before, 741 and 959 after, and the page went back each time.
+
+**Limits.** That a banner caused the 9.4 s is inferred from the wait's length; the phone was not looked at. A page that turns the edge swipe off stays where it is, and the reply says so. Not run on a physical iPhone.
+
+## D1386. Releases are built as one unit with full link-time optimisation (2026-12-23)
+
+**Found.** Asked whether the Rust is as fast as it can be, it was measured. On an iPhone 17 Simulator the daemon uses 0.8 ms of CPU in a `snapshot` of 23 ms and 6 to 7.5 in a tap or `back` of 380; the rest is the phone, its reader and the screen coming to rest. Eleven seconds of taps sampled at 1 ms show about 0.1 s of our code, the allocator nowhere in it, and as its warmest functions two that compare frames, at under 0.5 ms an action each. No change to the Rust can shorten a call by more than about 2%.
+
+**Choice.** The `dist` profile uses `lto = "fat"` and `codegen-units = 1`. The macOS binary goes from 34.2 to 22.1 MB. It is not faster: three rounds turn about gave the same CPU per call. The build takes 4 m 44 s where it took 2 m 01 s on the Mac mini.
+
+**Rejected.** Another allocator, and rewriting the two frame functions: neither can be felt in a call.

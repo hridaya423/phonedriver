@@ -7,11 +7,6 @@ pub(super) struct Press {
     r#ref: Ref,
     name: String,
     role: Role,
-    /// Where the control stood, what it was called and what the app calls it, so a screen read after the tap can tell
-    /// the control from whatever an app put in its place or under its ref (a recycled row, a list that re-laid out).
-    label: Option<String>,
-    id: Option<String>,
-    bounds: Rect,
     flag: ElementState,
     want: bool,
     dialog_before: bool,
@@ -58,9 +53,6 @@ impl Press {
             r#ref: e.r#ref,
             name,
             role: e.role,
-            label: e.label.clone(),
-            id: e.id.clone(),
-            bounds: e.bounds,
             flag,
             want,
             dialog_before: has_dialog(before),
@@ -76,47 +68,6 @@ impl Press {
         }
         let e = &after.elements[after.index_of(self.r#ref)?];
         Some(e.state.contains(self.flag) == self.want)
-    }
-
-    /// The state a screen read after the tap shows on the control it was aimed at: `Some(state)` only while that
-    /// screen still holds the same control — same role, same name, same place — and `None` when it cannot say: the
-    /// control left the screen, moved, was replaced, or a dialog came up that was not there before and may hold the
-    /// change back. `verdict` asks what the ref holds; this asks whether the ref is still the control, which is what a
-    /// reply needs before it says a state came from this tap.
-    pub(super) fn witnessed(&self, after: &Rendered) -> Option<bool> {
-        if !self.dialog_before && has_dialog(after) {
-            return None;
-        }
-        let e = &after.elements[after.index_of(self.r#ref)?];
-        let same = e.role == self.role
-            && e.bounds == self.bounds
-            && e.label == self.label
-            && e.id == self.id;
-        // A switch or check box that stopped reporting a state of its own has not become `off`: the state still has to
-        // come from the control, or the loss of both traits would read as the state a tap was asked to give it.
-        let reported =
-            self.flag != ElementState::CHECKED || e.state.contains(ElementState::CHECKABLE);
-        (same && reported).then(|| e.state.contains(self.flag) == self.want)
-    }
-
-    /// The state one tap on this control gives it.
-    pub(super) fn wanted(&self) -> bool {
-        self.want
-    }
-
-    /// What a reply calls a state of this control: `on`, `checked`.
-    pub(super) fn state(&self, on: bool) -> &'static str {
-        match (self.role, on) {
-            (Role::Switch, true) => "on",
-            (Role::Switch, false) => "off",
-            (_, true) => "checked",
-            (_, false) => "unchecked",
-        }
-    }
-
-    /// The state a screen was seen to show on the control: `"Wi-Fi" is on`, `"Accept terms" is checked`.
-    pub(super) fn showed(&self) -> String {
-        format!("\"{}\" is {}", self.name, self.state(self.want))
     }
 
     pub(super) fn words(&self) -> String {

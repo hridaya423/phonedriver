@@ -11,7 +11,12 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **An Android session starts sooner** (D1366): the first launch on an Honor X8 went from 1,696 to 1,350 ms and a launch of an app already running from 543 to 454 (medians, 3 and 6 each), against the build before this change.
 - **Connecting to an Android phone is about 290 ms shorter** (D1367): the first launch of a session on an Honor X8 went from 1,312 to 1,024 ms (medians of 5 and 5).
 - **iOS Simulators answer taps and back 1.6 to 2.1 times sooner, launches and scrolls 1.3 times** (D1368 to D1370). Medians against 0.2.1 on an iPhone 17 with iOS 26.5: back 1,049 to 511 ms, a new screen 1,602 to 857, a tap that changes the page in place 342 to 202, a launch 1,581 to 1,212. A sheet or alert no longer holds the reply back; only a touch sent within 0.6 s of it waits.
-- **What a physical iPhone is read through answers sooner too** (D1374). Measured on a Simulator with that reader, not on a phone yet, medians against 0.2.1: back 1,197 to 364 ms, a new screen 1,007 to 662, a scroll down 740 to 290. On a Simulator's own reader back is now 277 ms, where it was 511 after the change above.
+- **A physical iPhone answers 1.6 to 6 times sooner** (D1374, D1377, D1379). On an iPhone 13 Pro Max with iOS 27, medians in ms of three rounds turn about with 0.2.1: a restart 5,400 to 1,072, a launch of an app already running 3,386 to 560, a tap on the same page 1,606 to 493, a tab 1,488 to 519, back 1,829 to 1,056, a scroll 2,114 to 1,171, home 2,277 to 1,312, a new screen 2,553 to 1,625. Two taps in one call, the second on a row that has to be scrolled to, gained least: 5,697 to 5,061.
+- **Typing into a native Android field answers when the field shows the text** (D1381): about 680 to 405 ms on an Honor X8.
+- **Replacing the text of a multi-line field on a Simulator is about 1.3 s shorter** (D1384): 3.5 to 2.2 s.
+- **`back` on an iPhone no longer waits for a notification banner to leave** (D1385): it swipes from the edge below it, 0.7 to 1.0 s where it took 5.6.
+- **The binary is a third smaller** (D1386): 34.2 to 22.1 MB on a Mac.
+- **A drag, a chained tap and a tap that changed nothing each read the screen once less** (D1380).
 - **An app opened while iOS shows a permission prompt answers in 1 to 2 s** (D1376) instead of 12.
 - **Calendar and Wallet open sooner on a Simulator** (D1375) the first time in a session: 5.0 to 2.9 s and 4.7 to 2.5. Messages takes 2.5 s where it took 1.3, and its first reply lists the whole screen, which it did not.
 - **Fewer Simulator screens fall back to XCTest** (D1371, D1372), which takes 2 to 8 s to start and is slower from then on. A web page open in another app, an empty toolbar, a welcome page or a context menu no longer cause it.
@@ -26,6 +31,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
+- **A tap on a row under iOS 27's floating search field opens it** (D1378). It said `tapped` and nothing opened. A row further down the list is found there too; the drags that look for it never moved the list.
+- **An iPhone no longer stalls for a second after a touch** (D1377), or until the next request.
+- **`another app (unknown) is over the screen` is not said of the text cursor's own handle** on Android (D1383).
 - **On a Simulator, the conversations in Messages, the places in Maps and the first card in Wallet are listed** (D1372). They were missing unless some other app had a web page open.
 - **`type` judges its field on the screen it aimed at** (D1321): after the screen changed by itself, a field that had become a web page's was not recognised, and a secret went into it instead of being refused.
 - **A cancelled `assert` that waits for its condition stops** (D1320): it held the device until its timeout, so the next call queued behind it. `wait` and `shell` already stopped (D1223).

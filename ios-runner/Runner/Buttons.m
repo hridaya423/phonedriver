@@ -76,3 +76,23 @@ BOOL PUOpenURL(NSURL *url, NSError **error)
     }
     return opened;
 }
+
+// XCUIApplication's own calls sleep about a second: on an iPhone 13 Pro Max (iOS 27.0.1) `activate` took 1,250 ms to
+// open an app and `terminate` 1,034 to end one, where these had it in front in 100 and gone in 105 (decision D1379).
+void PUOpenApp(NSString *bundleId)
+{
+    Class workspace = NSClassFromString(@"LSApplicationWorkspace");
+    if ([[workspace defaultWorkspace] openApplicationWithBundleID:bundleId]) return;
+    [[[XCUIApplication alloc] initWithBundleIdentifier:bundleId] activate];
+}
+
+BOOL PUEndApp(NSString *bundleId)
+{
+    XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:bundleId];
+    BOOL (^gone)(void) = ^BOOL { return app.state == XCUIApplicationStateNotRunning; };
+    if (gone()) return YES;
+    [XCTRunnerDaemonSession.sharedSession terminateApplicationWithBundleID:bundleId pid:app.processID completion:^{}];
+    if (PUSpinUntil(gone, 1)) return YES;
+    [app terminate];
+    return gone();
+}

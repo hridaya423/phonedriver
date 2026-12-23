@@ -1,6 +1,8 @@
 //! The reply made from the screen's content: the tree is read from the moment the input was sent, and the reply
 //! goes out once it has changed and then held still (decisions D1356, D1368).
 
+use phonedriver_core::raw::{NodeFlags, RawNode};
+
 use super::*;
 
 /// How long a changed screen holds still before it is the reply's, with the windows it had.
@@ -32,6 +34,9 @@ const DRAG_SHOWS: Duration = Duration::from_millis(250);
 const JUST_READ: Duration = Duration::from_millis(150);
 /// A large change this long after the last input, with none of ours to answer for it, is the screen's own.
 const OURS: Duration = Duration::from_secs(1);
+/// The same after a reply, on a device that is asked for its pictures: it is not asked while a call reads the tree, so
+/// the first picture after the call shows what the action did as a change of the screen's own (decision D1377).
+const OURS_AFTER: Duration = Duration::from_millis(800);
 /// How long a screen has shown no change of its own before one that follows an input is taken for its answer.
 const STILL_FOR: Duration = Duration::from_millis(1500);
 
@@ -72,6 +77,9 @@ impl Actor {
             let ours = self
                 .action_began
                 .is_some_and(|began| t < self.now().saturating_sub(began.elapsed()) + OURS);
+            let ours = ours
+                || self.device().is_ok_and(|d| !frames_flow(&*d))
+                    && self.answered.is_some_and(|sent| t < sent + OURS_AFTER);
             !ours && self.now().saturating_sub(t) < STILL_FOR
         })
     }
@@ -81,11 +89,16 @@ impl Actor {
         s: &mut Session,
         before: &RawTree,
         next: Option<&crate::wire::Next>,
+        verify: Option<&Verify>,
         cfg: Config,
         started: Duration,
     ) -> Option<(State, Probe)> {
         let device = self.device().ok()?;
-        let first = cfg.expect_change.unwrap_or_default();
+        // A `type` gives its settle 150 ms for the first change, and one read of an iPhone takes 100.
+        let first = match verify {
+            Some(_) => CONTENT_HELD,
+            None => cfg.expect_change.unwrap_or_default(),
+        };
         let mut held = self.launched_on.take();
         let launched = held.is_some();
         let from = self.now();
@@ -122,7 +135,7 @@ impl Actor {
             let bounced = dragged && same && changed.is_some();
             if same && !bounced {
                 // Pixels that changed and went quiet, or no change at all, are the settle's to judge.
-                if spent >= first || self.drew_and_went_quiet(cfg) {
+                if spent >= first || verify.is_none() && self.drew_and_went_quiet(cfg) {
                     return None;
                 }
                 held = None;
@@ -153,13 +166,16 @@ impl Actor {
                     let to_next = next.is_some_and(|next| {
                         self.place(s, next, &tree).is_some_and(|(_, holds)| holds)
                     });
-                    if next.is_some() && !to_next && at.saturating_sub(*since) >= CONTENT_HELD {
+                    // Typed text is answered for once its field shows it (decision D1381).
+                    let typed = verify.is_none_or(|v| v.check(&now, false) == Verdict::Landed);
+                    let short = next.is_some() && !to_next || !typed;
+                    if short && at.saturating_sub(*since) >= CONTENT_HELD {
                         return None;
                     }
                     if next.is_none() && shows && arrived && bare(&now) {
                         return None;
                     }
-                    if bounced || shows && (to_next || next.is_none()) {
+                    if typed && (bounced || shows && (to_next || next.is_none())) {
                         let st = State::Done {
                             settled: true,
                             changed: true,
@@ -173,7 +189,7 @@ impl Actor {
                             heard,
                             stable: true,
                         };
-                        self.replied_early = Some(self.now());
+                        self.replied_early = (!ios && (moving || arrived)).then(|| self.now());
                         return Some((st, probe));
                     }
                 }
@@ -195,10 +211,14 @@ impl Actor {
         let before = self.before_the_input(s, true).await;
         let started = self.begin_action();
         self.watching(device.scroll(drag)).await?;
-        let (st, at_the_end) = self.after_the_drag(before.as_ref(), cfg, started).await;
+        let (st, at_the_end, read) = self.after_the_drag(before.as_ref(), cfg, started).await;
+        let now = match read {
+            Some((tree, heard)) => self.aimable(s, tree, heard).await?,
+            None => self.fresh(s).await?,
+        };
         Ok(Scrolled {
             st,
-            now: self.fresh(s).await?,
+            now,
             at_the_end,
         })
     }
@@ -211,14 +231,14 @@ impl Actor {
         before: Option<&RawTree>,
         cfg: Config,
         started: Duration,
-    ) -> (State, bool) {
+    ) -> (State, bool, Option<(RawTree, u64)>) {
         if let (Some(before), Ok(device)) = (before, self.device()) {
             let from = self.now();
             let mut held: Option<(RawTree, Duration)> = None;
             let mut moved = false;
             let ios = !device.info().id.starts_with("android:");
             loop {
-                let at = self.now();
+                let (at, heard) = (self.now(), self.windows_heard);
                 let spent = at.saturating_sub(from);
                 let Ok(tree) = self.watching(device.tree()).await else {
                     break;
@@ -241,7 +261,8 @@ impl Actor {
                             still_changing: None,
                             elapsed: self.now().saturating_sub(started),
                         };
-                        return (st, same);
+                        let read = (!super::observe::keyboard_up(&tree)).then_some((tree, heard));
+                        return (st, same, read);
                     }
                     Some(_) => {}
                     None => held = Some((tree, at)),
@@ -249,7 +270,7 @@ impl Actor {
                 self.watching(tokio::time::sleep(PAUSE)).await;
             }
         }
-        (self.settle(cfg, started).await, false)
+        (self.settle(cfg, started).await, false, None)
     }
 
     fn drew_and_went_quiet(&self, cfg: Config) -> bool {
@@ -272,19 +293,39 @@ const BAR_STRETCH: f32 = 12.0;
 const EASES: f32 = 4.0;
 
 /// The same content in the same places, or within what the end of an iOS ease still moves it; a toolbar that iOS 26 is
-/// stretching into its shape, and what has no name, such as the glass behind it, may be further off.
-fn at_rest_or_nearly(a: &RawTree, b: &RawTree) -> bool {
-    let mut bar = vec![false; a.nodes.len()];
-    for (i, n) in a.nodes.iter().enumerate() {
-        bar[i] = n.class.ends_with("Toolbar") || n.parent.is_some_and(|p| bar[p]);
-    }
-    let bottom = bottom_of(a);
-    a.agrees_within(b, |i| {
-        match bar[i] || a.nodes[i].label.is_none() || a.nodes[i].bounds.y >= bottom - BAR_ZONE {
-            true => BAR_STRETCH,
-            false => EASES,
+/// stretching into its shape may be further off. Views that say nothing and do nothing are left out, as a reply leaves
+/// them out: a page of Settings that stood still from its first read went on dropping and moving them for 0.7 s
+/// (iPhone 13 Pro Max, iOS 27.0.1, decision D1377).
+pub(super) fn at_rest_or_nearly(a: &RawTree, b: &RawTree) -> bool {
+    fn told(tree: &RawTree) -> Vec<(&RawNode, f32)> {
+        let bottom = bottom_of(tree);
+        let mut bar = vec![false; tree.nodes.len()];
+        let mut told = Vec::new();
+        for (i, n) in tree.nodes.iter().enumerate() {
+            let is_bar = n.class.ends_with("Toolbar");
+            bar[i] = is_bar || n.parent.is_some_and(|p| bar[p]);
+            let says = n.label.is_some() || n.value.is_some() || n.hint.is_some();
+            if is_bar || !says && n.actions.is_empty() && !n.flags.contains(NodeFlags::FOCUSED) {
+                continue;
+            }
+            let by = match bar[i] || n.label.is_none() || n.bounds.y >= bottom - BAR_ZONE {
+                true => BAR_STRETCH,
+                false => EASES,
+            };
+            told.push((n, by));
         }
-    })
+        told
+    }
+    let (a, b) = (told(a), told(b));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|((a, by), (b, _))| {
+            let near = |a: f32, b: f32| (a - b).abs() <= *by;
+            near(a.bounds.x, b.bounds.x)
+                && near(a.bounds.y, b.bounds.y)
+                && near(a.bounds.w, b.bounds.w)
+                && near(a.bounds.h, b.bounds.h)
+                && a.says_the_same(b)
+        })
 }
 
 /// How far up from the bottom of the screen iOS 26 floats a page's toolbar.

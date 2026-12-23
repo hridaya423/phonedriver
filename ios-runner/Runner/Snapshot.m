@@ -187,40 +187,6 @@ static XCUIApplication *PUApplication(int pid, NSError **error)
     return app;
 }
 
-static NSDictionary *PUPublicNode(NSInteger parent, NSString *cls, XCUIElement *e, BOOL tappable)
-{
-    CGRect f = e.frame;
-    NSMutableDictionary *n = [NSMutableDictionary dictionaryWithCapacity:6];
-    n[@"p"] = @(parent);
-    n[@"cls"] = cls;
-    n[@"b"] = @[PUPoint(CGRectGetMinX(f)), PUPoint(CGRectGetMinY(f)), PUPoint(CGRectGetMaxX(f)), PUPoint(CGRectGetMaxY(f))];
-    NSString *label = PUString(e.label);
-    if (label) n[@"text"] = label;
-    n[@"f"] = @"vVe";
-    if (tappable) n[@"a"] = @[@"tap"];
-    return n;
-}
-
-// A permission prompt belongs to SpringBoard, not to the app under it, so the app's snapshot never holds it.
-static NSArray *PUSpringboardAlerts(void)
-{
-    static XCUIApplication *springboard;
-    if (!springboard) springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
-    NSMutableArray *out = [NSMutableArray array];
-    for (XCUIElement *alert in springboard.alerts.allElementsBoundByIndex) {
-        NSMutableArray *nodes = [NSMutableArray array];
-        [nodes addObject:PUPublicNode(-1, @"XCUIElementTypeAlert", alert, NO)];
-        for (XCUIElement *text in alert.staticTexts.allElementsBoundByIndex) {
-            [nodes addObject:PUPublicNode(0, @"XCUIElementTypeStaticText", text, NO)];
-        }
-        for (XCUIElement *button in alert.buttons.allElementsBoundByIndex) {
-            [nodes addObject:PUPublicNode(0, @"XCUIElementTypeButton", button, YES)];
-        }
-        [out addObject:nodes];
-    }
-    return out;
-}
-
 // The status bar is SpringBoard's too. Its frame changes only with the orientation, which the app's width tells, so
 // it is asked for once for each width.
 static CGFloat PUStatusBarBottom(CGFloat width)
@@ -246,15 +212,96 @@ XCUIApplication *PULastApplication(void)
     return PULast;
 }
 
-static id<XCElementSnapshot> PURead(id<XCAccessibilityElement> element, NSInteger maxDepth, NSError **error)
+static id<XCElementSnapshot> PUReadOnly(NSArray<NSString *> *attributes, id<XCAccessibilityElement> element, NSInteger maxDepth, NSError **error)
 {
     NSMutableDictionary *params = [PUClient().defaultParameters mutableCopy];
     params[@"maxDepth"] = @(maxDepth);
-    id result = [PUClient() requestSnapshotForElement:element attributes:PUAttributes() parameters:params error:error];
+    id result = [PUClient() requestSnapshotForElement:element attributes:attributes parameters:params error:error];
     if (!result) return nil;
     id<XCElementSnapshot> root = [result valueForKey:@"_rootElementSnapshot"];
     if (!root && error) *error = PUError(PURunnerErrorFailed, @"snapshot has no root element");
     return root;
+}
+
+static id<XCElementSnapshot> PURead(id<XCAccessibilityElement> element, NSInteger maxDepth, NSError **error)
+{
+    return PUReadOnly(PUAttributes(), element, maxDepth, error);
+}
+
+// A permission prompt belongs to SpringBoard, not to the app under it, so the app's snapshot never holds it. It is the
+// fourth level of SpringBoard's tree (iOS 26.5 and 27.0), and a look at the types of the top levels took 17 ms on an
+// iPhone 13 Pro Max where XCUIElement's query for alerts took 57 (decision D1377).
+static const NSInteger PUAlertDepth = 5;
+
+static id<XCElementSnapshot> PUSpringboardTop(NSArray<NSString *> *attributes, NSInteger depth)
+{
+    static id<XCAccessibilityElement> element;
+    id<XCElementSnapshot> top = element ? PUReadOnly(attributes, element, depth, nil) : nil;
+    if (top) return top;
+    // The first look, or SpringBoard has started again as another process.
+    XCUIApplication *springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
+    (void)springboard.state;
+    Class<XCAccessibilityElement> elements = NSClassFromString(@"XCAccessibilityElement");
+    element = [elements elementWithProcessIdentifier:[[springboard valueForKey:@"processID"] intValue]];
+    return PUReadOnly(attributes, element, depth, nil);
+}
+
+static void PUCollect(id<XCElementSnapshot> s, XCUIElementType type, NSMutableArray *found)
+{
+    if (s.elementType == type) [found addObject:s];
+    for (id<XCElementSnapshot> child in s.children) PUCollect(child, type, found);
+}
+
+static NSDictionary *PUPromptNode(NSInteger parent, id<XCElementSnapshot> s)
+{
+    CGRect f = s.frame;
+    NSMutableDictionary *n = [NSMutableDictionary dictionaryWithCapacity:6];
+    n[@"p"] = @(parent);
+    n[@"cls"] = PUTypeName(s.elementType);
+    n[@"b"] = @[PUPoint(CGRectGetMinX(f)), PUPoint(CGRectGetMinY(f)), PUPoint(CGRectGetMaxX(f)), PUPoint(CGRectGetMaxY(f))];
+    NSString *label = PUString(s.label);
+    if (label) n[@"text"] = label;
+    n[@"f"] = @"vVe";
+    if (s.elementType == XCUIElementTypeButton) n[@"a"] = @[@"tap"];
+    return n;
+}
+
+static NSArray *PUSpringboardAlerts(NSInteger maxDepth)
+{
+    NSMutableArray *up = [NSMutableArray array], *out = [NSMutableArray array];
+    PUCollect(PUSpringboardTop(@[@"XC_kAXXCAttributeElementType"], PUAlertDepth), XCUIElementTypeAlert, up);
+    for (id<XCElementSnapshot> seen in up) {
+        id<XCElementSnapshot> alert = PURead(seen.accessibilityElement, maxDepth, nil);
+        if (!alert) continue;
+        NSMutableArray *nodes = [NSMutableArray arrayWithObject:PUPromptNode(-1, alert)];
+        for (NSNumber *type in @[@(XCUIElementTypeStaticText), @(XCUIElementTypeButton)]) {
+            NSMutableArray *parts = [NSMutableArray array];
+            PUCollect(alert, type.unsignedIntegerValue, parts);
+            for (id<XCElementSnapshot> part in parts) [nodes addObject:PUPromptNode(0, part)];
+        }
+        [out addObject:nodes];
+    }
+    return out;
+}
+
+// A banner's card is the sixth level of SpringBoard's tree on iOS 27.0.1.
+static const NSInteger PUBannerDepth = 12;
+
+static BOOL PUBannerIn(id<XCElementSnapshot> s, CGPoint p)
+{
+    // Its element type is BannerNotification on iOS 26.5, so the type is left open.
+    if ([s.identifier isEqualToString:@"NotificationShortLookView"]) return CGRectContainsPoint(s.frame, p);
+    for (id<XCElementSnapshot> child in s.children) {
+        if (PUBannerIn(child, p)) return YES;
+    }
+    return NO;
+}
+
+BOOL PUBannerCovers(CGPoint p)
+{
+    NSArray *attributes = @[@"XC_kAXXCAttributeElementType", @"XC_kAXXCAttributeIdentifier", @"XC_kAXXCAttributeFrame"];
+    id<XCElementSnapshot> top = PUSpringboardTop(attributes, PUBannerDepth);
+    return top && PUBannerIn(top, p);
 }
 
 // The element of each node of the last snapshot, in its order.
@@ -307,6 +354,17 @@ NSDictionary *PUShown(NSArray *nodes, NSError **error)
     return @{@"shown": shown};
 }
 
+NSDictionary *PUFront(NSError **error)
+{
+    id<XCAccessibilityElement> element = PUActiveElement(error);
+    if (!element) return nil;
+    int pid = element.processIdentifier;
+    XCUIApplication *app = PUApplication(pid, error);
+    if (!app) return nil;
+    PULast = app;
+    return @{@"app": @{@"bundle_id": app.bundleID ?: @"", @"pid": @(pid)}};
+}
+
 NSDictionary *PUSnapshot(NSInteger maxDepth, NSError **error)
 {
     id<XCAccessibilityElement> element = PUActiveElement(error);
@@ -328,7 +386,7 @@ NSDictionary *PUSnapshot(NSInteger maxDepth, NSError **error)
     }
     NSMutableDictionary *reply = [@{@"app": @{@"bundle_id": app.bundleID ?: @"", @"pid": @(pid)}, @"nodes": nodes} mutableCopy];
     if (walk.cut) reply[@"cut"] = @YES;
-    NSArray *alerts = PUSpringboardAlerts();
+    NSArray *alerts = PUSpringboardAlerts(maxDepth);
     if (alerts.count) reply[@"alerts"] = alerts;
     CGFloat bar = PUStatusBarBottom(root.frame.size.width);
     if (bar > 0) reply[@"bar"] = @(bar);

@@ -181,7 +181,19 @@ pub fn over_front(tree: &RawTree, screen: Size) -> Option<Cover> {
         return None;
     }
     let front = front_window(tree, screen)?;
-    over(tree, screen, front.id, |w| !is_taskbar(tree, w, screen)).map(|w| cover(tree, w))
+    over(tree, screen, front.id, |w| {
+        !is_taskbar(tree, w, screen) && !is_caret_handle(tree, w)
+    })
+    .map(|w| cover(tree, w))
+}
+
+/// The handle Android puts under a caret is a window of the app's own that names no app and holds nothing: 40 points
+/// square on an Honor X8, listed while the caret moves (decision D777).
+fn is_caret_handle(tree: &RawTree, w: &RawWindow) -> bool {
+    w.package.is_none()
+        && w.kind == "application"
+        && w.bounds.w.max(w.bounds.h) <= 48.0
+        && !tree.nodes.iter().any(|n| n.window == w.id)
 }
 
 /// Takes the taskbar's elements out of a tree read from a display other than the phone's own, as a phone's own
@@ -394,6 +406,20 @@ mod tests {
             covering(&pill(), PHONE, &here(100.0, 300.0), None, &[]),
             None
         );
+    }
+
+    #[test]
+    fn the_handle_under_a_caret_is_not_another_app_over_the_screen() {
+        let window = |b| {
+            over_app(
+                &format!(
+                    r#"{{"id":9,"type":"application","package":null,"layer":2,"bounds":{b}}},"#
+                ),
+                "",
+            )
+        };
+        assert_eq!(over_front(&window("[28,115,68,155]"), PHONE), None);
+        assert!(over_front(&window("[28,115,328,455]"), PHONE).is_some());
     }
 
     #[test]

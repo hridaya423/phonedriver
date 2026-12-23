@@ -15,8 +15,6 @@ mod app_scope;
 mod assert;
 #[path = "camera.rs"]
 mod camera;
-#[path = "checked_tap.rs"]
-mod checked_tap;
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "cli.rs"]

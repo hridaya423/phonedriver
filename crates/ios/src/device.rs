@@ -56,6 +56,8 @@ const POLL_SCALE: f32 = 0.25;
 /// After an input or a visible change, settle polls back to back for this long; after that, at `IDLE_POLL`.
 const ACTIVE_WINDOW: Duration = Duration::from_secs(3);
 const IDLE_POLL: Duration = Duration::from_millis(500);
+/// How long after a tree read the settle polls leave the runner to the next one.
+const READS_LEAD: Duration = Duration::from_millis(250);
 const RECORDER_START: Duration = Duration::from_secs(10);
 const RECORDER_FINISH: Duration = Duration::from_secs(30);
 /// For this long after the host last used the device, the poller keeps its screen awake (decision D56). It is the
@@ -63,6 +65,8 @@ const RECORDER_FINISH: Duration = Duration::from_secs(30);
 const KEEP_AWAKE: Duration = Duration::from_secs(600);
 /// Auto-Lock's shortest setting is 30 s; a nudge every 10 s held an iPhone 13 Pro Max awake at that setting.
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
+/// A nudge holds the runner for 230 ms on that iPhone, so it waits for a moment without a call (decision D1377).
+const NUDGE_QUIET: Duration = Duration::from_millis(400);
 /// The nudge is a Shift key event, and an iPhone that gets one hides its on-screen keyboard for about 1.2 s and shows
 /// it again: with a field focused that happened every 10 s, in the middle of a tap or a read (the Testbed's keyboard
 /// events, 5% of the taps that followed a `type`). With the keyboard up it is sent only after this long without a call.
@@ -99,7 +103,8 @@ fn nudge_is_due(
     let (quiet, every) = if keyboard {
         (since_use >= KEYBOARD_QUIET, KEYBOARD_NUDGE_EVERY)
     } else {
-        (true, NUDGE_EVERY)
+        let between_calls = since_use >= NUDGE_QUIET || since_nudge >= KEYBOARD_NUDGE_EVERY;
+        (between_calls, NUDGE_EVERY)
     };
     !simulator && !locked && quiet && since_use < KEEP_AWAKE && since_nudge >= every
 }
@@ -422,7 +427,7 @@ impl Lazy {
 /// What a Simulator's tree reads go through while simio serves them: until the runner is needed, then the runner for
 /// the rest of the session, so that the elements of one screen are never listed from two sources.
 struct Reads {
-    /// The last read, when it began and how many inputs had started by then; `None` for one an input ran beside.
+    /// The last read, when it ended and how many inputs had started by then; `None` for one an input ran beside.
     last: Mutex<Option<(Instant, usize, RawTree)>>,
     simio: AtomicBool,
     /// Whether simio also presses the home and lock buttons and takes screenshots: true from the start of a Simulator
@@ -473,6 +478,7 @@ async fn release_if_due(io: &mut SimIo, due: &AtomicBool) {
 /// The characters `t` types, for text that is typed rather than set.
 fn typed_chars(t: &TextInput) -> Option<usize> {
     match t {
+        TextInput::Keystrokes(text) if text.bytes().all(|b| b == 8) => Some(0),
         TextInput::Paste(text) | TextInput::PasteSecret(text) | TextInput::Keystrokes(text) => {
             Some(text.chars().count())
         }
@@ -664,6 +670,10 @@ struct Activity {
     last: Mutex<Instant>,
     /// When the host last asked the device for something; screen changes do not count.
     used: Mutex<Instant>,
+    /// How many tree reads the runner has now.
+    reads: AtomicUsize,
+    /// When the last tree read ended.
+    read: Mutex<Instant>,
     kick: Notify,
     inputs: AtomicUsize,
     /// How many inputs have started.
@@ -717,6 +727,23 @@ impl Drop for Busy {
     }
 }
 
+/// Held while the runner reads a tree.
+struct Reading<'a>(&'a Activity);
+
+impl<'a> Reading<'a> {
+    fn new(a: &'a Activity) -> Self {
+        a.reads.fetch_add(1, Ordering::SeqCst);
+        Reading(a)
+    }
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        *self.0.read.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        self.0.reads.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Activity {
     fn busy(&self) -> bool {
         self.inputs.load(Ordering::SeqCst) > 0
@@ -731,6 +758,19 @@ impl Activity {
 
     fn used(&self) {
         *self.used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// Whether trees are being read one after the other, as a reply from the content does. XCTest runs a request that
+    /// arrives during a read inside that read, which then waits for it: settle polls, 200 ms each on an iPhone 13 Pro
+    /// Max, held a read of 120 ms for 1.2 s (decision D1377).
+    fn reading(&self) -> bool {
+        self.reads.load(Ordering::SeqCst) > 0
+            || self
+                .read
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .elapsed()
+                < READS_LEAD
     }
 
     fn touch(&self) {
@@ -966,6 +1006,8 @@ impl IosDevice {
         let activity = Arc::new(Activity {
             last: Mutex::new(Instant::now()),
             used: Mutex::new(Instant::now()),
+            reads: AtomicUsize::new(0),
+            read: Mutex::new(Instant::now()),
             kick: Notify::new(),
             inputs: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
@@ -1401,7 +1443,9 @@ impl IosDevice {
 
     /// One finger on an upright screen goes through simio, once no banner covers where it starts; the rest goes to
     /// the runner, whose held points already go back and forth (`map::for_xctest`).
-    async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
+    /// With `under_banner` the runner plays that instead of waiting for a notification banner over where `g` starts,
+    /// and the answer is `false`.
+    async fn play(&self, g: Gesture, rest: bool, under_banner: Option<&Gesture>) -> Result<bool> {
         if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
             && self.reads.hid
             && map::hid_reaches(path, self.screen())
@@ -1418,22 +1462,24 @@ impl IosDevice {
             let path = brisk.as_ref().map_or(path, |g| &g.fingers[0]);
             return match simio.lock().await.touch(path, rest).await {
                 Err(e) => Err(self.gone_if_shut_down(e).await),
-                ok => ok,
+                Ok(()) => Ok(true),
             };
         }
         self.over_the_page_settles().await;
-        let request = match rest {
+        let mut request = match rest {
             true => map::scroll_request(gesture::brisk(g, BRISK_REST_MS)),
             false => map::gesture_request(&g),
         };
-        self.input(Op::Gesture, request).await?;
-        Ok(())
+        if let Some(other) = under_banner {
+            request["under_banner"] = map::gesture_request(other)["pointers"].take();
+        }
+        Ok(self.input(Op::Gesture, request).await?["instead"] != true)
     }
 
     /// The tree of the app in front as the runner's snapshot wire. While simio serves reads (decision D156) it is
     /// the accessibility translator's tree, unless this screen shows a gap of it: then the runner takes over for the
     /// rest of the session, since a screen listed from two sources would change its elements between two reads.
-    async fn snapshot(&self, max_depth: u32) -> Result<Value> {
+    async fn snapshot(&self) -> Result<Value> {
         self.activity.used();
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
@@ -1453,22 +1499,29 @@ impl IosDevice {
         if matches!(self.host, Host::Simulator) {
             keep_automation(&self.udid, true).await;
         }
-        let launched_ago = self
-            .launched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .map(|at| at.elapsed());
-        let mut reply = read_when_the_app_registers(
-            read_wait(launched_ago),
-            || self.request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth})),
-            || self.an_app_started_just_now(),
-        )
-        .await?;
+        let _reading = Reading::new(&self.activity);
+        let mut reply = self
+            .read(json!({"op": "snapshot", "max_depth": SNAPSHOT_DEPTH}))
+            .await?;
         self.leave_out_covered(&mut reply).await;
         self.activity
             .keyboard
             .store(lists_a_keyboard(&reply), Ordering::Relaxed);
         Ok(reply)
+    }
+
+    async fn read(&self, request: Value) -> Result<Value> {
+        let launched_ago = self
+            .launched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|at| at.elapsed());
+        read_when_the_app_registers(
+            read_wait(launched_ago),
+            || self.request(Op::Tree, request.clone()),
+            || self.an_app_started_just_now(),
+        )
+        .await
     }
 
     /// Asks the runner about the rows of a list that text lies over (decision D964). A runner that cannot say leaves
@@ -1952,13 +2005,15 @@ async fn poll(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .elapsed();
-        if nudge_is_due(
-            simulator,
-            since_use,
-            nudged.elapsed(),
-            activity.locked.load(Ordering::Relaxed),
-            activity.keyboard.load(Ordering::Relaxed),
-        ) {
+        if !activity.reading()
+            && nudge_is_due(
+                simulator,
+                since_use,
+                nudged.elapsed(),
+                activity.locked.load(Ordering::Relaxed),
+                activity.keyboard.load(Ordering::Relaxed),
+            )
+        {
             nudged = Instant::now();
             if let Some(runner) = runner.peek() {
                 let _ = runner.client.request(Op::Key, json!({"op": "awake"})).await;
@@ -1978,6 +2033,10 @@ async fn poll(
             tokio::time::sleep(IDLE_POLL).await;
             continue;
         };
+        if activity.reading() {
+            tokio::time::sleep(READS_LEAD / 5).await;
+            continue;
+        }
         let Some(before) = activity.between_inputs() else {
             continue;
         };
@@ -2092,14 +2151,14 @@ impl DeviceCore for IosDevice {
 #[async_trait]
 impl DeviceScreen for IosDevice {
     async fn tree(&self) -> Result<RawTree> {
-        let (began, inputs) = (Instant::now(), self.activity.between_inputs());
-        let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
+        let inputs = self.activity.between_inputs();
+        let reply = self.snapshot().await?;
         let screen = self.follow_orientation(&reply);
         let tree = map::raw_tree(reply, screen)?;
         self.note_over_the_page(&tree);
         self.learn_status_bar(screen, tree.status_bar);
         *self.reads.last.lock().unwrap_or_else(|e| e.into_inner()) =
-            inputs.map(|inputs| (began, inputs, tree.clone()));
+            inputs.map(|inputs| (Instant::now(), inputs, tree.clone()));
         Ok(tree)
     }
     fn current_screen(&self) -> Option<Size> {
@@ -2289,7 +2348,7 @@ impl DeviceScreen for IosDevice {
         Ok(serde_json::from_value(reply).ok())
     }
     async fn capture_tree(&self) -> Result<Option<String>> {
-        let mut reply = self.snapshot(SNAPSHOT_DEPTH).await?;
+        let mut reply = self.snapshot().await?;
         if let Some(map) = reply.as_object_mut() {
             map.remove("id");
             map.remove("ok");
@@ -2336,10 +2395,10 @@ impl DeviceInput for IosDevice {
         self.tap.lock().await.take().map_or(Ok(()), Err)
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        self.play(g, false).await
+        self.play(g, false, None).await.map(drop)
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
-        self.play(g, true).await
+        self.play(g, true, None).await.map(drop)
     }
     async fn key(&self, k: Key) -> Result<()> {
         if let Some(simio) = self.keyboard() {
@@ -2407,7 +2466,7 @@ impl DeviceInput for IosDevice {
     }
     async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
         let _busy = Busy::new(&self.activity);
-        let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
+        let reply = self.snapshot().await?;
         match map::hide_keyboard_plan(&reply, self.screen()) {
             Some(plan) => {
                 let (g, how) = plan.gesture();
@@ -2443,8 +2502,11 @@ impl DeviceInput for IosDevice {
         };
         match (map::back_button(&tree), map::page_back(&tree)) {
             (Some(at), _) => {
-                self.gesture(press(at)).await?;
-                Ok(Some("nav-button"))
+                let edge = map::back_swipe(self.screen());
+                match self.play(press(at), false, Some(&edge)).await? {
+                    true => Ok(Some("nav-button")),
+                    false => Ok(Some("edge-swipe")),
+                }
             }
             (None, Some(at)) => {
                 self.gesture(press(at)).await?;
@@ -2810,7 +2872,8 @@ impl DeviceApps for IosDevice {
                 .as_str()
                 .map(|b| AppId(b.to_string())));
         }
-        let reply = self.snapshot(0).await?;
+        self.activity.used();
+        let reply = self.read(json!({"op": "front"})).await?;
         Ok(reply["app"]["bundle_id"]
             .as_str()
             .map(|b| AppId(b.to_string())))
@@ -3942,11 +4005,18 @@ done
         device.text_runs_for(None);
         assert_eq!(ops(), ["keys-hold", "keys-hold", "keys"]);
 
+        device.text_runs_for(Some(&text(4)));
+        let erase = TextInput::Keystrokes("\u{8}".repeat(9));
+        device.text(erase).await.unwrap();
+        device.text(text(4)).await.unwrap();
+        device.text_runs_for(None);
+        assert_eq!(ops()[3..], ["keys-hold", "keys"]);
+
         device.text_runs_for(Some(&text(40)));
         device.text(text(16)).await.unwrap();
         device.text_runs_for(None);
         device.text(text(2)).await.unwrap();
-        assert_eq!(ops()[3..], ["keys-hold", "release", "keys"]);
+        assert_eq!(ops()[5..], ["keys-hold", "release", "keys"]);
 
         for dir in std::fs::read_dir(home.path().join("simio")).unwrap() {
             std::fs::write(dir.unwrap().path().join("fail-hold"), "").unwrap();
@@ -3954,7 +4024,7 @@ done
         device.text_runs_for(Some(&text(40)));
         assert!(device.text(text(16)).await.is_err());
         device.text_runs_for(None);
-        assert_eq!(ops()[6..], ["keys-hold", "release"]);
+        assert_eq!(ops()[8..], ["keys-hold", "release"]);
     }
 
     /// The helper takes 3 s to say a Simulator names no app in front, and one shutting down names none (D844).
@@ -4344,8 +4414,7 @@ done
             assert_eq!(
                 asked(&mut received),
                 [
-                    "gesture", "landed", "snapshot", "snapshot", "gesture", "landed", "gesture",
-                    "landed"
+                    "gesture", "landed", "front", "front", "gesture", "landed", "gesture", "landed"
                 ]
             );
         }
@@ -4364,7 +4433,7 @@ done
             assert!(!e.contains("nothing was sent"), "{e}");
             assert_eq!(
                 asked(&mut received),
-                ["gesture", "landed", "snapshot", "gesture", "landed"]
+                ["gesture", "landed", "front", "gesture", "landed"]
             );
             phone.gesture(tap()).await.unwrap();
             let _ = phone.landed().await;

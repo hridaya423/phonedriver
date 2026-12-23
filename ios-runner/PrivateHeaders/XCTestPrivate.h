@@ -39,6 +39,13 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XCTRunnerDaemonSession : NSObject
 + (instancetype)sharedSession;
 @property (readonly) id<XCTMessagingChannel_RunnerToDaemon> daemonProxy;
+// The completion takes arguments this declaration leaves out.
+- (void)terminateApplicationWithBundleID:(NSString *)bundleID pid:(int)pid completion:(void (^)(void))completion;
+@end
+
+@interface LSApplicationWorkspace : NSObject
++ (instancetype)defaultWorkspace;
+- (BOOL)openApplicationWithBundleID:(NSString *)bundleID;
 @end
 
 @protocol XCUIApplicationProcessTracker <NSObject>
@@ -46,6 +53,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @protocol XCAccessibilityElement <NSObject>
++ (id<XCAccessibilityElement>)elementWithProcessIdentifier:(int)pid;
 @property (readonly) int processIdentifier;
 @end
 
@@ -68,6 +76,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XCUIApplication (PhonedriverPrivate)
 @property (readonly) NSString *bundleID;
 @property (readonly) long long interfaceOrientation;
+@property (readonly) int processID;
 @end
 
 @protocol XCElementSnapshot <XCUIElementAttributes>

@@ -3191,9 +3191,16 @@ async fn a_tile_under_a_pages_fixed_bar_is_tapped_where_it_shows_or_scrolled_cle
         "{}",
         e.data["hint"]
     );
-    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    assert!(
+        fake.calls()
+            .iter()
+            .all(|c| matches!(c, Call::Gesture(g) if g.fingers[0].len() > 2)),
+        "the page is dragged, and a tile that stays under the bar is not touched: {:?}",
+        fake.calls()
+    );
     ok(&d, "default", "act", tap_text("Profile")).await;
-    assert_eq!(fake.calls().len(), 1, "the bar's own links are tappable");
+    let y = tapped_y(fake.calls().last().unwrap());
+    assert!(y > 2210.0 / 2.625, "the bar's own links are tappable: {y}");
 }
 
 fn tap_text(text: &str) -> Value {
@@ -4774,6 +4781,71 @@ async fn a_field_under_the_keyboards_bar_is_reached_once_the_keyboard_is_hidden(
         assert_eq!(starts.len(), 1, "{:?}", fake.calls());
         assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
     }
+}
+
+/// iOS 27's Settings: the toolbar is as large as the screen, and its search field floats over the foot of the list.
+fn a_list_under_floating_search(row: u32) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,0,360,800],"f":"vVeS","a":["scroll_down"]}},
+        {{"p":1,"w":1,"cls":"android.widget.Button","text":"General","b":[16,{row},344,{}],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"androidx.appcompat.widget.Toolbar","desc":"Toolbar","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":3,"w":1,"cls":"android.widget.EditText","desc":"Search","b":[28,734,332,762],"f":"vVeE","a":["tap","set_text"]}}]}}"#,
+        row + 56
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// On an iPhone 13 Pro Max a tap on Settings' General did nothing: the row was under the glass around the search field,
+/// where the tap found a strip that looked free (decision D1378).
+#[tokio::test(start_paused = true)]
+async fn a_row_under_a_floating_search_field_is_moved_clear_and_tapped_where_it_went() {
+    for (row, drags, tapped) in [(718, 1, 628.0), (600, 0, 628.0)] {
+        let (source, fake) = FakeSource::with(vec![a_list_under_floating_search(row)]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(|g| {
+            (g.fingers[0].len() > 2).then(|| vec![a_list_under_floating_search(600)])
+        });
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "General"}}}),
+        )
+        .await;
+        let starts = starts(&fake);
+        assert_eq!(starts.len(), drags + 1, "{r} {:?}", fake.calls());
+        assert_eq!(starts[drags].y, tapped, "{:?}", fake.calls());
+    }
+}
+
+/// The drags that look for a row further down started under the same glass on that phone, so the list never moved and
+/// the tap said that nothing matches.
+#[tokio::test(start_paused = true)]
+async fn a_row_further_down_a_list_under_a_floating_search_field_is_found() {
+    let mut without = a_list_under_floating_search(600);
+    for n in &mut without.nodes {
+        if n.label.as_deref() == Some("General") {
+            n.label = Some("Bluetooth".into());
+        }
+    }
+    let (source, fake) = FakeSource::with(vec![without]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(|g| {
+        let drag = &g.fingers[0];
+        (drag.len() > 2 && drag[0].at.y < 712.0).then(|| vec![a_list_under_floating_search(600)])
+    });
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "General"}}}),
+    )
+    .await;
+    assert_eq!(starts(&fake).last().unwrap().y, 628.0, "{:?}", fake.calls());
 }
 
 /// The SDKs hand a script the two streams apart; `output` keeps them merged for a reader, and a reply that was not

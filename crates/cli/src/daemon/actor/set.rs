@@ -15,13 +15,6 @@ const SLIDE_MAX: f32 = 200.0;
 
 const LEFT_SHOWN: usize = 5;
 
-/// Whether a `set` of more than one field may prove each native control's new state from its own fresh reads, instead
-/// of settling after every tap and then reading the state back: an experiment, off unless the environment asks for it
-/// with `PHONEDRIVER_SET_EARLY_TOGGLES=1`. Off, every reply is the one `set` gave before it existed.
-fn proving_toggles() -> bool {
-    std::env::var("PHONEDRIVER_SET_EARLY_TOGGLES").is_ok_and(|asked| asked != "0")
-}
-
 pub fn refusal(fields: &[SetField], persona: Option<&str>) -> Option<String> {
     if let Some(name) = persona.filter(|name| personas::get(name).is_none()) {
         return Some(unknown_persona(name));
@@ -365,11 +358,7 @@ impl Actor {
         let mut set_refs = Vec::new();
         let mut stopped = None;
         let mut orders = Standing::of(&p, false, None)?;
-        // A tap whose effect a field reads for itself is sent without a settle, and the screen and settle the reply
-        // is made from are read once at the end, where that tap began: a `set` of several fields pays for one settle
-        // and not one each.
         let settled_before = self.unobserved;
-        let prove = fields.len() > 1 && proving_toggles();
         let mut first = 0;
         if let Some(written) =
             Box::pin(self.fill_run(s, &p, &fields, &called, &orders, &mut seen)).await?
@@ -381,9 +370,7 @@ impl Actor {
         }
         for (i, f) in fields.iter().enumerate().skip(first) {
             let attempt = match self.may_go_on() {
-                Ok(()) => {
-                    Box::pin(self.set_field(s, &p, f, called[i].clone(), seen.take(), prove)).await
-                }
+                Ok(()) => Box::pin(self.set_field(s, &p, f, called[i].clone(), seen.take())).await,
                 Err(e) => Err(e),
             };
             match attempt {
@@ -461,9 +448,9 @@ impl Actor {
                 }
             }
         }
-        // The one settle of a `set` that proved its fields: it starts where the last tap sent without one did, so the
-        // reply's screen is read after that input as any tap's is, and the diff is the whole set's (D640, D127). An app
-        // that stopped answering is not read again (D682).
+        // A field whose reply read was cut short left its input unobserved: the screen is read once more from where
+        // that input began, so the reply's diff is the whole set's (D640, D127). An app that stopped answering is not
+        // read again (D682).
         if self.stuck.is_none()
             && let Some(started) = self
                 .unobserved
@@ -709,23 +696,11 @@ impl Actor {
         f: &SetField,
         label: String,
         seen: Option<Rendered>,
-        prove: bool,
     ) -> Result<Done, Error> {
         let mut cfg = Config::action();
         if let Some(t) = p.timeout_ms {
             cfg.timeout = Duration::from_millis(t);
         }
-        // How long a first change is waited for, as `act_once` sets it for this action: the caller's own window, a
-        // wider one right after an app started, or the settle's (D258, D319).
-        let first_change = p
-            .expect_change_ms
-            .map(Duration::from_millis)
-            .or_else(|| {
-                self.cold_until
-                    .filter(|t| self.now() < *t)
-                    .map(|_| COLD_CHANGE_WAIT)
-            })
-            .unwrap_or_else(|| Config::action().expect_change.unwrap_or_default());
         let sub = |action: Action| ActParams {
             drawn: false,
             action,
@@ -739,7 +714,6 @@ impl Actor {
             on: None,
             next: None,
             expect: Vec::new(),
-            until_checked: None,
         };
         let now = match seen.filter(|_| self.stuck.is_none()) {
             Some(now) => now,
@@ -785,9 +759,7 @@ impl Actor {
                 let target = Target::Ref { r#ref: field.r#ref };
                 Box::pin(self.set_text(s, f, &label, Some(field), &target, sub)).await
             }
-            Way::Toggle(e) => {
-                Box::pin(self.set_toggle(s, &now, f, &label, e, sub, prove, first_change)).await
-            }
+            Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
             Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, sub)).await,
             Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, sub)).await,
             Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, &now, sub)).await,
@@ -926,13 +898,10 @@ impl Actor {
     async fn set_toggle(
         &mut self,
         s: &mut Session,
-        seen: &Rendered,
         f: &SetField,
         label: &str,
         e: Element,
         sub: impl Fn(Action) -> ActParams,
-        prove: bool,
-        first_change: Duration,
     ) -> Result<Done, Error> {
         let want = match f.value.as_str() {
             "on" => true,
@@ -963,39 +932,20 @@ impl Actor {
                 ),
             });
         }
-        // The state this one tap should give the control, taken from the screen it is aimed on: a named switch, check
-        // box or unchecked radio in the app's own tree, which keeps its place (D379).
-        let press = Press::of(Some(seen), Some(&e), 1, false, true);
-        let proving = prove && press.is_some();
-        let tap = |settle: bool| {
-            let mut tapped = sub(Action::Tap {
+        let tapped = Box::pin(self.act_now(
+            s,
+            sub(Action::Tap {
                 target: Target::Ref { r#ref: e.r#ref },
                 count: None,
                 long: None,
                 select: None,
-            });
-            tapped.settle = settle;
-            tapped
-        };
-        let tapped = Box::pin(self.act_now(s, tap(!proving))).await?;
-        // What the tap gave the control, read from the screen the tap left: two fresh reads that still hold the
-        // control in that state where `set` proves each field for itself. The read-back below says what the screen
-        // holds when those reads cannot, and is the read-back every `set` made before this path existed: a state that
-        // went back after it showed is still caught by it.
-        let proved = match &press {
-            Some(press) if proving => Box::pin(self.proven_toggle(s, press, first_change)).await?,
-            _ => None,
-        };
-        let (on, now) = match proved {
-            Some(now) => (Some(want), Some(now)),
-            None => {
-                let now = self.set_read(s).await?;
-                let on = now
-                    .index_of(e.r#ref)
-                    .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
-                (on, Some(now))
-            }
-        };
+            }),
+        ))
+        .await?;
+        let now = self.set_read(s).await?;
+        let on = now
+            .index_of(e.r#ref)
+            .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
         if on != Some(want) {
             let detail = match on {
                 Some(on) => format!("{label} still shows {} after it was tapped", on_off(on)),
@@ -1009,71 +959,7 @@ impl Actor {
             already: false,
             dismissed: Vec::new(),
         };
-        // A screen read to prove a state is the screen the tap left, and may still be mid-change: the field after this
-        // one takes its own read, as it does when it cannot resolve the next target on the screen a write left.
-        let ended = match proving {
-            true => None,
-            false => now,
-        };
-        Ok((result, Some(tapped), Some(e.r#ref), ended))
-    }
-
-    /// The screen that proves a tap on a native control gave it the state it was for: two reads in a row, `TREE_STEP`
-    /// apart, that still hold the same control, in the same place, in that state.
-    ///
-    /// `None` when the screen cannot say — the control left the screen or moved, an element the app recycled took its
-    /// ref, a dialog that was not there before came up, the state went back, or it had not shown by `CONFIRM_WAIT` —
-    /// and the ordinary read-back then says what the screen holds. Nothing is read from here that is taken for a
-    /// confirmation, nothing is sent from here, and no input is ever sent twice: a tap that shows nothing is a tap
-    /// that changed nothing as far as this reply goes.
-    async fn proven_toggle(
-        &mut self,
-        s: &mut Session,
-        press: &Press,
-        first_change: Duration,
-    ) -> Result<Option<Rendered>, Error> {
-        let started = Instant::now();
-        let mut agreed = false;
-        let mut stopped_answering = None;
-        // An app that stops answering while its screen is read is not read: a read of it does not return (D682).
-        let mut hung = Box::pin(self.until_unanswering(self.working_on.as_deref()));
-        let proved = loop {
-            self.may_go_on()?;
-            let now = tokio::select! {
-                biased;
-                heard = &mut hung => {
-                    stopped_answering = Some(heard);
-                    break None;
-                }
-                read = self.set_read(s) => read?,
-            };
-            match press.witnessed(&now) {
-                Some(true) if agreed => break Some(now),
-                Some(true) => agreed = true,
-                // The state the tap was for has not shown yet: the tap is given the window a settle gives a first
-                // change, and the read after this one may hold it.
-                Some(false) if started.elapsed() < first_change => agreed = false,
-                _ => break None,
-            }
-            // The cap is the caller's own first-change window when it is wider than a tap's, so a `set` given more
-            // time for a slow screen is not refused where a settle would have waited (D319).
-            if started.elapsed() >= CONFIRM_WAIT.max(first_change) {
-                break None;
-            }
-            tokio::time::sleep(TREE_STEP).await;
-        };
-        let Some((app, what)) = stopped_answering else {
-            return Ok(proved);
-        };
-        s.unsure = true;
-        let heard = Crashed {
-            app,
-            what,
-            not_responding: true,
-            earlier: false,
-        };
-        self.stuck = Some(heard.clone());
-        Err(faults::left_unread(&heard))
+        Ok((result, Some(tapped), Some(e.r#ref), Some(now)))
     }
 
     async fn set_slider(

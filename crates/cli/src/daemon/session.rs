@@ -734,10 +734,10 @@ fn element_at(now: &Rendered, i: usize) -> Resolved {
         covered: None,
         beside_bar: false,
     };
-    let Some((bar, toward)) = now.covered_by(i) else {
+    let Some((bar, area, toward)) = now.covered_by(i) else {
         return resolved;
     };
-    let (b, e) = (bar.bounds, e.bounds);
+    let (b, e) = (area, e.bounds);
     let (top, bottom) = match toward {
         Direction::Down => (e.y, e.y.max(b.y).min(e.y + e.h)),
         _ => (e.y.max(b.y + b.h).min(e.y + e.h), e.y + e.h),

@@ -337,11 +337,11 @@ impl Rendered {
     }
 
     /// A progress indicator is visible, or a web view has not shown its page yet (it has no children).
-    /// The bar that covers the center of element `i` without containing it, and which way to scroll to move the element
-    /// out from under it: down for a bar on the lower half of the screen, up for one on the upper. A bar is iOS's
-    /// floating `Toolbar`, or a page's fixed bar in the element's web view. A bar that holds the whole list the element
-    /// scrolls in is a container, not a bar: iOS 27's Settings gives its floating search bar a screen-sized `Toolbar`.
-    pub fn covered_by(&self, i: usize) -> Option<(&Element, Direction)> {
+    /// The bar that covers the center of element `i` without containing it, the area it covers, and which way to scroll
+    /// to move the element out from under it: down for a bar on the lower half of the screen, up for one on the upper.
+    /// A bar is iOS's floating `Toolbar`, or a page's fixed bar in the element's web view. The area is the bar's own,
+    /// except for one that holds the whole list the element scrolls in, which has a `floating_strip`.
+    pub fn covered_by(&self, i: usize) -> Option<(&Element, Rect, Direction)> {
         let e = &self.elements[i];
         // Only content that scrolls slides under a bar; a bar's own neighbor (the back button iOS 26 draws over the
         // contact card's top "Toolbar") is on top of it.
@@ -362,23 +362,62 @@ impl Rendered {
         let web = self
             .ancestors(i)
             .find(|&a| self.elements[a].role == Role::WebView);
-        let bar = self.elements.iter().enumerate().find(|(j, b)| {
-            *j != i
-                && self.is_bar(*j, web)
-                && (!self.heads(*j, web) || self.head_covers(*j, i, web))
-                && !b.bounds.contains(list)
-                && (b.bounds.x..=b.bounds.x + b.bounds.w).contains(&c.x)
-                && (b.bounds.y..=b.bounds.y + b.bounds.h).contains(&c.y)
-                && !self.ancestors(i).any(|a| a == *j)
-                && !self.ancestors(*j).any(|a| a == i)
+        let (bar, area) = self.elements.iter().enumerate().find_map(|(j, b)| {
+            if j == i || !self.is_bar(j, web) {
+                return None;
+            }
+            let area = match b.bounds.contains(list) {
+                true => self.floating_strip(j)?,
+                false => b.bounds,
+            };
+            ((!self.heads(j, web) || self.head_covers(j, i, web))
+                && area.contains_point(c)
+                && !self.ancestors(i).any(|a| a == j)
+                && !self.ancestors(j).any(|a| a == i))
+            .then_some((b, area))
         })?;
         let screen_h = self.header.device.as_ref().map_or(0.0, |d| d.screen.h);
-        let toward = if bar.1.bounds.center().y > screen_h / 2.0 {
+        let toward = if area.center().y > screen_h / 2.0 {
             Direction::Down
         } else {
             Direction::Up
         };
-        Some((bar.1, toward))
+        Some((bar, area, toward))
+    }
+
+    /// The strip at the foot of the screen that a `Toolbar` as large as the screen keeps for its controls. iOS 27's
+    /// Settings has one: on an iPhone 13 Pro Max a touch did nothing from 30 to 35 pt above its search field down to
+    /// the end of the screen, also beside the field's glass, and opened the row under it at 35 pt (decision D1378).
+    fn floating_strip(&self, j: usize) -> Option<Rect> {
+        const REACH: f32 = 34.0;
+        let bar = self.elements[j].bounds;
+        let top = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|&(k, e)| {
+                e.takes_touch() && e.bounds.y > bar.center().y && self.ancestors(k).any(|a| a == j)
+            })
+            .map(|(_, e)| e.bounds.y)
+            .reduce(f32::min)?;
+        let y = top - REACH;
+        Some(Rect {
+            y,
+            h: bar.y + bar.h - y,
+            ..bar
+        })
+    }
+
+    /// What of `area` a finger can go down in, where a `floating_strip` lies over its foot.
+    pub fn above_floating_strip(&self, area: Rect) -> Rect {
+        (0..self.elements.len())
+            .filter(|&j| self.is_bar(j, None) && self.elements[j].bounds.contains(area))
+            .filter_map(|j| self.floating_strip(j))
+            .filter(|strip| strip.y > area.y)
+            .fold(area, |area, strip| Rect {
+                h: area.h.min(strip.y - area.y),
+                ..area
+            })
     }
 
     /// The smallest element on a line that holds `region` and that the region fills a quarter of: the video, card or
@@ -418,7 +457,7 @@ impl Rendered {
             .collect()
     }
 
-    pub(crate) fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+    pub fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(self.parents[i], |&p| self.parents[p])
     }
 

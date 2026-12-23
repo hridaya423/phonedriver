@@ -25,6 +25,9 @@ const LOOK_DRAGS: f32 = 6.0;
 /// a row of tabs as wide as a phone, outside the strip at the screen's edge where Android takes a drag for Back.
 const LOOK_DISTANCE: f32 = 0.8;
 
+/// How far past a bar a row is moved that lay under it.
+const BAR_MARGIN: f32 = 16.0;
+
 /// How often the way back is dragged and then read: the drags back themselves, and two more rounds for what they
 /// left. With one round after the drags back, the testbed's row of tabs ended 16 points off in 1 run of 25; with
 /// two, 49 runs ended within two pixels of where the row began, 44 of them on it (API 37 emulator).
@@ -178,7 +181,7 @@ impl Leg {
     fn area(&self, screen: &Rendered) -> Option<Rect> {
         let holder = screen.index_of(self.way.holder)?;
         Some(above_keyboard(
-            screen.elements[holder].bounds,
+            screen.above_floating_strip(screen.elements[holder].bounds),
             screen.header.keyboard,
         ))
     }
@@ -236,6 +239,45 @@ impl Leg {
 }
 
 impl Actor {
+    /// Moves `target`, a row under a bar at the foot of the screen, out from under it with one drag as long as it needs,
+    /// and finds it again (decision D1378). `None` where nothing that scrolls down holds it or the drag left it there.
+    pub(super) async fn clear_of_the_bar(
+        &mut self,
+        s: &mut Session,
+        consent: &Consent,
+        cfg: Config,
+        target: &Target,
+        covered: &Element,
+    ) -> Result<Option<Resolved>, Error> {
+        let now = self.screen_for_guard(s).await?;
+        let Some((i, (_, bar, Direction::Down))) = now
+            .index_of(covered.r#ref)
+            .and_then(|i| Some((i, now.covered_by(i)?)))
+        else {
+            return Ok(None);
+        };
+        let Some(list) = looks(&now).into_iter().find_map(|way| {
+            let holder = now.index_of(way.holder)?;
+            (way.direction == Direction::Down && now.ancestors(i).any(|a| a == holder))
+                .then_some(now.elements[holder].bounds)
+        }) else {
+            return Ok(None);
+        };
+        let row = now.elements[i].bounds;
+        let finger = row.y + row.h - bar.y + PULL_LEAD + BAR_MARGIN;
+        if finger > LOOK_DISTANCE * list.h {
+            return Ok(None);
+        }
+        let x = beside_pickers(list, Direction::Down, std::iter::once(&now));
+        let drag = across(gesture::pull(list, Direction::Up, finger), x);
+        self.guard_touch(s, consent, &drag, false, Some(&now), None)
+            .await?;
+        let moved = self.scrolled(s, cfg, drag).await?;
+        Ok(s.resolve(target, &moved.now)
+            .ok()
+            .filter(|r| r.covered.is_none() && !r.under_keyboard))
+    }
+
     /// Looks for the text a `tap` named where the screen shows no such text, nothing close to it, and something that
     /// scrolls: the drags of the `scroll` the refusal used to name, each way in turn, until the text resolves, the
     /// way ends (what scrolls says it goes no further, or two drags change nothing) or `LOOK_DRAGS`. A strip looked

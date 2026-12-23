@@ -18,6 +18,7 @@ static const NSInteger PUDefaultMaxDepth = 62;
 @interface PhonedriverRunnerTests : XCTestCase
 @property (nonatomic, nullable) NSString *issue;
 @property (nonatomic) NSMutableArray<NSArray *> *inputs;
+@property (nonatomic, nullable) NSMutableArray<NSArray *> *held;
 @end
 
 static NSString *PUModel(void)
@@ -127,6 +128,9 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
     if ([op isEqualToString:@"hello"]) {
         return PUHello();
     }
+    if ([op isEqualToString:@"front"]) {
+        return PUFront(error);
+    }
     if ([op isEqualToString:@"snapshot"]) {
         NSNumber *depth = request[@"max_depth"];
         return PUSnapshot([depth isKindOfClass:NSNumber.class] ? depth.integerValue : PUDefaultMaxDepth, error);
@@ -135,6 +139,10 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         return PUShown(request[@"nodes"], error);
     }
     if ([op isEqualToString:@"gesture"]) {
+        NSArray *instead = request[@"under_banner"];
+        if (instead && PUBannerOver(request[@"pointers"])) {
+            return PUGesture(instead, NO, error) ? @{@"instead": @YES} : nil;
+        }
         return PUGesture(request[@"pointers"], [request[@"early"] isEqual:@YES], error) ? @{} : nil;
     }
     if ([op isEqualToString:@"screenshot"]) {
@@ -172,15 +180,13 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
     if ([op isEqualToString:@"activate"]) {
         NSString *bundleId = PUStringField(request, @"bundle_id", error);
         if (!bundleId) return nil;
-        [[[XCUIApplication alloc] initWithBundleIdentifier:bundleId] activate];
+        PUOpenApp(bundleId);
         return @{};
     }
     if ([op isEqualToString:@"terminate"]) {
         NSString *bundleId = PUStringField(request, @"bundle_id", error);
         if (!bundleId) return nil;
-        XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:bundleId];
-        [app terminate];
-        if (app.state != XCUIApplicationStateNotRunning) {
+        if (!PUEndApp(bundleId)) {
             if (error) *error = PUError(PURunnerErrorFailed, @"the app is still running after it was told to end");
             return nil;
         }
@@ -234,8 +240,27 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
     return reply;
 }
 
+// What comes during a tree read is served after it: inside it, a `landed` or a settle poll held a read of 95 ms for 276
+// on an iPhone 13 Pro Max (decision D1377).
 - (void)serve:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply
 {
+    if (self.held) {
+        [self.held addObject:@[request, [reply copy]]];
+        return;
+    }
+    if ([request[@"op"] isEqual:@"snapshot"]) {
+        self.held = [NSMutableArray array];
+        reply([self reply:request]);
+        NSArray *held = self.held;
+        self.held = nil;
+        for (NSArray *next in held) {
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+                [self serve:next[0] reply:next[1]];
+                CFRunLoopStop(CFRunLoopGetMain());
+            });
+        }
+        return;
+    }
     if (!PUActs(request[@"op"])) {
         reply([self reply:request]);
         return;

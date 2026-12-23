@@ -1,5 +1,6 @@
 //! The reply after an action: the reads that wait for the screen to be worth reporting, and the diff.
 
+use super::content::at_rest_or_nearly;
 use super::typing::REST_UNREAD;
 use super::*;
 
@@ -30,28 +31,22 @@ impl Actor {
             self.now()
         };
         let t = Instant::now();
-        // Typed text is checked on the reply's tree, so a `type` waits for two whole reads to agree as it did. A
-        // device that sends no frames cannot say when the screen last drew.
+        // A device that sends no frames cannot say when the screen last drew.
         let frames = frames_flow(&*self.device()?);
         let hung = self.until_unanswering(self.working_on.as_deref());
-        let why_not = match (verify.is_some(), frames) {
-            (true, _) => "verify",
-            (false, false) => "no_frames",
-            _ => "no_next",
-        };
         let next = self
             .ready
             .take()
             .filter(|_| verify.is_none() && (frames || self.before.is_some()));
-        self.shadow.offered(next.is_some(), why_not);
-        let before = self.before.take().filter(|_| verify.is_none());
+        let before = self.before.take();
         let said = summary.clone();
         let observed = {
             let observe = Box::pin(async {
                 let seen = match before {
                     Some(before) => {
                         let next = next.as_ref().map(|(next, _)| next);
-                        Box::pin(self.content(s, &before, next, cfg, started)).await
+                        Box::pin(self.content(s, &before, next, verify.as_ref(), cfg, started))
+                            .await
                     }
                     None => None,
                 };
@@ -117,8 +112,8 @@ impl Actor {
     /// says so (decision D127).
     ///
     /// `read_at` is when the read whose tree is in hand *began*, so the first read made here begins `TREE_STEP` after
-    /// that one did and not after it returned: a read's own duration is not waited for twice. Reads made here after
-    /// that are `TREE_STEP` apart from each other's return.
+    /// that one did and not after it returned: a read's own duration is not waited for twice. On iOS that holds for the
+    /// reads after it too, and a page that eases its last points or drops empty views agrees with itself (D1380).
     pub(super) async fn stabilize(
         &self,
         mut tree: RawTree,
@@ -127,15 +122,23 @@ impl Actor {
         mut on: Option<(&mut Session, &crate::wire::Next)>,
     ) -> Result<(RawTree, bool), Error> {
         let started = Instant::now();
+        let ios = !self.id.starts_with("android:");
         let mut held = self.held(&mut on, &tree);
         let mut wait = read_at.map_or(TREE_STEP, |at| {
             TREE_STEP.saturating_sub(self.now().saturating_sub(at))
         });
         loop {
             tokio::time::sleep(wait).await;
-            wait = TREE_STEP;
+            let asked = Instant::now();
             let next = self.device()?.tree().await?;
-            let same = next == tree;
+            let same = match ios {
+                true => at_rest_or_nearly(&tree, &next),
+                false => next == tree,
+            };
+            wait = match ios {
+                true => TREE_STEP.saturating_sub(asked.elapsed()),
+                false => TREE_STEP,
+            };
             // Observed in Files on the API 37 emulator, 1 cold open of the storage root in 6: cards were still being
             // added 1.2 s after the tap, and the reply listed 6 of 17. A clock or a counter changes without growing.
             let growing = next.nodes.len() > tree.nodes.len();

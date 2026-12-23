@@ -72,6 +72,45 @@ pub struct RawNode {
     pub drawing: Option<u32>,
 }
 
+impl RawNode {
+    /// The same view in the same state, wherever it is and whatever holds it.
+    pub fn says_the_same(&self, other: &RawNode) -> bool {
+        let RawNode {
+            parent: _,
+            bounds: _,
+            own_width: _,
+            window,
+            resource_id,
+            class,
+            role,
+            label,
+            value,
+            hint,
+            flags,
+            actions,
+            range,
+            collection,
+            item,
+            source_id,
+            drawing,
+        } = self;
+        *window == other.window
+            && *role == other.role
+            && *flags == other.flags
+            && *actions == other.actions
+            && *label == other.label
+            && *value == other.value
+            && *hint == other.hint
+            && *class == other.class
+            && *resource_id == other.resource_id
+            && *range == other.range
+            && *collection == other.collection
+            && *item == other.item
+            && *source_id == other.source_id
+            && *drawing == other.drawing
+    }
+}
+
 bitflags! {
     /// The `f` letters of the device wire (`docs/protocol.md` section 2).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -361,12 +400,7 @@ impl RawTree {
                 .zip(&other.nodes)
                 .enumerate()
                 .all(|(i, (a, b))| {
-                    near(a.bounds, b.bounds, slack(i))
-                        && RawNode {
-                            bounds: b.bounds,
-                            own_width: b.own_width,
-                            ..a.clone()
-                        } == *b
+                    near(a.bounds, b.bounds, slack(i)) && a.parent == b.parent && a.says_the_same(b)
                 })
     }
 

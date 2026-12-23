@@ -1292,13 +1292,6 @@ async fn set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a
     assert_eq!(form.holds("Promo code"), "SAVE10");
 }
 
-/// Whether the daemon under this run proves a `set`'s native controls from the reads each tap left instead of
-/// settling after every tap: the switch `set` reads, so `PHONEDRIVER_SET_EARLY_TOGGLES=1` runs these same tests on
-/// the other path, and each of them holds on both.
-fn proving() -> bool {
-    std::env::var("PHONEDRIVER_SET_EARLY_TOGGLES").is_ok_and(|asked| asked != "0")
-}
-
 /// A `set` that stopped on a field, however the daemon says it: a single `act` is refused with the error itself
 /// (`-32029`, `not_set`) and carries the stop in its `data`, and a reply would carry it in `stopped`.
 struct Stopped {
@@ -1339,12 +1332,6 @@ fn stopped(r: Result<Value, RpcError>) -> Stopped {
 
 /// A run of native controls is set from the state each tap left: the reply names every field, the app holds every
 /// state, and the three taps go once each, in order.
-///
-/// The work the one call is held to is the same three controls set one field per call, measured in the same run on a
-/// fixture of its own: with `PHONEDRIVER_SET_EARLY_TOGGLES=1` each state is proved from the reads its tap left, so the
-/// call pays for one settle where three calls pay for three, and it ends sooner. A call of a single field never proves
-/// a state (there is no intermediate settle to save), so those three keep the ordinary path even in that run. Both
-/// figures are the fake device's paused clock, in one process: no wall-clock budget is asserted.
 #[tokio::test(start_paused = true)]
 async fn a_set_of_native_controls_is_read_from_the_state_each_tap_left() {
     let fields = [
@@ -1381,33 +1368,11 @@ async fn a_set_of_native_controls_is_read_from_the_state_each_tap_left() {
         ["dark", "terms", "text_me"],
         "a tap went twice, or the fields went in another order"
     );
-    // The same three controls, one field per call: the ordinary path even under the flag, so the one call is measured
-    // against it here, in this run, rather than against a number from another machine.
-    let apart = {
-        let rig = self::rig(Form::new());
-        rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
-        let began = tokio::time::Instant::now();
-        for (field, value) in fields {
-            rig.daemon
-                .call("s", "act", json!({"action": pairs(&[(field, value)])}))
-                .await
-                .unwrap();
-        }
-        began.elapsed()
-    };
-    if proving() {
-        assert!(
-            together < apart,
-            "three controls in one call took {together:?}, and one field per call took {apart:?}"
-        );
-    } else {
-        // Three settles on this fixture measure 1.05 s (`.context/settle-live/linked.log`): the ordinary path is not
-        // under a second, and the band sits a tenth below what the fixture itself measured.
-        assert!(
-            together >= Duration::from_millis(1_000),
-            "three settles took {together:?}"
-        );
-    }
+    // Three settles on this fixture measure 1.05 s: the band sits a tenth below what the fixture itself measured.
+    assert!(
+        together >= Duration::from_millis(1_000),
+        "three settles took {together:?}"
+    );
 }
 
 /// A control whose new state the screen shows one read after its tap is set as it was before: the state is not taken
@@ -1433,8 +1398,7 @@ async fn a_toggle_the_app_repaints_one_read_late_is_still_set() {
 }
 
 /// A tap the app does nothing for is not reported as a state: the call is refused with that field named and the fields
-/// after it untried, and its one tap is not sent again or followed by the next field's. The reads that prove a state
-/// fall back to the same read-back here, so the refusal is this either way.
+/// after it untried, and its one tap is not sent again or followed by the next field's.
 #[tokio::test(start_paused = true)]
 async fn a_toggle_the_app_does_not_turn_is_not_reported_and_its_tap_is_sent_once() {
     let mut form = Form::new();

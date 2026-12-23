@@ -59,29 +59,27 @@ static const NSTimeInterval PUBannerWait = 8;
 // from 7.7 s.
 static const NSTimeInterval PUBannerLeaving = 0.8;
 
-static BOOL PUBannerCovers(CGPoint p)
+static BOOL PUStartsUnderBanner(id pointer, CGPoint *start)
 {
-    static XCUIApplication *springboard;
-    if (!springboard) springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
-    // The banner's element type is BannerNotification on iOS 26.5, so the type is left open.
-    XCUIElement *banner = [[springboard descendantsMatchingType:XCUIElementTypeAny] matchingIdentifier:@"NotificationShortLookView"].firstMatch;
-    if (!banner.exists) return NO;
-    // `banner.frame` records a test failure when the banner leaves between the two reads, and the reply then said
-    // the gesture failed although the touch landed (observed 2026-11-13 on an iPhone 13 Pro Max). A snapshot that
-    // cannot be taken returns nil instead.
-    id<XCUIElementSnapshot> shown = [banner snapshotWithError:NULL];
-    return shown && CGRectContainsPoint(shown.frame, p);
+    NSArray *points = [pointer isKindOfClass:NSDictionary.class] ? pointer[@"path"] : nil;
+    NSDictionary *first = [points isKindOfClass:NSArray.class] ? points.firstObject : nil;
+    NSNumber *x = [first isKindOfClass:NSDictionary.class] ? first[@"x"] : nil, *y = [first isKindOfClass:NSDictionary.class] ? first[@"y"] : nil;
+    if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class] || y.doubleValue > PUBannerZone) return NO;
+    *start = CGPointMake(x.doubleValue, y.doubleValue);
+    return PUBannerCovers(*start);
+}
+
+BOOL PUBannerOver(NSArray *pointers)
+{
+    CGPoint start;
+    return [pointers isKindOfClass:NSArray.class] && PUStartsUnderBanner(pointers.firstObject, &start);
 }
 
 static BOOL PUClearOfBanner(NSArray *pointers, NSError **error)
 {
     for (id pointer in pointers) {
-        NSArray *points = [pointer isKindOfClass:NSDictionary.class] ? pointer[@"path"] : nil;
-        NSDictionary *first = [points isKindOfClass:NSArray.class] ? points.firstObject : nil;
-        NSNumber *x = [first isKindOfClass:NSDictionary.class] ? first[@"x"] : nil, *y = [first isKindOfClass:NSDictionary.class] ? first[@"y"] : nil;
-        if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class] || y.doubleValue > PUBannerZone) continue;
-        CGPoint p = CGPointMake(x.doubleValue, y.doubleValue);
-        if (!PUBannerCovers(p)) continue;
+        CGPoint p;
+        if (!PUStartsUnderBanner(pointer, &p)) continue;
         if (!PUSpinUntil(^BOOL { return !PUBannerCovers(p); }, PUBannerWait)) {
             if (error) *error = PUError(PURunnerErrorFailed, @"a notification banner covers this point and did not leave in 8 s; nothing was touched");
             return NO;

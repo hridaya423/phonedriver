@@ -37,7 +37,6 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use self::checked::Checked;
 use self::orders::Standing;
 use self::press::Press;
 use super::DeviceSource;
@@ -49,7 +48,6 @@ use super::scope::ScopedDevice;
 use super::secrets::Secrets;
 use super::session::{Resolved, Session};
 use super::shell;
-use super::trace::TraceOptions;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
 use crate::wire::{
@@ -328,7 +326,6 @@ pub fn spawn(
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
     stops: Arc<super::stop::Stops>,
-    trace: TraceOptions,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(32);
     let (held, seen) = watch::channel(Held::default());
@@ -366,6 +363,7 @@ pub fn spawn(
         drawn_before: false,
         moved_idle_at: None,
         replied_early: None,
+        answered: None,
         dragged: false,
         bars_touched: false,
         web_pages_waited: HashSet::new(),
@@ -389,7 +387,6 @@ pub fn spawn(
         zones: None,
         phases: Vec::new(),
         settles: Vec::new(),
-        shadow: shadow::Shadow::new(trace.full),
         shown: Mutex::new(None),
         secret_seen: Mutex::new(None),
         claims: Mutex::new(Vec::new()),
@@ -501,6 +498,8 @@ struct Actor {
     moving_before: bool,
     /// When `content` last answered, until the next touch has read the screen: its page may still be moving.
     replied_early: Option<Duration>,
+    /// When the reply to the last action went out.
+    answered: Option<Duration>,
     /// The input being answered was a drag along a list.
     dragged: bool,
     /// The screen before the action's input, when its reply may be made from the content alone (`content.rs`).
@@ -588,8 +587,6 @@ struct Actor {
     leaving: Option<(String, Duration)>,
     phases: Phases,
     settles: Settles,
-    /// The parallel decision of a reply's settle, for the trace (0.2.5 task 5, experiment A).
-    shadow: shadow::Shadow,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.
     shown: Mutex<Option<RawTree>>,
     /// When a password, code or card-code field was last on a screen that was read.
@@ -634,7 +631,6 @@ mod appsight;
 mod assert;
 pub(crate) use assert::WAIT as ASSERT_WAIT;
 mod calls;
-mod checked;
 mod checkpoint;
 mod content;
 pub mod demo;
@@ -660,7 +656,6 @@ mod reads;
 mod report;
 mod sensor;
 pub mod set;
-mod shadow;
 mod sight;
 mod teach;
 #[cfg(test)]
@@ -763,6 +758,7 @@ impl Actor {
                     let waited = job.queued.elapsed();
                     let behind = self.previous;
                     let reply = job.reply;
+                    let began = self.action_began;
                     let work = crate::daemon::progress::hung_up_by(job.hangup, crate::daemon::progress::told(job.tell, async {
                         if waited >= QUEUE_NOTICE {
                             crate::daemon::progress::say(format!(
@@ -778,6 +774,9 @@ impl Actor {
                         self.handle(job.session, job.terminal, job.share, job.display, job.call).await
                     }));
                     let result = work.await;
+                    if self.action_began != began {
+                        self.answered = Some(self.now());
+                    }
                     self.previous = name;
                     let result = match result {
                         Ok(mut done) if waited >= QUEUE_NOTICE => {

@@ -771,7 +771,7 @@ impl Daemon {
                 }
                 Ok(
                     json!({"version": VERSION, "pid": std::process::id(), "check_same": true,
-                          "inline_shot": true, "until_checked": true}),
+                          "inline_shot": true}),
                 )
             }
             "mask" => Ok(json!({"text": params["text"]})),
@@ -1519,7 +1519,6 @@ impl Daemon {
                 self.scope.clone(),
                 self.notices.clone(),
                 self.stops.clone(),
-                self.traces.options(),
             )
         };
         let mut actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());

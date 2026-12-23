@@ -182,16 +182,13 @@ struct BatchArgs {
     keep: Option<bool>,
 }
 
-/// What a call asks besides its verb: to skip the guard, its standing orders (decision D150), and the one control
-/// state a standalone `tap` asked to see.
+/// What a call asks besides its verb: to skip the guard, and its standing orders (decision D150).
 #[derive(Clone, Default)]
 struct Extras {
     autonomous: bool,
     expect: Vec<String>,
     /// The call leaves the screen (`launch`), so what it was held at is tapped where it is instead of sending it again.
     launches: bool,
-    /// The `until_checked` a tap sends, for a daemon that greeted with the capability.
-    until_checked: Option<bool>,
 }
 
 impl From<bool> for Extras {
@@ -200,7 +197,6 @@ impl From<bool> for Extras {
             autonomous,
             expect: Vec::new(),
             launches: false,
-            until_checked: None,
         }
     }
 }
@@ -597,11 +593,6 @@ struct TapArgs {
     long: Option<u32>,
     /// Picker this opens: `2026-12-18` or `19:45`.
     select: Option<String>,
-    /// After the tap, answer with one fact instead of the whole screen: the control reads this state
-    /// (`{"checked": true}`). The screen may still change.
-    #[serde(default)]
-    #[schemars(skip)]
-    until: Option<Until>,
     /// Texts to tap next, in order (a menu path); stops at first missing.
     #[serde(default, deserialize_with = "texts")]
     then: Option<Vec<String>>,
@@ -613,15 +604,6 @@ struct TapArgs {
     /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
-}
-
-/// The state a tap asked to see on the control it taps: a switch or a check box reads `checked` afterwards, and the
-/// reply says that and nothing more, because the rest of the screen may still change.
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Until {
-    /// `true` for a control that ends up on, `false` for one that ends up off.
-    checked: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -816,34 +798,6 @@ impl TapArgs {
 }
 
 impl TapArgs {
-    /// Why this tap cannot answer with one control's state, or `None` when it can: `until` is the state the one tap
-    /// this call makes leaves one control in, so a menu path, a second tap, a held finger and a picker are other calls.
-    /// Each is refused here, before the guard and before the daemon hears anything, rather than dropped.
-    fn until_conflict(&self) -> Option<&'static str> {
-        self.until.as_ref()?;
-        if self.then.as_ref().is_some_and(|t| !t.is_empty()) {
-            return Some(
-                "`until` is the state the one tap of this call leaves a control in, and `then` taps more after it: tap with `until`, then send the rest in another call",
-            );
-        }
-        if self.count.is_some_and(|c| c != 1) {
-            return Some(
-                "`until` is what one tap leaves a control in, and `count` taps it more than once: tap once with `until`, or read the state with `snapshot` after",
-            );
-        }
-        if self.long.is_some() {
-            return Some(
-                "`until` is the state one tap leaves a control in, and `long` holds the finger down instead: a held control may read its old state",
-            );
-        }
-        if self.select.is_some() {
-            return Some(
-                "`until` reads a switch's or a check box's own state, and `select` picks the row that shows a value: use `set` for a value",
-            );
-        }
-        None
-    }
-
     fn chain(&mut self) -> Option<Vec<serde_json::Value>> {
         let then = self.then.take().filter(|t| !t.is_empty())?;
         let first = json!({"tool": "tap", "target": self.target, "role": self.role, "count": self.count, "long": self.long});
@@ -1089,12 +1043,6 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     let verb = match tool.as_str() {
         "tap" => {
             let mut a = serde_json::from_value::<TapArgs>(rest).map_err(args)?;
-            if a.until.is_some() {
-                return Err(
-                    "`until` is the one fact a standalone `tap` answers with, and a step of a batch answers nothing of its own: send that tap alone, then go on with the batch, or read the state with a `check` step"
-                        .into(),
-                );
-            }
             let then = a.then.take();
             return std::iter::once(a.verb())
                 .chain(taps(then))
@@ -1380,7 +1328,6 @@ impl Mcp {
             approved: None,
             files: self.files.clone().or_else(crate::commands::files_folder),
             ask: self.ask.clone(),
-            until_checked: None,
             folder: self.folder.clone(),
             mcp: true,
         }
@@ -1441,7 +1388,6 @@ impl Mcp {
         };
         let mut globals = self.globals(device);
         globals.expect = extras.expect;
-        globals.until_checked = extras.until_checked;
         if autonomous {
             globals.approval = Some(Approval::Autonomous);
         }
@@ -1462,9 +1408,6 @@ impl Mcp {
         loop {
             let result = self
                 .with_client(async |client| {
-                    if globals.until_checked.is_some() && !client.keeps_until_checked() {
-                        return Err(Failure::Local(UNTIL_OLDER.to_string()));
-                    }
                     let verb = next(globals.approved.as_ref());
                     execute_with(client, verb, secret.clone(), &globals).await
                 })
@@ -1873,7 +1816,6 @@ impl Mcp {
             autonomous: autonomous.unwrap_or(false),
             expect: if keep { Vec::new() } else { expect.clone() },
             launches: false,
-            until_checked: None,
         };
         match tool {
             Touch::Launch(a) => {
@@ -1951,11 +1893,7 @@ impl Mcp {
                     .await
             }
             Touch::Tap(mut a) => {
-                let (device, mut extras) = (a.device.clone(), extras(a.autonomous));
-                if let Some(why) = a.until_conflict() {
-                    return Outcome::Done(bad(why));
-                }
-                extras.until_checked = a.until.as_ref().map(|u| u.checked);
+                let (device, extras) = (a.device.clone(), extras(a.autonomous));
                 match a.chain() {
                     Some(steps) => self.chain(channel, device, steps, None, extras).await,
                     None => {
@@ -2438,10 +2376,6 @@ const APPROVAL_KEY: &str = "approve";
 /// runs, since the run could not go on from the right step.
 const UNNUMBERED: &str = "The approval guard held a step of this run without naming it, so nothing more ran and the human was not asked. Look at the screen, then go on by hand or call the tool again with `from` at the step to run.";
 
-/// The refusal for a tap that asked to see one control's state on a daemon older than the field. The tap is not sent
-/// at all: that daemon would read it as its ordinary tap and answer the whole screen, and nothing would say the state
-/// the caller asked for went unwatched.
-const UNTIL_OLDER: &str = "the daemon on this connection is older than this client, and reads no `until`, so the tap was not sent: it would have tapped without watching for the state. Ask the user to run `phonedriver daemon stop`, then tap again: the next call starts the daemon of this build";
 const ALLOW: &str = "allow";
 const ALLOW_SESSION: &str = "session";
 
@@ -4077,20 +4011,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_reads_the_one_state_it_waits_for_and_refuses_another_key() {
-        let tap = |v: serde_json::Value| serde_json::from_value::<TapArgs>(v);
-        let on = tap(json!({"target": "@e7", "until": {"checked": true}})).unwrap();
-        assert_eq!(on.until.map(|u| u.checked), Some(true));
-        let off = tap(json!({"target": "@e7", "until": {"checked": false}})).unwrap();
-        assert_eq!(off.until.map(|u| u.checked), Some(false));
-        assert!(tap(json!({"target": "@e7", "until": {"selected": true}})).is_err());
-        assert!(
-            tap(json!({"target": "@e7"})).unwrap().until.is_none(),
-            "a tap that asks for no state carries none"
-        );
-    }
-
-    #[test]
     fn autonomous_takes_true_as_a_boolean_or_a_string_and_nothing_else() {
         let tap = |v: serde_json::Value| serde_json::from_value::<TapArgs>(v);
         let on = |v: serde_json::Value| tap(json!({"target": "x", "autonomous": v}));
@@ -4343,22 +4263,6 @@ mod tests {
         assert!(refused.starts_with("step 2: "), "{refused}");
     }
 
-    /// `until` is a standalone tap's answer, and a step of a batch answers nothing of its own: a step carrying it is
-    /// refused, not sent with the field dropped, so a caller is never told a state went unwatched.
-    #[test]
-    fn an_until_on_a_step_of_a_batch_is_refused_rather_than_dropped() {
-        let refused = batch_steps(vec![
-            json!({"tool": "press", "key": "back"}),
-            json!({"tool": "tap", "target": "@e3", "until": {"checked": true}}),
-        ])
-        .unwrap_err();
-        assert!(
-            refused.starts_with("step 2: `until` is the one fact a standalone `tap` answers with"),
-            "{refused}"
-        );
-        assert!(refused.ends_with("; no step ran"), "{refused}");
-    }
-
     #[test]
     fn a_check_same_step_takes_its_two_arguments_and_reads_an_element() {
         let named = batch_steps(vec![json!({
@@ -4427,7 +4331,16 @@ mod tests {
     ) -> Slow {
         use interprocess::local_socket::traits::tokio::Listener as _;
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-        let listener = crate::daemon::socket::listen(&socket).await.unwrap();
+        // Windows keeps a closed pipe's name until its last bytes are read: a fake that took the place of one that went
+        // away found the name in use twice on a loaded machine.
+        let began = std::time::Instant::now();
+        let listener = loop {
+            match crate::daemon::socket::listen(&socket).await {
+                Ok(listener) => break listener,
+                Err(e) if began.elapsed() > std::time::Duration::from_secs(5) => panic!("{e}"),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            }
+        };
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         tokio::spawn(async move {

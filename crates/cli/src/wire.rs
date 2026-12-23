@@ -1074,10 +1074,6 @@ pub struct ActParams {
     /// settled, which `diff-builds` compares (decision D610).
     #[serde(default)]
     pub drawn: bool,
-    /// A tap that asked to see one control's own state (`until` on the `tap` tool): the daemon reports that one fact,
-    /// and the screen may still change, instead of waiting for all of it to settle (plan 2 of the 0.2.5 speed plan).
-    #[serde(default)]
-    pub until_checked: Option<bool>,
 }
 
 /// `expect`: set the session's standing orders, clear them, or (with neither) list them.

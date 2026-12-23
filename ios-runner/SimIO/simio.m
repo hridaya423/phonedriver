@@ -650,7 +650,9 @@ static NSString *PUHardwareKeyboard(BOOL attached)
 
 // Seen on an iOS 26.5 Simulator: with no hardware keyboard attached the keys arrived and Shift and Command were
 // ignored (`Gary@Mail` came as `gary2mail`); with one attached the software keyboard went away, and the first Shift
-// after attaching it was dropped, so a bare Shift goes first.
+// after attaching it was dropped, so a bare Shift goes first. It also keeps iOS from capitalising the first letter in
+// a field just emptied: without it, on a keyboard still attached from the erase, 8 of 11 texts came changed, with it 3
+// (D1384).
 static BOOL PUKeyboardHeld;
 
 static NSDictionary *PUReleaseKeys(void)
@@ -686,11 +688,11 @@ static NSDictionary *PUKeys(NSArray *keys, BOOL hold)
         if (attachError) {
             return @{@"ok": @NO, @"no_keyboard": @YES, @"error": attachError};
         }
-        failure = PUDeliver(PUKeyboard(0xE1, PUDown));
-        usleep(PUKeyGap);
-        if (!failure) failure = PUDeliver(PUKeyboard(0xE1, PUUp));
-        usleep(PUModifierGap);
     }
+    failure = PUDeliver(PUKeyboard(0xE1, PUDown));
+    usleep(PUKeyGap);
+    if (!failure) failure = PUDeliver(PUKeyboard(0xE1, PUUp));
+    usleep(PUModifierGap);
     for (NSArray *key in failure ? @[] : keys) {
         if (![key isKindOfClass:NSArray.class] || key.count != 2 ||
             ![key[0] isKindOfClass:NSNumber.class] || ![key[1] isKindOfClass:NSNumber.class]) {

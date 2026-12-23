@@ -7,6 +7,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// `PUDrain` then waits for it.
 BOOL PUGesture(NSArray *pointers, BOOL early, NSError **error);
 
+/// Whether a notification banner lies where the first path starts.
+BOOL PUBannerOver(NSArray *pointers);
+
 /// Waits for an event that `PUGesture` returned before XCTest finished, and fails when XCTest failed it. No other
 /// event may be given before: XCTest fails an event given while another plays.
 BOOL PUDrain(NSError **error);

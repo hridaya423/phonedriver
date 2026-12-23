@@ -175,6 +175,10 @@ static const char *PUListenHost = "0.0.0.0";
         } else {
             send(@{@"ok": @NO, @"error": @{@"code": PUErrorCodeName(error), @"message": error.localizedDescription}});
         }
+        // A request that came during another's wait ran inside that wait, and XCTest ends a wait by stopping the
+        // innermost run loop: the outer one lost its end when it came meanwhile, and slept until some later request.
+        // On an iPhone 13 Pro Max (iOS 27.0.1) a `landed` during a snapshot did that (decision D1377).
+        CFRunLoopStop(CFRunLoopGetMain());
     });
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
