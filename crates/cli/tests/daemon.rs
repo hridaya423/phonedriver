@@ -753,7 +753,7 @@ async fn an_intent_link_that_places_a_call_is_refused_on_a_physical_phone() {
     assert_eq!(opened, 2);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it()
  {
     let requests = [

@@ -665,6 +665,9 @@ pub struct ScreenshotParams {
     /// The pictures are the parts of the screen with detail the snapshot has no text for.
     #[serde(default)]
     pub unexplained: bool,
+    /// The whole screen, and only when a good part of it is drawn with nothing in the snapshot that says what it is.
+    #[serde(default)]
+    pub drawn: bool,
     /// Also name what comes and goes on the screen by itself, for a comparison to leave out: the on-screen keyboard
     /// and on Android toasts, a heads-up notification and the text caret. Of a whole screen only.
     #[serde(default)]
@@ -1295,6 +1298,10 @@ pub enum Step {
     Select {
         matching: String,
     },
+    /// Every row of a list that fits, opened, read and closed again.
+    Each {
+        matching: String,
+    },
     /// A tap of the one row the caller chose from the screen this session showed it (decision D1323), sent only
     /// when that row and every row of the list it is in still read as they read then.
     Observed(ObservedTap),
@@ -1430,6 +1437,14 @@ impl Step {
                     matching: text.into(),
                 }),
                 _ => Err("a select step's `matching` is text".into()),
+            };
+        }
+        if v["kind"] == "each" {
+            return match v["matching"].as_str().map(str::trim) {
+                Some(text) if !text.is_empty() => Ok(Step::Each {
+                    matching: text.into(),
+                }),
+                _ => Err("an each step's `matching` is text".into()),
             };
         }
         if v["kind"] == "assert" {

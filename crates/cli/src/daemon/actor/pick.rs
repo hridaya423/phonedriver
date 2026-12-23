@@ -186,6 +186,11 @@ pub(super) fn is_such(want: Want, text: &str) -> bool {
 
 /// The button that confirms a picker of `want`'s kind that is open, with nothing else on screen to set.
 pub(super) fn open_picker(now: &Rendered, want: Want) -> Option<Ref> {
+    // Compose draws its date picker in a window as wide as the screen, which no header calls a dialog.
+    let compose = now
+        .elements
+        .iter()
+        .any(|e| texts(e).any(|t| fold(t).starts_with("switch to text input mode")));
     let there = match want {
         Want::Time { .. } => {
             now.elements.iter().any(|e| {
@@ -198,15 +203,17 @@ pub(super) fn open_picker(now: &Rendered, want: Want) -> Option<Ref> {
             }) || face(now).is_some()
                 || dial(now).is_some()
         }
-        Want::Date { .. } => now.elements.iter().any(|e| {
-            matches!(
-                id(e),
-                "date_picker_header_date" | "mtrl_picker_header_toggle"
-            )
-        }),
+        Want::Date { .. } => {
+            now.elements.iter().any(|e| {
+                matches!(
+                    id(e),
+                    "date_picker_header_date" | "mtrl_picker_header_toggle"
+                )
+            }) || compose && face(now).is_none() && dial(now).is_none()
+        }
     };
     confirm(now, None)
-        .filter(|_| there && now.dialog_in_front())
+        .filter(|_| there && (compose || now.dialog_in_front()))
         .map(|e| e.r#ref)
 }
 

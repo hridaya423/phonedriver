@@ -42,6 +42,12 @@ pub fn step(line: &str) -> Result<Value, String> {
     {
         return Ok(json!({"tool": "swipe", "direction": way}));
     }
+    if let Some((from, to)) = line
+        .strip_prefix("drag ")
+        .and_then(|way| way.rsplit_once(" to "))
+    {
+        return Ok(json!({"tool": "swipe", "from": plain(from), "to": plain(to)}));
+    }
     if let Some(url) = line.strip_prefix("open ").filter(|to| to.contains("://")) {
         return Ok(json!({"tool": "launch", "url": url.trim()}));
     }
@@ -68,6 +74,7 @@ const WORDS: &[(&str, Make)] = &[
         |t| json!({"tool": "tap", "target": t, "long": 800}),
     ),
     ("select ", |t| json!({"tool": "select", "matching": t})),
+    ("read each ", |t| json!({"tool": "each", "matching": t})),
     ("read ", |t| json!({"tool": "snapshot", "find": t})),
     ("check ", |t| json!({"tool": "check", "target": t})),
     ("wait for ", |t| json!({"tool": "wait", "condition": t})),

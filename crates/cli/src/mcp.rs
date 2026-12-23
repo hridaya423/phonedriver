@@ -55,6 +55,8 @@ pub struct Mcp {
     told: Told,
     /// The last screenshot this server returned, for `compare`.
     last_shot: Arc<Mutex<Option<Shot>>>,
+    /// The last picture sent with a reply, by its hash: the same one is not sent twice.
+    pictured: Arc<Mutex<u64>>,
     /// Where `replay` reads a relative steps file and the only folder it saves one in; the working directory when
     /// it is not set.
     folder: Option<PathBuf>,
@@ -345,6 +347,21 @@ impl Touch {
             Touch::Resume(_) => return (Vec::new(), false),
         };
         (expect.clone().unwrap_or_default(), keep.unwrap_or(false))
+    }
+
+    fn device(&self) -> Option<String> {
+        match self {
+            Touch::Tap(a) => a.device.clone(),
+            Touch::Type(a) => a.device.clone(),
+            Touch::Swipe(a) => a.device.clone(),
+            Touch::Scroll(a) => a.device.clone(),
+            Touch::Press(a) => a.device.clone(),
+            Touch::Launch(a) => a.device.clone(),
+            Touch::Batch(a) => a.device.clone(),
+            Touch::Do(a) => a.device.clone(),
+            Touch::Set(a) => a.device.clone(),
+            Touch::Resume(a) => a.device.clone(),
+        }
     }
 
     fn parse(tool: &str, args: serde_json::Value) -> Result<Option<Touch>, serde_json::Error> {
@@ -1105,6 +1122,12 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
             None => Err("`select` needs `matching`".into()),
         };
     }
+    if tool == "each" {
+        return match rest["matching"].as_str() {
+            Some(text) => Ok(vec![json!({"kind": "each", "matching": text})]),
+            None => Err("`each` needs `matching`".into()),
+        };
+    }
     if tool == "assert" {
         let mut step = assert_step(rest)?;
         if let Some(target) = step["target"].as_str() {
@@ -1211,6 +1234,7 @@ impl Mcp {
             held: Arc::default(),
             told: Told::default(),
             last_shot: Arc::default(),
+            pictured: Arc::default(),
             folder: None,
             files: None,
             exposed: Arc::default(),
@@ -1896,6 +1920,69 @@ impl Mcp {
 
     /// Every tool that touches the screen, on either protocol: `channel` says how the human is asked.
     async fn touch(&self, channel: Channel<'_>, key: String, tool: Touch) -> Outcome {
+        let device = tool.device();
+        let secret = match &tool {
+            Touch::Type(a) => a.secret == Some(true),
+            Touch::Set(a) => a.fields.iter().any(|f| f.secret == Some(true)),
+            _ => false,
+        };
+        match self.touched(channel, key, tool).await {
+            done if secret => done,
+            Outcome::Done(done) => Outcome::Done(self.with_picture(done, device).await),
+            asked => asked,
+        }
+    }
+
+    /// The reply with a picture of the screen where a good part of it is drawn and nothing in the lines says what:
+    /// a game, a map, a card an app lists as one button. An agent asked for it in a call of its own after every tap.
+    async fn with_picture(
+        &self,
+        mut done: CallToolResult,
+        device: Option<String>,
+    ) -> CallToolResult {
+        if done.content.iter().any(|c| c.as_image().is_some()) {
+            return done;
+        }
+        // What a touch changed only in the drawing (a star filled in) is looked at next in any case.
+        let redrawn = done.content.iter().any(|c| {
+            c.as_text()
+                .is_some_and(|t| t.text.contains(crate::commands::REDRAWN))
+        });
+        let globals = self.globals(device);
+        let shot = self
+            .with_client(async |client| {
+                let mut params = json!({"inline": true, "inline_only": true, "drawn": !redrawn});
+                if !client.keeps_inline_shot() {
+                    return Ok(None);
+                }
+                if let Some(d) = &globals.device {
+                    params["device"] = json!(d);
+                }
+                crate::commands::put_display(&mut params, globals.display);
+                let reply = client.call("screenshot", params).await?;
+                Ok(reply["data_b64"].as_str().map(String::from))
+            })
+            .await;
+        let Ok(Some(data)) = shot else {
+            return done;
+        };
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            data.hash(&mut h);
+            h.finish()
+        };
+        let had = std::mem::replace(&mut *self.pictured.lock().await, hash);
+        if had != hash {
+            if had == 0 && !redrawn {
+                done.content.push(ContentBlock::text(DRAWN));
+            }
+            done.content.push(ContentBlock::image(data, "image/png"));
+        }
+        done
+    }
+
+    async fn touched(&self, channel: Channel<'_>, key: String, tool: Touch) -> Outcome {
         let (expect, keep) = tool.orders();
         if keep && let Err(f) = self.keep_orders(&expect).await {
             return Outcome::Done(failure(&f));
@@ -2168,6 +2255,9 @@ impl Mcp {
     }
 }
 
+/// What goes before a picture sent with a reply.
+const DRAWN: &str = "The app lists little of what it draws, so here is the screen. Points on it are steps too, several in one `do`: `tap 120,340`, `hold 120,340`, `drag 120,340 to 120,500`, `120,340 = text` to type over what a field drawn there holds.";
+
 /// What `guarded_steps` runs: the rest of a batch, or an exposed run from a step.
 enum Steps<'a> {
     Batch(&'a [serde_json::Value]),
@@ -2252,12 +2342,6 @@ fn set_wire(fields: &[SetField]) -> Result<serde_json::Value, String> {
     let mut all = Vec::new();
     for f in fields {
         let target = crate::commands::parse_target(&f.field);
-        if target.get("point").is_some() {
-            return Err(format!(
-                "`{}` is a point, and a field is an element named by its text or its ref",
-                f.field
-            ));
-        }
         let mut one = json!({"field": target, "value": f.value});
         if f.secret == Some(true) {
             one["secret"] = json!(true);
@@ -3348,7 +3432,9 @@ impl Mcp {
             save_fixture: None,
             fixture_dir: None,
         });
-        self.run(a.device, verb, None).await
+        let device = a.device.clone();
+        let seen = self.run(a.device, verb, None).await;
+        self.with_picture(seen, device).await
     }
 
     #[tool(
@@ -3596,7 +3682,7 @@ impl Mcp {
 
     #[tool(
         name = "do",
-        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `hold X`, `swipe left`, `open https://…`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. End with `read` only to get the whole of a long page. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
+        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `hold X`, `drag X to Y`, `read each Order*` opens every such row in turn and reads it (`read each *`: every row of the list), `swipe left`, `open https://…`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. End with `read` only to get the whole of a long page. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
         annotations(title = "Do a job")
     )]
     async fn do_job(
@@ -4301,8 +4387,8 @@ mod tests {
         now.heard("greeted").await;
         let methods = now.methods().await;
         assert_eq!(
-            methods.iter().filter(|m| *m == "hello").count(),
-            1,
+            methods.iter().take(3).collect::<Vec<_>>(),
+            ["hello", "greeted", "snapshot"],
             "{methods:?}"
         );
         assert!(

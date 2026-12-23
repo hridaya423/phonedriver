@@ -63,7 +63,7 @@ const EXPANDERS: &[&str] = &[
 /// Words that name one act in different apps. A tap on one of them is meant as a tap on another only when nothing on
 /// screen has the word itself.
 const SAME: &[&[&str]] = &[
-    &["add", "create", "new", "compose"],
+    &["add", "create", "new", "compose", "insert"],
     &["save", "done", "apply"],
     &["search", "find"],
     &["settings", "preferences"],
@@ -138,6 +138,10 @@ const FILLER: &[&str] = &[
 const PROBES: usize = 12;
 const DEPTH: usize = 3;
 const TIME: Duration = Duration::from_secs(25);
+/// The most rows `read each` opens, how long it goes on, and how much it prints of one.
+const EACH: usize = 60;
+const EACH_TIME: Duration = Duration::from_secs(240);
+const EACH_TEXT: usize = 700;
 /// How many screens of a list `select` goes down.
 const PAGES: usize = 12;
 /// How many lines from further down a page a `read` adds.
@@ -257,6 +261,55 @@ fn folded(e: &Element) -> String {
     phonedriver_core::text::fold(label.trim())
 }
 
+/// Everything an element says, as one line.
+fn told(e: &Element) -> String {
+    let mut said: Vec<&str> = Vec::new();
+    for t in [&e.label, &e.value, &e.hint].into_iter().flatten() {
+        let t = t.trim();
+        if !t.is_empty() && !said.contains(&t) {
+            said.push(t);
+        }
+    }
+    said.join(" · ")
+}
+
+/// How far the rows of a list went between two reads of it: the way that brings most of them onto a row of the same
+/// words and, where rows alike leave a choice, the one nearest to how far they were meant to go.
+fn moved(before: &[(Ref, String, Rect)], after: &[(Ref, String, Rect)], meant: f32) -> Option<f32> {
+    let ways = before.iter().flat_map(|(_, name, at)| {
+        after
+            .iter()
+            .filter(move |(_, n, _)| n == name)
+            .map(move |(_, _, to)| to.y - at.y)
+    });
+    let agree = |by: f32| {
+        before
+            .iter()
+            .filter(|(_, name, at)| {
+                after
+                    .iter()
+                    .any(|(_, n, to)| n == name && (to.y - at.y - by).abs() < 2.0)
+            })
+            .count()
+    };
+    ways.max_by(|a, b| {
+        agree(*a)
+            .cmp(&agree(*b))
+            .then((b - meant).abs().total_cmp(&(a - meant).abs()))
+    })
+}
+
+fn said_by_all(read: &[(String, Vec<String>)], common: &HashSet<String>) -> Vec<String> {
+    read.first()
+        .map(|(_, said)| {
+            said.iter()
+                .filter(|t| common.contains(*t))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn answers(e: &Element) -> bool {
     e.state.contains(ElementState::ENABLED)
         && (e.actions.intersects(Actions::TAP | Actions::EDIT) || e.role.is_text_entry())
@@ -341,7 +394,7 @@ fn by_id(now: &Rendered, want: &str) -> Option<Ref> {
 fn by_shown(now: &Rendered, want: &str) -> Option<Ref> {
     let want = phonedriver_core::text::fold(want.trim());
     let mut holds = now.elements.iter().filter(|e| {
-        e.role.is_text_entry()
+        (e.role.is_text_entry() || e.role == Role::Menu)
             && e.value
                 .as_deref()
                 .is_some_and(|v| phonedriver_core::text::fold(v.trim()) == want)
@@ -517,13 +570,58 @@ fn fits(matching: &str, label: &str) -> bool {
 }
 
 /// Of several controls with the asked name, the one the job means: the one that came up last, else the one in front.
+/// The page's one floating button with no label, for words that a button beside it had on an earlier page: an empty
+/// page says "Add reminder", and once it lists one only the bare button is left.
+fn unnamed(s: &Session, now: &Rendered, want: &str) -> Option<Ref> {
+    let want = phonedriver_core::text::fold(want.trim());
+    let floating = |page: &Rendered| {
+        let mut bare = (0..page.elements.len()).filter(|&i| {
+            let e = &page.elements[i];
+            e.role == Role::Button
+                && answers(e)
+                && told(e).is_empty()
+                && page.parents[i].is_none_or(|p| page.elements[p].collection.is_none())
+        });
+        bare.next().filter(|_| bare.next().is_none())
+    };
+    let at = floating(now)?;
+    let b = &now.elements[at].bounds;
+    s.pages
+        .iter()
+        .any(|page| {
+            page.elements
+                .iter()
+                .any(|e| e.role == Role::Button && answers(e) && folded(e) == want)
+                && floating(page).is_some_and(|i| page.elements[i].bounds == *b)
+        })
+        .then(|| now.elements[at].r#ref)
+}
+
+/// The first of the rows of one list that hold these words and say all the same (an entry kept twice).
+fn first_alike(now: &Rendered, want: &str) -> Option<Ref> {
+    let rows: Vec<usize> = (0..now.elements.len())
+        .filter(|&i| {
+            let e = &now.elements[i];
+            answers(e) && phonedriver_core::text::fold(&told(e)).contains(want)
+        })
+        .collect();
+    let first = *rows.first()?;
+    let listed = now.parents[first].is_some_and(|p| now.elements[p].collection.is_some());
+    let same = rows.iter().all(|&i| {
+        told(&now.elements[i]) == told(&now.elements[first])
+            && now.parents[i] == now.parents[first]
+            && !switches(now, &now.elements[i])
+    });
+    (listed && same).then(|| now.elements[first].r#ref)
+}
+
 fn foremost(s: &Session, now: &Rendered, want: &str, opens: bool) -> Option<Ref> {
     let want = phonedriver_core::text::fold(want.trim());
     let named: Vec<usize> = (0..now.elements.len())
         .filter(|&i| answers(&now.elements[i]) && folded(&now.elements[i]) == want)
         .collect();
     if named.len() < 2 {
-        return None;
+        return first_alike(now, &want).filter(|_| opens && named.is_empty());
     }
     // The magnifier and the box beside it, both `Search`.
     let mut boxes = named
@@ -632,6 +730,33 @@ fn in_its_place(s: &Session, now: &Rendered, field: Ref) -> Option<Ref> {
         .next()
         .filter(|_| there.next().is_none())
         .map(|e| e.r#ref)
+}
+
+/// The part of a person's name a form asks for apart: `Surname` is its `Last name`, and a `Name` of one word its
+/// `First name`.
+fn name_part(now: &Rendered, want: &str, value: &str) -> Option<Ref> {
+    const FIRST: &[&str] = &["first", "given", "forename"];
+    const LAST: &[&str] = &["last", "surname", "family"];
+    let asked = words(want);
+    let has = |of: &[String], any: &[&str]| of.iter().any(|w| any.contains(&w.as_str()));
+    let part = |any: &[&str]| {
+        let mut fields = now.elements.iter().filter(|e| {
+            let of = words(&folded(e));
+            answers(e)
+                && e.role.is_text_entry()
+                && has(&of, any)
+                && (has(&of, &["name"]) || has(&of, &["surname", "forename"]))
+        });
+        fields.next().filter(|_| fields.next().is_none())
+    };
+    let (first, last) = (part(FIRST)?, part(LAST)?);
+    if has(&asked, FIRST) {
+        return Some(first.r#ref);
+    }
+    if has(&asked, LAST) {
+        return Some(last.r#ref);
+    }
+    (asked == ["name"] && value.split_whitespace().count() == 1).then_some(first.r#ref)
 }
 
 /// Something typed would be lost by leaving this screen. What is typed in a search is not.
@@ -882,9 +1007,38 @@ pub(super) fn effect(before: &Rendered, now: &Rendered) -> Option<String> {
     (!said.is_empty()).then(|| said.join("; "))
 }
 
+/// What the taps of this job that add something said: a form that `New event` opened is kept by its `Insert event`.
+fn opened_by(s: &Session) -> Vec<Vec<String>> {
+    s.taps
+        .iter()
+        .map(|label| words(label))
+        .filter(|w| w.first().is_some_and(|w| w == "add"))
+        .collect()
+}
+
+/// The button that keeps a form as its own title or the tap that opened it says (`Insert event`).
+fn keeper(page: &Rendered, opened: &[Vec<String>]) -> Option<String> {
+    page.elements
+        .iter()
+        .find(|e| {
+            let of = words(&folded(e));
+            let titled = || {
+                page.elements
+                    .iter()
+                    .any(|t| t.r#ref != e.r#ref && words(&folded(t)) == of)
+            };
+            e.role == Role::Button
+                && of.first().is_some_and(|w| w == "add")
+                && (opened.contains(&of) || of.len() > 1 && titled())
+        })
+        .and_then(|e| e.label.clone())
+}
+
 /// A page that ends a job with typed text on it and no button that saves it.
 pub(super) fn unsaved(now: &Rendered) -> bool {
     editing(now)
+        && now.header.keyboard.is_none()
+        && keeper(now, &[]).is_none()
         && !now.elements.iter().any(|e| {
             let has = words(&folded(e));
             answers(e)
@@ -1091,15 +1245,19 @@ fn unasked(params: &ActParams, action: Action) -> ActParams {
 }
 
 /// The control a step names, and whether it names it to set it.
-pub(super) fn wanted(action: &Action) -> Option<(Target, bool)> {
-    let (target, field) = match action {
+fn aimed_by(action: &Action) -> Option<(&Target, bool)> {
+    Some(match action {
         Action::Tap { target, .. } => (target, false),
         Action::Type {
             into: Some(into), ..
         } => (into, true),
         Action::Set { fields, .. } => (&fields.first()?.field, true),
         _ => return None,
-    };
+    })
+}
+
+pub(super) fn wanted(action: &Action) -> Option<(Target, bool)> {
+    let (target, field) = aimed_by(action)?;
     matches!(target, Target::Text { .. }).then(|| (target.clone(), field))
 }
 
@@ -1156,6 +1314,31 @@ pub(super) fn lost(done: &Result<ActionResult, Error>, target: &Target) -> bool 
 }
 
 impl Actor {
+    /// Does a step on a control named by its id that was not on screen: under the keyboard, or further along the page.
+    pub(super) async fn reach_id(
+        &mut self,
+        s: &mut Session,
+        params: &ActParams,
+    ) -> Result<Option<ActionResult>, Error> {
+        let Some((target @ Target::Id { .. }, _)) = aimed_by(&params.action) else {
+            return Ok(None);
+        };
+        let now = self.without_keyboard(s).await?;
+        if s.resolve(target, &now).is_err() {
+            let consent = Consent {
+                approval: params.approval,
+                ask: params.ask.clone(),
+                approved: params.approved.clone(),
+            };
+            match self.look_for(s, &consent, Config::action(), target).await {
+                Ok(_) => {}
+                Err(Error::NotFound { .. }) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        self.act_on(s, params.clone()).await.map(Some)
+    }
+
     /// Does a step whose control was not on screen, once it has been found. `None` when it was not; the screen is then
     /// the one the step began on, or where the look could not come back from.
     pub(super) async fn reach(
@@ -1298,7 +1481,7 @@ impl Actor {
             )));
         }
         if !field && KEEPS.contains(&phonedriver_core::text::fold(want.trim()).as_str()) {
-            return self.keep(s, params, want).await;
+            return self.keep(s, params, want, &passed).await;
         }
         let mut hunt = Hunt {
             ask: params.ask.clone(),
@@ -1625,9 +1808,27 @@ impl Actor {
         let Some((target, field)) = wanted(&params.action) else {
             return Ok(None);
         };
-        let (Some(now), Target::Text { text: want, .. }) = (s.last.clone(), &target) else {
+        let (Some(mut now), Target::Text { text: want, .. }) = (s.last.clone(), &target) else {
             return Ok(None);
         };
+        // A form is titled as the button at its end is: `Insert event` on a page of that name is the button.
+        if !field && editing(&now) && only_names_the_page(s, &target, &now) {
+            now = self.without_keyboard(s).await?;
+            let button = Target::Text {
+                text: want.clone(),
+                role: Some(Role::Button),
+            };
+            let further = looks(&now).iter().any(|w| w.direction == Direction::Down);
+            if further || s.resolve(&button, &now).is_ok() {
+                let mut press = params.clone();
+                press.action = aimed_at(&params.action, button.clone());
+                let done = self.act_on(s, press).await;
+                if !lost(&done, &button) {
+                    return Ok(Some(done));
+                }
+                now = self.fresh(s).await?;
+            }
+        }
         if !field && only_names_the_page(s, &target, &now) {
             let mut there = self.look(s, None).await?;
             there.summary = format!("already on {}", quote(want));
@@ -1664,7 +1865,13 @@ impl Actor {
                 ..
             }
         );
+        let part = match &params.action {
+            Action::Set { fields, .. } => name_part(&now, want, &fields[0].value),
+            _ => None,
+        };
         let front = match s.resolve(&target, &now) {
+            Err(Error::Ambiguous { .. }) if part.is_some() => part,
+            Err(Error::NotFound { .. }) if part.is_some() => part,
             Err(Error::Ambiguous { .. }) => {
                 foremost(s, &now, want, opens).or_else(|| in_the_row(&now, want).filter(|_| field))
             }
@@ -1681,6 +1888,22 @@ impl Actor {
         if !field && (yes || DISSENT.contains(&said.as_str())) {
             return self.answer(s, params, want, yes).await.map(|r| Some(Ok(r)));
         }
+        // The keyboard covers the end of a form, where its button is, and leaves half a screen to look through.
+        if !field && now.header.keyboard.is_some() {
+            now = self.without_keyboard(s).await?;
+            if s.resolve(&target, &now).is_ok() {
+                return Ok(Some(self.act_on(s, params.clone()).await));
+            }
+        }
+        if !field
+            && KEEPS.contains(&said.as_str())
+            && let Some(label) = keeper(&now, &opened_by(s))
+        {
+            return self
+                .press_keeper(s, params, want, label)
+                .await
+                .map(|r| Some(Ok(r)));
+        }
         let valued = match &params.action {
             Action::Set { fields, .. } => {
                 let open = Want::parse(&fields[0].value)
@@ -1689,9 +1912,11 @@ impl Actor {
                 open.or_else(|| by_shown(&now, want))
                     .or_else(|| by_value(&now, want, &fields[0].value))
             }
+            Action::Tap { .. } => by_shown(&now, want),
             _ => None,
         };
         let near = valued
+            .or_else(|| unnamed(s, &now, want).filter(|_| !field))
             .or_else(|| {
                 alike(&now, want, field)
                     .filter(|e| !s.titles(e))
@@ -1788,6 +2013,35 @@ impl Actor {
         Ok(there)
     }
 
+    pub(super) async fn without_keyboard(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        let mut now = self.fresh(s).await?;
+        if now.header.keyboard.is_some() {
+            self.device()?.hide_keyboard().await?;
+            now = self.at_rest(s).await?;
+        }
+        Ok(now)
+    }
+
+    async fn press_keeper(
+        &mut self,
+        s: &mut Session,
+        params: &ActParams,
+        want: &str,
+        label: String,
+    ) -> Result<ActionResult, Error> {
+        let mut press = params.clone();
+        press.action = aimed_at(
+            &params.action,
+            Target::Text {
+                text: label,
+                role: Some(Role::Button),
+            },
+        );
+        let mut done = self.act_on(s, press).await?;
+        done.summary.push_str(&format!(" for {}", quote(want)));
+        Ok(done)
+    }
+
     /// `Save` on a page with no such button: a page of typed text is left by `back`, which is what keeps it there, and
     /// one of switches has kept them already. `None` where a button with no name may be the one.
     async fn keep(
@@ -1795,8 +2049,17 @@ impl Actor {
         s: &mut Session,
         params: &ActParams,
         want: &str,
+        passed: &[Rendered],
     ) -> Result<Option<ActionResult>, Error> {
-        let now = self.fresh(s).await?;
+        let now = self.without_keyboard(s).await?;
+        let opened = opened_by(s);
+        let keeper = [&now]
+            .into_iter()
+            .chain(passed)
+            .find_map(|page| keeper(page, &opened));
+        if let Some(label) = keeper {
+            return self.press_keeper(s, params, want, label).await.map(Some);
+        }
         let wide = now.header.device.as_ref().map_or(0.0, |d| d.screen.w);
         let unnamed = now.elements.iter().any(|e| {
             let at = e.bounds.center();
@@ -1819,7 +2082,7 @@ impl Actor {
         self.back_in_the_app(s, params, &now, None).await?;
         there
             .summary
-            .push_str(", so went back, which saves in most such apps");
+            .push_str(", so went back, which saves in most apps like that: see below that it did");
         Ok(Some(there))
     }
 
@@ -2701,6 +2964,373 @@ impl Actor {
         Ok(done)
     }
 
+    /// Opens every row that fits, or every row of the list where none does, reads what its page or the row itself then
+    /// shows, and comes back: a comparison of details that a list does not print, in one step.
+    pub(super) async fn read_each(
+        &mut self,
+        s: &mut Session,
+        params: &ActParams,
+        matching: &str,
+    ) -> Result<ActionResult, Error> {
+        let began = Instant::now();
+        let mut list = self.fresh(s).await?;
+        for _ in 0..PAGES * 2 {
+            let area = |e: &Element| e.bounds.w * e.bounds.h;
+            let Some(up) = list
+                .elements
+                .iter()
+                .filter(|e| e.actions.contains(Actions::SCROLL_UP))
+                .max_by(|a, b| area(a).total_cmp(&area(b)))
+                .map(|e| e.r#ref)
+            else {
+                break;
+            };
+            let scroll = Action::Scroll {
+                direction: Direction::Up,
+                within: Some(Target::Ref { r#ref: up }),
+                until: None,
+                max: None,
+                collect: None,
+            };
+            let above = self.press_for(s, params, scroll).await?;
+            if matches!(diff(&list, &above), DiffOrFull::Diff(c) if c.is_empty()) {
+                break;
+            }
+            list = above;
+        }
+        let rows_of = |now: &Rendered, any: bool| -> Vec<(Ref, String, Rect)> {
+            let holder = looks(now)
+                .into_iter()
+                .filter_map(|way| now.index_of(way.holder))
+                .chain((0..now.elements.len()).filter(|&i| now.elements[i].collection.is_some()))
+                .max_by(|a, b| {
+                    let area = |i: usize| now.elements[i].bounds.w * now.elements[i].bounds.h;
+                    area(*a).total_cmp(&area(*b))
+                });
+            let under = |mut i: usize, of: usize| loop {
+                match now.parents.get(i).copied().flatten() {
+                    Some(p) if p == of => break true,
+                    Some(p) => i = p,
+                    None => break false,
+                }
+            };
+            let mut rows: Vec<(usize, &Element)> = now
+                .elements
+                .iter()
+                .enumerate()
+                .filter(|(i, e)| {
+                    answers(e)
+                        && e.actions.contains(Actions::TAP)
+                        && !e.role.is_text_entry()
+                        && !matches!(
+                            e.role,
+                            Role::Tab | Role::Switch | Role::Checkbox | Role::Radio
+                        )
+                        && !e.state.contains(ElementState::CHECKABLE)
+                        && !told(e).is_empty()
+                        && (any || fits(matching, &told(e)))
+                        && holder.is_none_or(|h| under(*i, h))
+                        && (!any
+                            || holder.is_none_or(|h| e.bounds.w * 2.0 > now.elements[h].bounds.w))
+                })
+                .collect();
+            let taken: Vec<usize> = rows.iter().map(|(i, _)| *i).collect();
+            rows.retain(|(i, _)| !taken.iter().any(|t| t != i && under(*i, *t)));
+            rows.into_iter()
+                .map(|(_, e)| (e.r#ref, told(e), e.bounds))
+                .collect()
+        };
+        let any = matching == "*" || rows_of(&list, false).is_empty();
+        let tap = |at: Ref| Action::Tap {
+            target: Target::Ref { r#ref: at },
+            count: None,
+            long: None,
+            select: None,
+        };
+        let point = |x: f32, y: f32| Target::Point {
+            point: crate::wire::PointJson { x, y },
+        };
+        let back = || Action::Press { key: "back".into() };
+        let mut read: Vec<(String, Vec<String>)> = Vec::new();
+        let mut why = None;
+        // Where the row read last is on the list as it is now, and whether rows open where they are.
+        let mut last: Option<(f32, f32)> = None;
+        let mut unfolds = false;
+        for _ in 0..EACH * 3 {
+            let here = rows_of(&list, any);
+            let next = here.iter().find(|(_, _, at)| {
+                last.is_none_or(|(x, y)| at.y > y + 1.0 || at.y > y - 1.0 && at.x > x + 1.0)
+            });
+            let down = looks(&list)
+                .into_iter()
+                .find(|way| way.direction == Direction::Down)
+                .and_then(|way| Some(list.elements[list.index_of(way.holder)?].clone()));
+            let low = |at: &Rect| {
+                down.as_ref()
+                    .is_some_and(|h| at.y > h.bounds.y + h.bounds.h * 0.45)
+            };
+            let Some((at, name, _)) =
+                next.filter(|(_, _, at)| !(unfolds && last.is_some() && low(at)))
+            else {
+                let Some(holder) = down else {
+                    break;
+                };
+                let top = holder.bounds.y + holder.bounds.h * 0.2;
+                // The row read last goes near the top: it stays whole in sight, so the rows after it are known from the ones
+                // before it, alike or not.
+                let from = last.map(|(_, y)| y).filter(|y| *y > top + 20.0);
+                let meant = from.map_or(-holder.bounds.h * 0.7, |y| top - y);
+                let move_on = match from {
+                    Some(y) => Action::Drag {
+                        from: point(holder.bounds.center().x, y),
+                        to: point(holder.bounds.center().x, top),
+                    },
+                    None => Action::Scroll {
+                        direction: Direction::Down,
+                        within: Some(Target::Ref {
+                            r#ref: holder.r#ref,
+                        }),
+                        until: None,
+                        max: None,
+                        collect: None,
+                    },
+                };
+                self.press_for(s, params, move_on).await?;
+                let further = self.at_rest(s).await?;
+                let after = rows_of(&further, any);
+                let same = here.len() == after.len()
+                    && here
+                        .iter()
+                        .zip(&after)
+                        .all(|(a, b)| a.1 == b.1 && (a.2.y - b.2.y).abs() < 1.0);
+                if same {
+                    match next {
+                        Some(_) => unfolds = false,
+                        None => break,
+                    }
+                } else if let Some((x, y)) = last {
+                    let Some(by) = moved(&here, &after, meant) else {
+                        why = Some("the list went further than the rows in sight".into());
+                        break;
+                    };
+                    last = Some((x, y + by));
+                }
+                list = further;
+                continue;
+            };
+            if read.len() == EACH || began.elapsed() > EACH_TIME {
+                why = Some(format!("stopped after {} rows", read.len()));
+                break;
+            }
+            let (at, name) = (*at, name.clone());
+            last = next.map(|(_, _, at)| (at.x, at.y));
+            self.press_for(s, params, tap(at)).await?;
+            let opened = self.at_rest(s).await?;
+            // The page is still there when most of what it said beside its rows is.
+            let beside: HashSet<String> = list
+                .elements
+                .iter()
+                .filter(|e| !here.iter().any(|(_, _, at)| at.contains(e.bounds)))
+                .map(told)
+                .filter(|t| !t.is_empty())
+                .collect();
+            let shown: HashSet<String> = opened.elements.iter().map(told).collect();
+            let kept = beside.intersection(&shown).count();
+            if opened.header.popup || kept * 3 > beside.len() * 2 {
+                unfolds = !opened.header.popup;
+                let mut had: HashMap<String, usize> = HashMap::new();
+                for e in &list.elements {
+                    *had.entry(told(e)).or_default() += 1;
+                }
+                let mut said: Vec<String> = Vec::new();
+                let mut more = |page: &Rendered, had: &mut HashMap<String, usize>, on: bool| {
+                    for t in page.elements.iter().map(told).filter(|t| !t.is_empty()) {
+                        match had.get_mut(&t).filter(|n| **n > 0) {
+                            Some(n) => *n -= 1,
+                            None if t == name => {}
+                            // Another row, cut by the edge.
+                            None if on && here.iter().any(|(_, n, _)| n.contains(&t)) => {}
+                            None => {
+                                let t = match t.strip_prefix(&name) {
+                                    Some(more) => more.trim_start_matches(" · ").to_string(),
+                                    None => t,
+                                };
+                                if !said.contains(&t) {
+                                    said.push(t);
+                                }
+                            }
+                        }
+                    }
+                };
+                more(&opened, &mut had.clone(), false);
+                // The last row unfolds past the end of the screen.
+                let mut opened = opened;
+                let past = looks(&opened)
+                    .into_iter()
+                    .find(|way| way.direction == Direction::Down)
+                    .filter(|_| unfolds && down.is_none());
+                if let Some(past) = past {
+                    let scroll = Action::Scroll {
+                        direction: Direction::Down,
+                        within: Some(Target::Ref { r#ref: past.holder }),
+                        until: None,
+                        max: None,
+                        collect: None,
+                    };
+                    self.press_for(s, params, scroll).await?;
+                    opened = self.at_rest(s).await?;
+                    more(&opened, &mut had, true);
+                }
+                read.push((name.clone(), said));
+                let close = match opened.header.popup {
+                    true => Some(back()),
+                    false => rows_of(&opened, true)
+                        .iter()
+                        .filter(|(_, n, _)| n.starts_with(name.as_str()))
+                        .min_by(|a, b| {
+                            let off = |r: &Rect| (r.y - last.unwrap_or_default().1).abs();
+                            off(&a.2).total_cmp(&off(&b.2))
+                        })
+                        .map(|(at, _, _)| tap(*at)),
+                };
+                if let Some(close) = close {
+                    self.press_for(s, params, close).await?;
+                }
+            } else {
+                let mut said: Vec<String> = Vec::new();
+                for page in self.whole_page(s, &opened).await? {
+                    for t in page.elements.iter().map(told) {
+                        if !t.is_empty() && !said.contains(&t) {
+                            said.push(t);
+                        }
+                    }
+                }
+                read.push((name.clone(), said));
+                for _ in 0..2 {
+                    let now = self.press_for(s, params, back()).await?;
+                    if rows_of(&now, any).iter().any(|(_, n, _)| *n == name) {
+                        break;
+                    }
+                }
+            }
+            let now = self.at_rest(s).await?;
+            let after = rows_of(&now, any);
+            if after.is_empty() {
+                why = Some(format!(
+                    "`back` did not return to the list from {}",
+                    quote(&name)
+                ));
+                break;
+            }
+            let Some(by) = moved(&here, &after, 0.0) else {
+                why = Some("the list moved when a row was closed".into());
+                break;
+            };
+            last = last.map(|(x, y)| (x, y + by));
+            list = now;
+        }
+        if read.is_empty() && why.is_none() {
+            return Err(Error::NotFound {
+                query: matching.into(),
+                similar: Box::default(),
+                scrolls: Vec::new(),
+                looked: Box::default(),
+                stayed: false,
+                above: false,
+                dialog: list.dialog_over(),
+                covered: None,
+                held: None,
+                screen: None,
+            });
+        }
+        // What every page says, as its menus and headings, is no answer.
+        let common: HashSet<String> = match read.as_slice() {
+            [first, rest @ ..] if rest.len() > 1 => first
+                .1
+                .iter()
+                .filter(|t| rest.iter().all(|(_, said)| said.contains(t)))
+                .cloned()
+                .collect(),
+            _ => HashSet::new(),
+        };
+        let mut done = self.look(s, None).await?;
+        done.nochange = None;
+        done.summary = format!("read each of {} rows", read.len());
+        if let Some(why) = why {
+            done.summary.push_str(&format!(" · {why}"));
+        }
+        let mut lines: Vec<String> = read
+            .iter()
+            .map(|(name, said)| {
+                let own: Vec<&str> = said
+                    .iter()
+                    .filter(|t| !common.contains(*t) && *t != name)
+                    .map(String::as_str)
+                    .collect();
+                let mut own = own.join(" · ");
+                if own.chars().count() > EACH_TEXT {
+                    own = own.chars().take(EACH_TEXT).chain(['…']).collect();
+                }
+                format!("{}: {own}", quote(name))
+            })
+            .collect();
+        if !common.is_empty() {
+            let all: Vec<String> = said_by_all(&read, &common);
+            lines.push(format!("on every one: {}", all.join(" · ")));
+        }
+        done.rows = lines;
+        Ok(done)
+    }
+
+    /// The screen once two reads of it say the same: a row that unfolds is drawn a line at a time.
+    async fn at_rest(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        let said = |r: &Rendered| -> Vec<(String, i32)> {
+            r.elements
+                .iter()
+                .map(|e| (told(e), e.bounds.y as i32))
+                .collect()
+        };
+        let mut now = self.fresh(s).await?;
+        for _ in 0..8 {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let again = self.fresh(s).await?;
+            if said(&again) == said(&now) {
+                return Ok(again);
+            }
+            now = again;
+        }
+        Ok(now)
+    }
+
+    /// The page in front and every screen of it further down; it is left where it ends.
+    async fn whole_page(
+        &mut self,
+        s: &mut Session,
+        first: &Rendered,
+    ) -> Result<Vec<Rendered>, Error> {
+        let mut pages = vec![first.clone()];
+        if !looks(first).iter().any(|w| w.direction == Direction::Down) {
+            return Ok(pages);
+        }
+        self.passed.clear();
+        let consent = Consent {
+            approval: None,
+            ask: Vec::new(),
+            approved: None,
+        };
+        let nothing = Target::Text {
+            text: "\u{1}".into(),
+            role: None,
+        };
+        match self.look_for(s, &consent, Config::action(), &nothing).await {
+            Err(Error::NotFound { .. }) | Ok(_) => {}
+            Err(e) => return Err(e),
+        }
+        pages.extend(std::mem::take(&mut self.passed));
+        pages.push(self.fresh(s).await?);
+        Ok(pages)
+    }
+
     /// The screen as `look` lists it, and what is further down the page, which is then where it was.
     pub(super) async fn look_down(&mut self, s: &mut Session) -> Result<ActionResult, Error> {
         let first = self.fresh(s).await?;
@@ -2735,7 +3365,11 @@ impl Actor {
                     .to_string()
             };
             let ends = self.fresh(s).await?;
-            let mut had: HashSet<String> = ends.elements.iter().map(|e| line(&ends, e)).collect();
+            // Rows alike are as many as one screen shows of them at once.
+            let mut had: HashMap<String, usize> = HashMap::new();
+            for e in &ends.elements {
+                *had.entry(line(&ends, e)).or_default() += 1;
+            }
             let mut pages = vec![first];
             pages.extend(std::mem::take(&mut self.passed));
             // A row the edge of the screen cut shows the end of what the whole row says.
@@ -2746,12 +3380,20 @@ impl Actor {
                 .flat_map(|p| p.elements.iter().filter_map(says))
                 .collect();
             for page in &pages {
+                let mut here: HashMap<String, usize> = HashMap::new();
                 for e in &page.elements {
                     let row = line(page, e);
                     let cut = says(e).is_some_and(|v| {
                         v.contains(" · ") && whole.iter().any(|w| *w != v && w.contains(&v))
                     });
-                    if !cut && (e.label.is_some() || e.value.is_some()) && had.insert(row.clone()) {
+                    if cut || e.label.is_none() && e.value.is_none() {
+                        continue;
+                    }
+                    let nth = here.entry(row.clone()).or_default();
+                    *nth += 1;
+                    let had = had.entry(row.clone()).or_default();
+                    if *nth > *had {
+                        *had = *nth;
                         below.push(row);
                     }
                 }

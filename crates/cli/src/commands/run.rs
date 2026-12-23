@@ -505,13 +505,7 @@ pub(super) fn blank_name(file: &std::path::Path) -> bool {
 }
 
 pub(super) fn set_target(field: &str) -> Result<Value, Failure> {
-    let target = parse_target(field);
-    if target.get("point").is_some() {
-        return Err(Failure::Local(format!(
-            "`{field}` is a point, and a field is an element named by its text or its ref"
-        )));
-    }
-    Ok(target)
+    Ok(parse_target(field))
 }
 
 pub fn parse_target(s: &str) -> Value {

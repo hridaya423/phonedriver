@@ -13438,6 +13438,34 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 **Limits.** All shown on Android 14 only.
 
 
+## D1402. A picture comes with the reply where the app draws and lists nothing (2026-12-23)
+
+**Problem.** A Flutter workout timer lists a whole card as one button of 60 words. An agent tapped, asked for a screenshot, tapped again: 17 to 24 turns for a job of six changes.
+
+**Choice.** When more than 12% of the screen is drawn with nothing listed to explain it and the screen lists at most 24 elements, a reply of `snapshot`, `do` or a touch carries the picture. The same picture is not sent twice, and none is sent after a call with a `secret`. A touch that changed only the drawing (a star filled in) carries it too. Points on the picture are steps: `tap 120,340`, `hold`, `drag 120,340 to 120,500`, and `120,340 = text`, which types over what a field drawn there holds.
+
+**Limits.** The picture costs a capture on each such reply, 0.8 to 2.5 s on the test phones. `120,340 = text` cannot be read back, and the reply says so.
+
+## D1403. `read each X` opens every row of a list and tells what is in it (2026-12-23)
+
+**Problem.** Finding duplicate entries by details a list does not print took two turns a row.
+
+**Choice.** `read each Fuel*` goes to the top of the list, opens each row that fits, reads its page, its dialog or the row itself where it unfolds in place, closes it and goes on to the end. What every page says alike is told once. It stops after 60 rows or 240 s and says so.
+
+**Reading.** Rows alike are told apart by where they are: the way the list went between two reads is the one that brings most rows onto rows of the same words, so two equal entries count as two. `read` counts rows alike too; it told one of each pair before.
+
+## D1404. A form is kept by its own button, and the keyboard is put away to find it (2026-12-23)
+
+**Problem.** `Save` on a form whose button is `Insert event` went back and lost the entry. `Insert event` itself answered `already on "Insert event"`, the form's title, because the keyboard hid the button.
+
+**Choice.** `Save` presses the button that carries the form's own title or the words of the tap that opened it. The title of a form is the page's name only when no button of that name is on it. The keyboard is hidden before a control is looked for and at the end of a job that wrote a field, so the reply shows the whole form.
+
+**Also.** `Name` and `Surname` find `Insert First Name` and `Insert Last Name`. Compose's date picker is recognised in its full-width window, also when `Date` names a field that opens it. A dropdown is found by the value it shows. Of rows in one list that say all the same, a tap takes the first. A search that sees a screen again it already passed ends: a sheet that springs back was dragged 33 times.
+
+**A button that lost its words.** An empty page can offer `Add reminder` in words next to a bare floating button; once it lists one, only the bare button is left. When an earlier page of the same job showed both, the words mean the bare button if it is still in the same place and the only one outside the list. `Add reminder` used to land on `Add reminder for following dose`, a different thing.
+
+**Limits.** D1402 to D1404 are shown on Android 14 only.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

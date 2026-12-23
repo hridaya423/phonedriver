@@ -1323,7 +1323,7 @@ impl Actor {
             });
         }
         let device = self.device()?;
-        let now = if p.marks || p.within.is_some() || p.unlabeled || p.unexplained {
+        let now = if p.marks || p.within.is_some() || p.unlabeled || p.unexplained || p.drawn {
             Some(self.fresh(s).await?)
         } else {
             None
@@ -1378,7 +1378,7 @@ impl Actor {
         } else {
             Vec::new()
         };
-        if p.unexplained {
+        if p.unexplained || p.drawn {
             let mut explained = now.as_ref().map(Rendered::explained).unwrap_or_default();
             let bar = self
                 .shown
@@ -1394,7 +1394,13 @@ impl Actor {
                     h: bar,
                 });
             }
-            return self.unexplained(image, explained, inline, keep).await;
+            if p.unexplained {
+                return self.unexplained(image, explained, inline, keep).await;
+            }
+            let listed = now.as_ref().map_or(0, |now| now.elements.len());
+            if listed > LISTED || !drawn(&image, &explained)? {
+                return Ok(no_picture());
+            }
         }
         let mut strip_refs = None;
         if let Some(controls) = controls {
@@ -1777,6 +1783,23 @@ async fn on_top(device: &dyn Device, app: &AppId) -> bool {
             .find(|w| w.kind == "application" && w.package.is_some())
             .is_some_and(|w| w.package.as_deref() == Some(app.0.as_str()))
     })
+}
+
+/// The share of the screen that is drawn with no words for it before its picture is worth sending.
+const DRAWN: f32 = 0.12;
+/// A screen that lists more than this says enough: what is unexplained there is mostly the dimmed page under a dialog.
+const LISTED: usize = 24;
+
+fn drawn(image: &phonedriver_core::device::Image, explained: &[Rect]) -> Result<bool, Error> {
+    let rects: Vec<(f32, f32, f32, f32)> = explained.iter().map(|r| (r.x, r.y, r.w, r.h)).collect();
+    let parts = phonedriver_video::marks::unexplained(&image.bytes, &rects).map_err(|detail| {
+        Error::Transport {
+            detail: format!("cannot read the picture: {detail}"),
+        }
+    })?;
+    let screen = (image.width * image.height) as f32;
+    let sum: u32 = parts.iter().map(|(_, _, w, h)| w * h).sum();
+    Ok(sum as f32 > DRAWN * screen)
 }
 
 /// The reply of an `unlabeled` screenshot of a screen with nothing to show: no capture, no file, no image.

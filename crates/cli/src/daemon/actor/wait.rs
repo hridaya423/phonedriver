@@ -349,6 +349,20 @@ impl Actor {
                             self.passed = passed;
                         }
                     }
+                    let missing = match &acted {
+                        Err(Error::NotFound { .. }) => true,
+                        Ok(r) => r
+                            .stopped
+                            .as_ref()
+                            .is_some_and(|f| f.error["code"] == MISSING),
+                        _ => false,
+                    };
+                    if p.reach
+                        && missing
+                        && let Some(r) = Box::pin(self.reach_id(s, &params)).await?
+                    {
+                        acted = Ok(r);
+                    }
                     if p.reach
                         && !done_sooner
                         && let Some((target, _)) = reach::wanted(&params.action)
@@ -397,10 +411,21 @@ impl Actor {
                     {
                         r.summary.push_str(&format!(" · {note}"));
                     }
-                    if p.reach
+                    let written = p.reach
                         && acted.is_ok()
                         && i + 1 == p.steps.len()
-                        && matches!(params.action, Action::Set { .. } | Action::Type { .. })
+                        && matches!(params.action, Action::Set { .. } | Action::Type { .. });
+                    // The keyboard covers half of the page a job ends on, and with it the button it needs next.
+                    if written
+                        && s.last
+                            .as_ref()
+                            .is_some_and(|now| now.header.keyboard.is_some())
+                        && let Ok(r) = &mut acted
+                    {
+                        Box::pin(self.without_keyboard(s)).await?;
+                        r.observation = self.look(s, None).await?.observation;
+                    }
+                    if written
                         && s.last.as_ref().is_some_and(reach::unsaved)
                         && let Ok(r) = &mut acted
                     {
@@ -472,7 +497,7 @@ impl Actor {
                     },
                     None => Err(no_reading(i)),
                 },
-                (Ok(()), Step::Select { matching }) => {
+                (Ok(()), step @ (Step::Select { .. } | Step::Each { .. })) => {
                     let params = ActParams {
                         drawn: false,
                         action: Action::Press { key: "back".into() },
@@ -487,7 +512,15 @@ impl Actor {
                         next: None,
                         expect: Vec::new(),
                     };
-                    Box::pin(self.select_all(s, &params, &matching)).await
+                    match step {
+                        Step::Each { matching } => {
+                            Box::pin(self.read_each(s, &params, &matching)).await
+                        }
+                        Step::Select { matching } => {
+                            Box::pin(self.select_all(s, &params, &matching)).await
+                        }
+                        _ => Err(unreachable_state()),
+                    }
                 }
                 (Ok(()), Step::Look { find: None }) if p.reach => Box::pin(self.look_down(s)).await,
                 (Ok(()), Step::Look { find }) => self.look(s, find.as_deref()).await,

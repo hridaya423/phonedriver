@@ -342,7 +342,7 @@ impl Actor {
                 screens: Vec::new(),
                 drags: Vec::new(),
             };
-            let (mut moved, mut idle) = (0u32, 0u32);
+            let (mut moved, mut idle, mut repeats) = (0u32, 0u32, 0u32);
             let (mut pulling, mut ahead) = (true, None);
             let mut covered = false;
             let zones = self.zones().await?;
@@ -394,7 +394,11 @@ impl Actor {
                     ..
                 } = self.scrolled(s, cfg, drag).await?;
                 let changed = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
+                // A sheet that springs back shows again what it showed before, every time; a form that returns to
+                // its focused field does it once or twice and then goes on.
+                repeats += u32::from(changed && leg.screens.iter().any(|b| alike(b, &next)));
                 idle = match (changed, at_the_end) {
+                    (true, _) if repeats > REPEATS => 2,
                     (true, _) => 0,
                     (false, true) => idle.max(1) + 1,
                     (false, false) => idle + 1,
@@ -640,4 +644,21 @@ impl Actor {
         }
         Ok(off.abs() < PULL_LEAD)
     }
+}
+
+/// How often a drag may show an earlier screen before the page is taken to go no further.
+const REPEATS: u32 = 3;
+
+/// Two screens that list the same things in the same places.
+fn alike(a: &Rendered, b: &Rendered) -> bool {
+    let what = |e: &Element| {
+        (
+            e.label.clone(),
+            e.value.clone(),
+            e.bounds.x as i32,
+            e.bounds.y as i32,
+        )
+    };
+    a.elements.len() == b.elements.len()
+        && a.elements.iter().map(what).eq(b.elements.iter().map(what))
 }

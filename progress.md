@@ -16115,6 +16115,20 @@ On top of the clean base (D1355): the content reply, launch polling, chained tap
 **Not done.** A new unseen set. The iPhone and the Simulator with `do`. Settings searches in one call take up to two minutes.
 
 
+**Second unseen set (D1402 to D1404).** Five new jobs in apps not used before (lending book, medicine plan, calendar form and others), two runs each unless noted, tokens for one pass of the five:
+
+| build | right | tokens |
+|---|---|---|
+| 0.2.5's tools, three runs | 15 of 15 | 1,233 thousand |
+| `do` before this round, blind | 10 of 10 | about 1,035 thousand |
+| after the fixes the set led to (no blind number) | 10 of 10 | 506 thousand |
+
+Then one run of the 28 earlier jobs: 27 right; the 28th ran on a phone another run still held and passed twice when repeated. The medicine job, two reminders in one medicine, now goes through in one `do` of 14 steps. These are done by hand on one phone, once each, and not yet by an agent.
+
+**A test that failed on Windows only.** `a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` paused tokio's clock while a real named pipe was being read, so the deadline could pass before the reply. It runs on the real clock now.
+
+**Checks.** macOS: `cargo clippy -p phonedriver --all-targets -- -D warnings` clean, `cargo test -p phonedriver`: 61 and 298 passed, 0 failed. Linux: clippy clean, 514 of 515 passed; the one failure was two `android_forks` tests on the same ports, which CI keeps apart, and all three pass alone.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

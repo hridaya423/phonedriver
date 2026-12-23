@@ -4,7 +4,7 @@ use super::pick::{WHEEL_STOP_WAIT, Want, eased, shows as picker_shows, wheels_sh
 use super::*;
 use crate::daemon::check;
 use crate::wire::{FieldResult, SetField, SetStop};
-use phonedriver_core::device::FillField;
+use phonedriver_core::device::{FillField, LONG_ERASE};
 use phonedriver_core::personas::{self, Persona};
 
 const DEAD_ZONE: f32 = 12.0;
@@ -22,15 +22,7 @@ pub fn refusal(fields: &[SetField], persona: Option<&str>) -> Option<String> {
     if fields.is_empty() && persona.is_none() {
         return Some("a set needs at least one field".into());
     }
-    fields
-        .iter()
-        .position(|f| matches!(f.field, Target::Point { .. }))
-        .map(|i| {
-            format!(
-                "field {} is a point, and a field is an element named by its text or its ref; nothing was touched",
-                i + 1
-            )
-        })
+    None
 }
 
 pub fn unknown_persona(name: &str) -> String {
@@ -856,6 +848,12 @@ impl Actor {
             Some(now) => now,
             None => self.set_read(s).await?,
         };
+        if let Target::Point { .. } = f.field
+            && !matches!(s.resolve_read(&f.field, &now), Ok(Resolved { element: Some(e), .. })
+                if e.role.is_text_entry() || text_entry_within(&now, e.r#ref).is_some())
+        {
+            return Box::pin(self.set_drawn(s, f, label, sub)).await;
+        }
         let found = match s.resolve_read(&f.field, &now) {
             Err(Error::Ambiguous { .. }) => s.resolve_field(&f.field, &now),
             other => other,
@@ -907,6 +905,15 @@ impl Actor {
         let bare = element.role == Role::Text
             && element.actions.is_empty()
             && control_beside(&now, &element).is_none();
+        // `Date` names the heading of a calendar that is open already.
+        if bare
+            && let Ok(want) = Want::parse(&f.value)
+            && let Some(ok) = super::pick::open_picker(&now, want)
+                .and_then(|at| now.index_of(at))
+                .map(|i| now.elements[i].clone())
+        {
+            return Box::pin(self.set_picker(s, f, &label, ok, want, &now, sub)).await;
+        }
         if bare && scroll_container(&now, Direction::Down).is_some() {
             Box::pin(self.act_now(
                 s,
@@ -932,7 +939,23 @@ impl Actor {
         let (field, acted, at, ended) = match self.way(s, &now, element, &f.value, &label)? {
             Way::Text(field) => {
                 let target = Target::Ref { r#ref: field.r#ref };
-                Box::pin(self.set_text(s, f, &label, Some(field), &target, sub)).await
+                let typed = Box::pin(self.set_text(s, f, &label, Some(field), &target, &sub)).await;
+                // A date field that takes no typing opens its picker when it is touched for it.
+                match (&typed, Want::parse(&f.value)) {
+                    (Err(e), Ok(want)) if !crate::daemon::dropped(e) => {
+                        let now = self.set_read(s).await?;
+                        match super::pick::open_picker(&now, want)
+                            .and_then(|at| now.index_of(at))
+                            .map(|i| now.elements[i].clone())
+                        {
+                            Some(at) => {
+                                Box::pin(self.set_picker(s, f, &label, at, want, &now, &sub)).await
+                            }
+                            None => typed,
+                        }
+                    }
+                    _ => typed,
+                }
             }
             Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
             Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, sub)).await,
@@ -1818,6 +1841,66 @@ impl Actor {
         done.1 = Some(Box::pin(self.act_now(s, back)).await?);
         done.3 = None;
         Ok(Some(done))
+    }
+
+    /// Writes a field the app draws and does not list, at a point: a touch puts the caret in it, and everything it
+    /// holds is selected and typed over.
+    async fn set_drawn(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: String,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let tap = Action::Tap {
+            target: f.field.clone(),
+            count: None,
+            long: None,
+            select: None,
+        };
+        Box::pin(self.act_now(s, sub(tap))).await?;
+        let now = self.set_read(s).await?;
+        if now.header.keyboard.is_none() {
+            return Err(Error::NotSet {
+                detail: format!("a tap on {label} brought no keyboard, so nothing was typed"),
+            });
+        }
+        let device = self.device()?;
+        let whole = device.info().capabilities.contains(Capabilities::TEXT_SET);
+        if !whole {
+            if !device.long_erase_empties() {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "what {label} holds cannot be erased on this device: `type` adds to it"
+                    ),
+                });
+            }
+            device.keys_for(now.header.app.as_ref().map(|a| a.id.clone()), None);
+            device
+                .text(TextInput::Keystrokes("\u{8}".repeat(LONG_ERASE + 1)))
+                .await?;
+        }
+        let typed = Action::Type {
+            text: f.value.clone(),
+            into: None,
+            mode: whole.then_some(TypeMode::Set),
+            secret: f.secret,
+            submit: false,
+            append: false,
+        };
+        let done = match f.value.is_empty() && !whole {
+            true => None,
+            false => Some(Box::pin(self.act_now(s, sub(typed))).await?),
+        };
+        let now = self.set_read(s).await?;
+        let result = FieldResult {
+            field: label,
+            shows: "typed over what was there; the app does not list this field, so look at it"
+                .into(),
+            already: false,
+            dismissed: Vec::new(),
+        };
+        Ok((result, done, None, Some(now)))
     }
 
     #[allow(clippy::too_many_arguments)]
