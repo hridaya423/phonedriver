@@ -2175,9 +2175,9 @@ fn scroll(extra: Value) -> Value {
 #[tokio::test(start_paused = true)]
 async fn scroll_until_stops_when_the_text_shows_and_reports_its_ref() {
     let (source, fake) = FakeSource::with(vec![
-        list_tree(&["Row 0", "Row 1"]),
+        list_tree(&["Row 0", "Row 5"]),
         list_tree(&["Row 5", "Row 6"]),
-        list_tree(&["Row 9", "Row 10"]),
+        list_tree(&["Row 6", "Row 10"]),
     ]);
     let (d, _home) = daemon(source);
     let r = ok(

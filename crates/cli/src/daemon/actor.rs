@@ -366,6 +366,7 @@ pub fn spawn(
         drawn_before: false,
         moved_idle_at: None,
         replied_early: None,
+        dragged: false,
         bars_touched: false,
         web_pages_waited: HashSet::new(),
         moving_before: false,
@@ -500,6 +501,8 @@ struct Actor {
     moving_before: bool,
     /// When `content` last answered, until the next touch has read the screen: its page may still be moving.
     replied_early: Option<Duration>,
+    /// The input being answered was a drag along a list.
+    dragged: bool,
     /// The screen before the action's input, when its reply may be made from the content alone (`content.rs`).
     before: Option<RawTree>,
     /// The read that found a launched app's first screen, which the reply's reads go on from.

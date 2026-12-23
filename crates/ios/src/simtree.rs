@@ -4,6 +4,9 @@
 //! it lacks is listed in `docs/spikes/ios.md` P4, and `translate` refuses a screen that shows one of those gaps so
 //! that the runner reads it instead.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use serde_json::{Map, Value, json};
 
 const TYPES: [&str; 83] = [
@@ -105,6 +108,8 @@ const STATIC_TEXT: i64 = 48;
 const SLIDER: i64 = 33;
 const SEGMENTED_CONTROL: i64 = 37;
 const PICKER_WHEEL: i64 = 39;
+const ALERT: i64 = 7;
+const POP_UP_BUTTON: i64 = 14;
 const BUTTON: i64 = 9;
 const WEB_VIEW: i64 = 58;
 const SEARCH_FIELD: i64 = 45;
@@ -138,7 +143,7 @@ const ALERT_PADDING: f64 = 16.0;
 
 const SPRINGBOARD: &str = "com.apple.springboard";
 /// The region that closes a SwiftUI sheet, which is how a sheet shows in both trees (decision D190).
-const DISMISS_REGION: &str = "PopoverDismissRegion";
+pub const DISMISS_REGION: &str = "PopoverDismissRegion";
 
 /// The status bar's elements end 47 points from the top (iPhone 17 Pro Simulator, iOS 26.5).
 const STATUS_BAR_BOTTOM: f64 = 60.0;
@@ -152,6 +157,9 @@ pub enum Unfit {
     NotYet(&'static str),
     /// What was found on a read that may have caught the screen on its way in.
     Moving(&'static str),
+    /// A navigation bar, tab bar or toolbar holds nothing and simio's hit tests along it found nothing. It may be about
+    /// to fill. The number tells this page from others, whatever its lists have been scrolled to.
+    EmptyBar(u64),
 }
 
 /// A tree turned into the runner's wire, and whether the middle of the screen shows nothing, which is how web
@@ -265,6 +273,40 @@ fn sheet_region<'a>(nodes: Vec<Node<'a>>) -> (Vec<Node<'a>>, bool) {
     (kept, true)
 }
 
+/// How far to the side of the screen UIKit moves the page under one that slides in, in parts of the screen's width.
+const PARALLAX: f64 = 0.3;
+
+/// While a page slides in over another, the translator lists both: the new one where it comes to rest from the first
+/// read that has it, the old one 121 points left of a 402-point screen until the slide is over, 0.6 to 0.8 s after
+/// the tap (iPhone 17 Simulator, iOS 26.5, decision D1368). Leaves the old page out, and says whether there was one.
+fn leaving_page<'a>(nodes: Vec<Node<'a>>) -> (Vec<Node<'a>>, bool) {
+    let Some(screen) = nodes.first().map(|n| n.frame) else {
+        return (nodes, false);
+    };
+    let leaves = |n: &Node<'_>| {
+        n.parent == 0
+            && (n.frame[2] - screen[2]).abs() <= 1.0
+            && ((n.frame[0] - screen[0]).abs() - PARALLAX * screen[2]).abs() <= 1.5
+    };
+    if screen[2] <= 0.0 || !nodes.iter().any(leaves) {
+        return (nodes, false);
+    }
+    let mut place: Vec<Option<i64>> = Vec::with_capacity(nodes.len());
+    let mut kept: Vec<Node> = Vec::with_capacity(nodes.len());
+    for mut n in nodes {
+        let parent = usize::try_from(n.parent).ok();
+        let held_by = parent.map(|p| place.get(p).copied().flatten());
+        if leaves(&n) || held_by == Some(None) {
+            place.push(None);
+            continue;
+        }
+        n.parent = held_by.flatten().unwrap_or(-1);
+        place.push(Some(kept.len() as i64));
+        kept.push(n);
+    }
+    (kept, true)
+}
+
 fn hundredths(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
@@ -284,6 +326,10 @@ fn type_name(n: &Node) -> &'static str {
     if n.kind == ANY && n.role == ROLE_TEXT_FIELD {
         return "TextField";
     }
+    // `Message` and `Call` of a contact's page, which XCTest gives as buttons (iOS 26.5).
+    if n.kind == POP_UP_BUTTON {
+        return "Button";
+    }
     usize::try_from(n.kind)
         .ok()
         .and_then(|k| TYPES.get(k))
@@ -291,9 +337,25 @@ fn type_name(n: &Node) -> &'static str {
         .unwrap_or("Other")
 }
 
+fn page_of(nodes: &[Node], lists: &[Option<usize>]) -> u64 {
+    let mut page = DefaultHasher::new();
+    for (n, _) in nodes.iter().zip(lists).filter(|(_, l)| l.is_none()) {
+        (n.kind, n.label, n.frame.map(f64::to_bits)).hash(&mut page);
+    }
+    page.finish()
+}
+
+/// The height of the content of a list that holds at least a row.
+const ONE_ROW: f64 = 40.0;
+
 /// Why the runner has to read this screen, if it does. Each rule is an observed gap of the translator's tree
 /// (`docs/spikes/ios.md` P4).
-fn unfit(nodes: &[Node], children: &[bool], lists: &[Option<usize>]) -> Option<Unfit> {
+fn unfit(
+    nodes: &[Node],
+    children: &[bool],
+    lists: &[Option<usize>],
+    empty_bars: bool,
+) -> Option<Unfit> {
     let root = nodes.first()?;
     if root.parent != -1 || root.frame[2] <= 0.0 || root.frame[3] <= 0.0 {
         return Some(Unfit::NotYet(
@@ -301,7 +363,8 @@ fn unfit(nodes: &[Node], children: &[bool], lists: &[Option<usize>]) -> Option<U
         ));
     }
     if nodes.len() == 1 && root.label != Some(" ") {
-        return Some(Unfit::Why(
+        // For a moment while an alert closes nothing is listed (decision D1370).
+        return Some(Unfit::Moving(
             "the tree holds the application and nothing in it",
         ));
     }
@@ -319,17 +382,18 @@ fn unfit(nodes: &[Node], children: &[bool], lists: &[Option<usize>]) -> Option<U
                 || y + h > screen[1] + screen[3] + 1.0)
             && lists[i].is_none()
         {
-            return Some(Unfit::Why(
+            return Some(Unfit::Moving(
                 "an element is cut off by the screen's edge, so the screen scrolls",
             ));
         }
-        if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !children[i] {
-            // A SwiftUI keyboard toolbar is listed before what it holds (decision D945).
-            let why = "a bar with nothing in it";
-            return Some(match nodes.iter().any(|n| n.kind == KEY) {
-                true => Unfit::Moving(why),
-                false => Unfit::Why(why),
-            });
+        if is_list(n) && !children[i] && n.content.is_some_and(|[_, tall]| tall >= ONE_ROW) {
+            // Maps' `Locations` and the conversations of Messages (iOS 26.5, decision D1372).
+            return Some(Unfit::Moving("a list with content and no rows"));
+        }
+        if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !children[i] && !empty_bars {
+            // A SwiftUI keyboard toolbar is listed before what it holds (decision D945), and Settings' toolbar was
+            // empty for 0.1 to 0.2 s after a page had slid in (decision D1368).
+            return Some(Unfit::EmptyBar(page_of(nodes, lists)));
         }
         if n.kind == SEGMENTED_CONTROL && !children[i] {
             return Some(Unfit::Why("a segmented control without its segments"));
@@ -436,7 +500,8 @@ fn children_of(nodes: &[Node<'_>]) -> Vec<bool> {
 /// The translator's tree has no scroll bars, so a list cut off by its edge or the screen's says which way it
 /// scrolls through what it holds past them, and how many pages it has through its content size, as the runner's
 /// scroll bar does (`map::tidy`): Settings' root list, 402 x 1,100 in a 874-point screen, is `2 pages` in both
-/// (iPhone 17 Pro Simulator, iOS 26.5, decision D1156).
+/// (iPhone 17 Pro Simulator, iOS 26.5, decision D1156). One with more content than it shows whose rows end exactly at
+/// its edges may go either way.
 fn scroll_ways(nodes: &[Node<'_>], lists: &[Option<usize>], wire: &mut [Value], place: &[i64]) {
     let Some(screen) = nodes.first().map(|n| n.frame) else {
         return;
@@ -461,7 +526,16 @@ fn scroll_ways(nodes: &[Node<'_>], lists: &[Option<usize>], wire: &mut [Value], 
         way[2] |= x < left - 1.0;
         way[3] |= x + w > right + 1.0;
     }
-    for (owner, way) in ways.iter().enumerate() {
+    for (owner, way) in ways.iter_mut().enumerate() {
+        let [_, _, w, h] = nodes[owner].frame;
+        if let Some([content_w, content_h]) =
+            nodes[owner].content.filter(|_| is_list(&nodes[owner]))
+            && *way == [false; 4]
+        {
+            *way = [content_h > h + 1.0; 4];
+            way[2] = content_w > w + 1.0;
+            way[3] = way[2];
+        }
         let Some(out) = usize::try_from(place[owner])
             .ok()
             .and_then(|at| wire.get_mut(at))
@@ -471,7 +545,7 @@ fn scroll_ways(nodes: &[Node<'_>], lists: &[Option<usize>], wire: &mut [Value], 
         let names = ["scroll_up", "scroll_down", "scroll_left", "scroll_right"];
         let wanted: Vec<Value> = names
             .iter()
-            .zip(way)
+            .zip(way.iter())
             .filter(|&(_, &w)| w)
             .map(|(name, _)| (*name).into())
             .collect();
@@ -494,14 +568,17 @@ fn scroll_ways(nodes: &[Node<'_>], lists: &[Option<usize>], wire: &mut [Value], 
     }
 }
 
+fn middle_of(screen: [f64; 4]) -> [f64; 4] {
+    [
+        screen[0] + screen[2] * 0.2,
+        screen[1] + screen[3] * 0.3,
+        screen[2] * 0.6,
+        screen[3] * 0.2,
+    ]
+}
+
 fn middle_empty(nodes: &[Node<'_>], children: &[bool]) -> bool {
-    let root = nodes[0].frame;
-    let middle = [
-        root[0] + root[2] * 0.2,
-        root[1] + root[3] * 0.3,
-        root[2] * 0.6,
-        root[3] * 0.2,
-    ];
+    let middle = middle_of(nodes[0].frame);
     // A web view whose page WebKit has not put in the tree yet is a bare `Any` over the page (iOS 26.5, D277).
     let holds_nothing = |i: usize, n: &Node<'_>| {
         [n.label, n.value, n.id]
@@ -670,6 +747,75 @@ fn is_prompt(nodes: &[Node<'_>], bundle: &str) -> bool {
     bundle == SPRINGBOARD && prompt_shaped(nodes)
 }
 
+/// How wide an iOS 26 alert is, its texts, its buttons one over the other and its buttons side by side, and how tall a
+/// button is (iPhone 17 Simulator, iOS 26.5).
+const ALERT_WIDTH: f64 = 320.0;
+const ALERT_TEXT: f64 = 260.0;
+const ALERT_BUTTON: f64 = 288.0;
+const ALERT_HALF_BUTTON: f64 = 140.0;
+const ALERT_BUTTON_HEIGHT: f64 = 48.0;
+const ALERT_TOP: f64 = 22.0;
+
+/// An app's own alert, which the translator gives as its texts and buttons straight under the application, with the
+/// alert put back around them (decision D1370). Only a screen of nothing but texts and buttons laid out to the point
+/// as iOS lays out an alert is taken for one; any other comes back as it was.
+fn alert_around(mut nodes: Vec<Node<'_>>) -> Vec<Node<'_>> {
+    if !prompt_shaped(&nodes) {
+        return nodes;
+    }
+    let screen = nodes[0].frame;
+    let middle = screen[0] + screen[2] / 2.0;
+    let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
+    let laid_out = nodes.iter().skip(1).all(|n| {
+        let [x, _, w, h] = n.frame;
+        let centered = near(x + w / 2.0, middle);
+        match n.kind {
+            STATIC_TEXT => centered && near(w, ALERT_TEXT),
+            BUTTON => {
+                let left = middle - ALERT_BUTTON / 2.0;
+                let right = middle + ALERT_BUTTON / 2.0 - ALERT_HALF_BUTTON;
+                near(h, ALERT_BUTTON_HEIGHT)
+                    && (centered && near(w, ALERT_BUTTON)
+                        || near(w, ALERT_HALF_BUTTON) && (near(x, left) || near(x, right)))
+            }
+            _ => false,
+        }
+    });
+    let Some([_, top, _, height]) = union(nodes.iter().skip(1).map(|n| n.frame)) else {
+        return nodes;
+    };
+    if !laid_out || nodes[1].kind != STATIC_TEXT {
+        return nodes;
+    }
+    let alert = Node {
+        parent: 0,
+        kind: ALERT,
+        frame: [
+            middle - ALERT_WIDTH / 2.0,
+            top - ALERT_TOP,
+            ALERT_WIDTH,
+            height + ALERT_TOP + ALERT_PADDING,
+        ],
+        role: 0,
+        label: nodes[1].label,
+        value: None,
+        id: None,
+        hint: None,
+        enabled: true,
+        selected: false,
+        focused: false,
+        at: None,
+        traits: 0,
+        window: nodes[1].window,
+        content: None,
+    };
+    for n in nodes.iter_mut().skip(1) {
+        n.parent = 1;
+    }
+    nodes.insert(1, alert);
+    nodes
+}
+
 fn prompt_shaped(nodes: &[Node<'_>]) -> bool {
     nodes.len() <= 12
         && nodes.iter().skip(1).all(|n| n.parent == 0)
@@ -678,8 +824,42 @@ fn prompt_shaped(nodes: &[Node<'_>]) -> bool {
         && !nodes.iter().any(|n| n.kind == ICON)
 }
 
-/// Whether a read holds a table, a collection view or a scroll view: something that may scroll, though the
-/// translator does not say how far it has (decision D312).
+/// How far apart an alert's lines are at most. A welcome page is a few texts and a button as well, with the button at
+/// the bottom of the screen: 72 to 240 points below the texts in Maps, Reminders, News and Passwords (iOS 26.5).
+const ALERT_GAP: f64 = 40.0;
+
+/// Whether what a screen holds lies close together around its vertical middle line, as an alert does.
+fn compact(nodes: &[Node<'_>]) -> bool {
+    let mut frames: Vec<[f64; 4]> = nodes.iter().skip(1).map(|n| n.frame).collect();
+    frames.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    let mut bottom = f64::INFINITY;
+    let close = frames.iter().all(|f| {
+        let near = f[1] - bottom <= ALERT_GAP;
+        bottom = f[1] + f[3];
+        near
+    });
+    let screen = nodes[0].frame;
+    close
+        && union(frames.into_iter())
+            .is_some_and(|[x, _, w, _]| (x + w / 2.0 - screen[0] - screen[2] / 2.0).abs() <= 1.0)
+}
+
+/// A context menu is a list as tall as the screen that starts where the menu does, so it runs past the bottom edge, with
+/// rows that fill only the top of it (iOS 26.5). Its frame ends where its content does.
+fn lists_end_with_their_content(nodes: &mut [Node<'_>]) {
+    let Some(screen) = nodes.first().map(|n| n.frame) else {
+        return;
+    };
+    for n in nodes.iter_mut().filter(|n| is_list(n)) {
+        if let Some([_, content]) = n.content
+            && content > 0.0
+            && n.frame[1] + n.frame[3] > screen[1] + screen[3] + 1.0
+        {
+            n.frame[3] = n.frame[3].min(content);
+        }
+    }
+}
+
 /// Whether a read shows the software keyboard while something still holds the focus, or nothing does: `None` while a
 /// field is focused and its keyboard is not up.
 pub fn keyboard_settled(read: &Value) -> Option<bool> {
@@ -689,40 +869,45 @@ pub fn keyboard_settled(read: &Value) -> Option<bool> {
     (keys || !focus).then_some(keys)
 }
 
-pub fn holds_a_list(read: &Value) -> bool {
-    read["nodes"].as_array().is_some_and(|nodes| {
-        nodes
-            .iter()
-            .any(|n| matches!(n["t"].as_i64(), Some(TABLE | COLLECTION_VIEW | SCROLL_VIEW)))
-    })
+/// Whether a read holds a table, a collection view or a scroll view whose content's size the translator does not say, so
+/// it may scroll (decision D312).
+pub fn may_scroll(read: &Value) -> bool {
+    parse(read).is_ok_and(|nodes| nodes.iter().any(|n| is_list(n) && n.content.is_none()))
 }
 
-/// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen.
-pub fn translate(read: &Value) -> Result<Translated, Unfit> {
+/// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen. `empty_bars` lists a
+/// bar with nothing in it as it is.
+pub fn translate(read: &Value, empty_bars: bool) -> Result<Translated, Unfit> {
     if read["cut"] == true {
         return Err(Unfit::Why("the tree was too large for simio to read whole"));
     }
     if read["unlisted"] == true {
-        return Err(Unfit::Why(
+        // On the way to the home screen a hit test finds its icons under the bar of the app that leaves (D1372).
+        return Err(Unfit::Moving(
             "something under a bar is not in the translator's tree",
         ));
     }
-    let (mut nodes, sheet) = sheet_region(parse(read)?);
+    let (nodes, arriving) = leaving_page(parse(read)?);
+    let (mut nodes, sheet) = sheet_region(nodes);
+    let bundle = read["app"]["bundle_id"].as_str().unwrap_or_default();
+    if bundle != SPRINGBOARD && !sheet {
+        nodes = alert_around(nodes);
+    }
     search_fields_hold_their_buttons(&mut nodes);
+    lists_end_with_their_content(&mut nodes);
     // Which nodes hold a child and which list holds each node, read once: every rule below and the scroll ways ask
     // them of thousands of nodes at a time.
     let children = children_of(&nodes);
     let lists = lists_of(&nodes);
-    if let Some(why) = unfit(&nodes, &children, &lists) {
+    if let Some(why) = unfit(&nodes, &children, &lists, empty_bars) {
         return Err(why);
     }
-    let bundle = read["app"]["bundle_id"].as_str().unwrap_or_default();
     // An app's own SwiftUI alert came as its title, message and buttons straight under the application, with
     // nothing to tell it from a plain screen of the same few elements; the runner reports the alert (iPhone 17
     // Simulator, iOS 26.5), and `dismiss:` taps only inside one. Texts and buttons beside a sheet's region are the
     // sheet's: an alert raised over a sheet came without the region (D313).
-    if bundle != SPRINGBOARD && !sheet && prompt_shaped(&nodes) {
-        return Err(Unfit::Why(
+    if bundle != SPRINGBOARD && !sheet && prompt_shaped(&nodes) && compact(&nodes) {
+        return Err(Unfit::Moving(
             "a few texts and buttons alone, which is how an app's alert looks without the alert around it",
         ));
     }
@@ -742,6 +927,27 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     }
     let screen = nodes[0].frame;
     let middle_empty = middle_empty(&nodes, &children);
+    // Wallet's card of three texts and two buttons came as a box with no name and, beside it in the tree, the one button
+    // `Get` (iOS 26.5, decision D1372). A picture with no name has nothing on it.
+    let holds = |b: [f64; 4], n: &Node<'_>| {
+        let [x, y, w, h] = n.frame;
+        n.label.is_some() && x >= b[0] && y >= b[1] && x + w <= b[0] + b[2] && y + h <= b[1] + b[3]
+    };
+    let nameless = |(i, n): (usize, &Node<'_>)| {
+        n.kind == ANY
+            && !children[i]
+            && n.label.is_none()
+            && overlaps(n.frame, middle_of(screen))
+            && nodes
+                .iter()
+                .skip(1)
+                .any(|m| m.parent == n.parent && holds(n.frame, m))
+    };
+    if nodes.iter().enumerate().skip(1).any(nameless) {
+        return Err(Unfit::Moving(
+            "a box over the middle that names nothing it holds",
+        ));
+    }
 
     if is_prompt(&nodes, bundle) {
         let body: Vec<&Node> = nodes.iter().skip(1).collect();
@@ -893,6 +1099,7 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
         wire: json!({
             "app": {"bundle_id": bundle, "pid": read["app"]["pid"]},
             "nodes": out,
+            "arriving": arriving,
         }),
         middle_empty,
     })
@@ -920,7 +1127,7 @@ mod tests {
             "a.b",
             vec![app(), node(0, 9, "OK", [10.0, 20.5, 100.0, 40.0])],
         );
-        let t = translate(&r).unwrap();
+        let t = translate(&r, false).unwrap();
         let n = &t.wire["nodes"][1];
         assert_eq!(n["cls"], "XCUIElementTypeButton");
         assert_eq!(n["b"], json!([10.0, 20.5, 110.0, 60.5]));
@@ -940,7 +1147,7 @@ mod tests {
                 node(0, 48, "Name", [16.0, 100.0, 330.0, 21.33]),
             ],
         );
-        let t = translate(&r).unwrap();
+        let t = translate(&r, false).unwrap();
         assert!(!t.wire["nodes"][1]["f"].as_str().unwrap().contains('v'));
         assert!(t.wire["nodes"][2]["f"].as_str().unwrap().contains('v'));
     }
@@ -984,7 +1191,7 @@ mod tests {
         for bar in [words, passwords] {
             let mut nodes = vec![app(), node(0, 49, "", [32.0, 112.0, 338.0, 22.0])];
             nodes.extend(bar);
-            let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
+            let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes)), false).unwrap();
             let wire = t.wire.to_string();
             assert!(
                 !wire.contains("hey") && !wire.contains("Passwords"),
@@ -1029,7 +1236,7 @@ mod tests {
         for nodes in [with_keys(unnumbered), keys_unnumbered, with_keys(holding)] {
             let r = read("dev.phonedriver.testbed", nodes);
             assert_eq!(
-                translate(&r).unwrap_err(),
+                translate(&r, false).unwrap_err(),
                 Unfit::Why(
                     "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike"
                 )
@@ -1039,30 +1246,15 @@ mod tests {
 
     #[test]
     fn a_screen_the_translator_shows_with_a_gap_is_left_to_the_runner() {
-        let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
+        let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes), false) {
             Err(Unfit::Why(w) | Unfit::NotYet(w) | Unfit::Moving(w)) => w,
+            Err(Unfit::EmptyBar(_)) => "an empty bar",
             Ok(_) => "fit",
         };
         assert!(why(vec![app(), node(0, 9, "Row", [0.0, 780.0, 400.0, 52.0])]).contains("cut off"));
         assert_eq!(
             why(vec![app(), node(0, 58, "Page", [0.0, 100.0, 400.0, 600.0])]),
             "a web view"
-        );
-        assert_eq!(
-            why(vec![
-                app(),
-                node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0])
-            ]),
-            "a bar with nothing in it"
-        );
-        let over_the_keys = vec![
-            app(),
-            node(0, 24, "Toolbar", [0.0, 524.0, 400.0, 48.0]),
-            node(0, 20, "1", [5.0, 596.0, 132.0, 54.0]),
-        ];
-        assert_eq!(
-            translate(&read("a.b", over_the_keys)).unwrap_err(),
-            Unfit::Moving("a bar with nothing in it")
         );
         assert!(why(vec![app()]).contains("nothing in it"));
         assert!(
@@ -1072,6 +1264,90 @@ mod tests {
             why(vec![app(), node(0, 9, "OK", [10.0, 20.0, 100.0, 40.0])]),
             "fit"
         );
+    }
+
+    /// A page whose list has been scrolled is the same page, and the next page is not (decision D1371).
+    #[test]
+    fn an_empty_bar_is_told_with_its_page_and_listed_as_it_is_when_asked() {
+        let page = |title: &str, row: &str| {
+            read(
+                "a.b",
+                vec![
+                    app(),
+                    node(0, 48, title, [100.0, 60.0, 200.0, 20.0]),
+                    node(0, 32, "", [0.0, 100.0, 400.0, 600.0]),
+                    node(2, 9, row, [0.0, 120.0, 400.0, 52.0]),
+                    node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0]),
+                ],
+            )
+        };
+        let told = |r: &Value| match translate(r, false) {
+            Err(Unfit::EmptyBar(page)) => page,
+            other => panic!("{other:?}"),
+        };
+        let contact = page("John", "mobile");
+        assert_eq!(told(&contact), told(&page("John", "home")));
+        assert_ne!(told(&contact), told(&page("Kate", "mobile")));
+        let listed = translate(&contact, true).unwrap().wire["nodes"].clone();
+        assert_eq!(listed[4]["cls"], "XCUIElementTypeToolbar");
+    }
+
+    /// Reminders' welcome page, a page that says it is empty, and Contacts' menu behind `Message` (iPhone 17 Simulator,
+    /// iOS 26.5).
+    #[test]
+    fn a_welcome_page_and_a_context_menu_are_no_alert_and_no_scrolled_screen() {
+        let root = || node(-1, 1, "App", [0.0, 0.0, 402.0, 874.0]);
+        let with = |button: f64| {
+            read(
+                "a.b",
+                vec![
+                    root(),
+                    node(0, 48, "Welcome to Reminders", [38.0, 440.7, 326.0, 26.3]),
+                    node(0, 48, "Create new lists", [38.0, 478.0, 326.0, 108.0]),
+                    node(0, 9, "Continue", [38.0, button, 326.0, 52.0]),
+                ],
+            )
+        };
+        assert!(translate(&with(784.0), false).is_ok());
+        assert!(matches!(
+            translate(&with(606.0), false),
+            Err(Unfit::Moving(_))
+        ));
+        let mut menu = node(0, 32, "", [55.0, 306.7, 250.0, 874.0]);
+        menu["cs"] = json!([250.0, 200.0]);
+        let menu = read(
+            "a.b",
+            vec![
+                root(),
+                menu,
+                node(1, 9, "mobile", [55.0, 316.7, 250.0, 60.0]),
+                node(0, 9, "Dismiss context menu", [0.0, 0.0, 402.0, 874.0]),
+            ],
+        );
+        let listed = translate(&menu, false).unwrap().wire["nodes"].clone();
+        assert_eq!(listed[1]["b"], json!([55.0, 306.7, 305.0, 506.7]));
+        assert_eq!(listed[1]["a"], Value::Null);
+    }
+
+    /// Wallet's first card and the two conversations of Messages, which only XCTest lists (iPhone 17 Simulator, iOS 26.5).
+    #[test]
+    fn a_screen_whose_tree_leaves_out_what_a_box_or_a_list_holds_is_left_to_the_runner() {
+        let fits_with = |middle: Value, at: f64| {
+            let get = node(0, 9, "Get", [298.0, at, 68.0, 32.0]);
+            translate(&read("a.b", vec![app(), get, middle]), false).is_ok()
+        };
+        let fits = |middle: Value| fits_with(middle, 367.0);
+        let list = |b: [f64; 4], tall: f64| {
+            let mut list = node(0, 32, "Locations", b);
+            list["cs"] = json!([402.0, tall]);
+            list
+        };
+        let mut card = node(0, 0, "", [20.0, 128.0, 362.0, 300.0]);
+        card["l"] = Value::Null;
+        assert!(!fits(card.clone()));
+        assert!(fits_with(card, 450.0));
+        assert!(!fits(list([0.0, 0.0, 400.0, 800.0], 173.0)));
+        assert!(fits(list([0.0, 0.0, 400.0, 800.0], 0.0)));
     }
 
     /// Settings' root list as simio reads it, the shape a long list repeats (iPhone 17 Pro Simulator, iOS 26.5).
@@ -1136,7 +1412,7 @@ mod tests {
     /// and the list says which way it scrolls and how many pages it has.
     #[test]
     fn a_long_list_is_translated_row_by_row_with_its_page_count() {
-        let t = translate(&long_list(400)).unwrap();
+        let t = translate(&long_list(400), false).unwrap();
         let out = t.wire["nodes"].as_array().unwrap();
         assert_eq!(
             out.len(),
@@ -1160,5 +1436,64 @@ mod tests {
             "the last text's parent is its own row's button"
         );
         assert_eq!(out[last]["b"], json!([16.0, 17664.0, 316.0, 17686.0]));
+    }
+
+    /// A read taken 80 ms after Settings' `Motion` was pressed, with both pages on it (iPhone 17 Simulator, iOS 26.5).
+    #[test]
+    fn a_page_read_while_it_slides_in_is_listed_without_the_page_it_covers_and_said_to_be_arriving()
+    {
+        let t = translate(&recorded("settings_page_arriving"), false).unwrap();
+        let out = t.wire["nodes"].as_array().unwrap();
+        let texts: Vec<&str> = out.iter().filter_map(|n| n["text"].as_str()).collect();
+        assert_eq!(t.wire["arriving"], true);
+        assert!(texts.contains(&"Reduce Motion"), "{texts:?}");
+        assert!(!texts.contains(&"Hover Text, Off"), "{texts:?}");
+        assert!(out.iter().all(|n| n["p"].as_i64() < Some(out.len() as i64)));
+        assert_eq!(
+            translate(&recorded("settings_list"), false).unwrap().wire["arriving"],
+            false
+        );
+    }
+
+    /// The testbed's SwiftUI alert as simio reads it (iPhone 17 Simulator, iOS 26.5).
+    #[test]
+    fn an_apps_alert_is_put_back_around_its_texts_and_buttons_and_a_page_like_it_is_not() {
+        let alert = |text: f64| {
+            read(
+                "a.b",
+                vec![
+                    node(-1, 1, "Testbed", [0.0, 0.0, 402.0, 874.0]),
+                    node(
+                        0,
+                        48,
+                        "Testbed alert",
+                        [201.0 - text / 2.0, 397.0, text, 20.3],
+                    ),
+                    node(0, 48, "Pick one", [201.0 - text / 2.0, 424.7, text, 18.0]),
+                    node(0, 9, "Cancel", [57.0, 463.0, 140.0, 48.0]),
+                    node(0, 9, "OK", [205.0, 463.0, 140.0, 48.0]),
+                ],
+            )
+        };
+        let out = translate(&alert(260.0), false).unwrap().wire["nodes"].clone();
+        assert_eq!(out[1]["cls"], "XCUIElementTypeAlert");
+        assert_eq!(out[1]["text"], "Testbed alert");
+        assert_eq!(out[1]["b"], json!([41.0, 375.0, 361.0, 527.0]));
+        assert!(out.as_array().unwrap()[2..].iter().all(|n| n["p"] == 1));
+        assert!(matches!(
+            translate(&alert(240.0), false),
+            Err(Unfit::Moving(_))
+        ));
+    }
+
+    #[test]
+    fn a_list_with_more_than_it_shows_scrolls_though_none_of_its_rows_is_cut_off() {
+        let ways = |content: f64| {
+            let mut whole = long_list(4);
+            whole["nodes"][1]["cs"] = json!([402.0, content]);
+            translate(&whole, false).unwrap().wire["nodes"][1]["a"].clone()
+        };
+        assert_eq!(ways(1100.0), json!(["scroll_up", "scroll_down"]));
+        assert_eq!(ways(400.0), Value::Null);
     }
 }

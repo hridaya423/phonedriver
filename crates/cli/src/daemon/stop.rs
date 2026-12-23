@@ -383,6 +383,9 @@ impl DeviceScreen for Stoppable {
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         self.inner.stream_current().await
     }
+    fn tree_leads(&self) -> bool {
+        self.inner.tree_leads()
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }

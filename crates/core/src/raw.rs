@@ -19,7 +19,8 @@ pub struct RawTree {
     pub unread: Option<Unread>,
     /// The phone's own screen, which this tree was read from, was off.
     pub screen_off: bool,
-    /// Android does not list the window in front yet: it is still being moved into place (decision D1364).
+    /// The page in front is still being moved into place: Android does not list its window yet (decision D1364), or a
+    /// Simulator still lists the page under it (decision D1368).
     pub arriving: bool,
 }
 

@@ -15915,6 +15915,34 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-23, Simulators and scrolls (D1368 to D1372)
+
+**Measured** against the published 0.2.1 on an iPhone 17 Simulator (iOS 26.5) on the Mac mini, turn about, three rounds, load average 2.5 to 4, 0 errors in both (`.context/boom`, `sim_ab.py`), medians in ms:
+
+| action | 0.2.1 | now | n each |
+|---|---|---|---|
+| back | 1,049 | 511 | 15 |
+| new screen | 1,602 | 857 | 12 |
+| same page | 342 | 202 | 6 |
+| tab | 395 | 242 | 6 |
+| two chained taps | 1,605 | 1,189 | 3 |
+| launch | 1,581 | 1,212 | 12 |
+| scroll | 823 | 657 | 6 |
+| home | 1,200 | 1,049 | 3 |
+| open a sheet (`Edit`) | 708 | 698 | 3 |
+
+The scroll row mixes scrolls down (about 260) with scrolls against the top of a list, where iOS bounces for 0.6 to 0.9 s.
+
+**Android**, API 37 emulator, 40 scrolls each in four kinds of list: median about 790 (0.2.1), 525 (918e105d), 290 now, on the same rows. `scroll --until "Row 40"` in the native list: 2.5 to 1.0 s. The PC was busy with other work, so the ratio says more than the numbers.
+
+**Proof.** Back-to-back taps against the testbed's log: dialogs 0 wrong of 320 with the 600 ms wait, rows after a scroll 0 of 120. iOS crate on the mini: 128 and 4 passed. win-pc, `cargo test --locked`: 176, 528, 91, 7, 74, 3, 115, 4, 16 and 18 passed, 0 failed; clippy `--all-targets -- -D warnings` clean.
+
+**Tests changed.** `a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches` asserted the sleep D1370 removes; `a_touch_waits_for_a_sheet_the_last_read_first_listed_and_for_nothing_else` holds the same promise where it is kept now. `scroll_until_stops_when_the_text_shows_and_reports_its_ref` fed pages that shared no row, which a drag pulls back over (D309); they share one now.
+
+**Found on the way.** The shared `Bench iPhone 17` Simulator drops the home button and hardware keys, 0 of 13, with 0.2.1 too and after a reboot, while a new Simulator takes 13 of 13. It needs an erase; it was left as it is.
+
+**Not done.** The Honor X8 was asleep and locked, so the short drag has not run on a real phone. `Edit` in Shortcuts and three more elements are still missing from the fast tree (D1372, Limits).
+
 ## 2026-12-22, connecting to a phone is shorter (D1367)
 
 **Measured** on the Honor X8 against 0d524123, turn about, the jar already on the phone, medians in ms (`.context/boom/conn.py`, 5 pairs): first launch of a session 1,312 to 1,024; in it `agent_start` 662 to 569 and `first_frame` 340 to 196. A second series of 35 starts each (`starts-phone.sh`, a snapshot as the first call, screen locked): median 1,832 to 1,586, slowest 3,399 to 1,641, no failures.

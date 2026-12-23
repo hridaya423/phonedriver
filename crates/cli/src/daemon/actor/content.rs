@@ -1,5 +1,5 @@
-//! The reply made from the screen's content: Android's tree is read from the moment the input was sent, and the reply
-//! goes out once it has changed and then held still (decision D1356).
+//! The reply made from the screen's content: the tree is read from the moment the input was sent, and the reply
+//! goes out once it has changed and then held still (decisions D1356, D1368).
 
 use super::*;
 
@@ -19,12 +19,22 @@ const FOLLOWED: Duration = Duration::from_millis(1500);
 /// keyboard's window came 324 ms after a tap on Clock's `Add city` whose page was whole at 160 ms (API 37 emulator).
 const KEYBOARD: Duration = Duration::from_millis(600);
 
+/// How long a drag is given to move a row before the settle on frames takes over.
+const DRAG_SHOWS: Duration = Duration::from_millis(250);
+
 /// How old the read a tap was aimed on may be and still be the screen before it. A read took 50 to 80 ms on an Honor X8.
 const JUST_READ: Duration = Duration::from_millis(150);
 /// A large change this long after the last input, with none of ours to answer for it, is the screen's own.
 const OURS: Duration = Duration::from_secs(1);
 /// How long a screen has shown no change of its own before one that follows an input is taken for its answer.
 const STILL_FOR: Duration = Duration::from_millis(1500);
+
+/// What a drag along a list left.
+pub(super) struct Scrolled {
+    pub st: State,
+    pub now: Rendered,
+    pub at_the_end: bool,
+}
 
 impl Actor {
     /// The screen before an input, for `content` to tell a change by. Nothing for a device or a screen whose tree
@@ -37,7 +47,7 @@ impl Actor {
         let device = self
             .device()
             .ok()
-            .filter(|d| d.info().id.starts_with("android:") && frames_flow(&**d))?;
+            .filter(|d| d.tree_leads() && frames_flow(&**d))?;
         let tree = match self.just_read() {
             Some(tree) => tree,
             None => device.tree().await.ok()?,
@@ -76,6 +86,7 @@ impl Actor {
         let mut held = self.launched_on.take();
         let from = self.now();
         let mut changed: Option<Duration> = None;
+        let dragged = std::mem::take(&mut self.dragged);
         loop {
             let (at, heard) = (self.now(), self.windows_heard);
             let read = self.watching(device.tree()).await.ok()?;
@@ -98,7 +109,8 @@ impl Actor {
             if spent >= cfg.timeout || since_change >= followed || !whole(&tree) || paged(&tree) {
                 return None;
             }
-            if same {
+            let bounced = dragged && same && changed.is_some();
+            if same && !bounced {
                 // Pixels that changed and went quiet, or no change at all, are the settle's to judge.
                 if spent >= first || self.drew_and_went_quiet(cfg) {
                     return None;
@@ -108,7 +120,7 @@ impl Actor {
             {
                 let hold = if tree.loading() {
                     HELD_LOADING
-                } else if same_windows(before, &tree) {
+                } else if same_windows(before, &tree) && !moving {
                     HELD
                 } else {
                     HELD_NEW
@@ -128,7 +140,10 @@ impl Actor {
                     if next.is_some() && !to_next && at.saturating_sub(*since) >= CONTENT_HELD {
                         return None;
                     }
-                    if shows && (to_next || next.is_none() && !(arrived && bare(&now))) {
+                    if next.is_none() && shows && arrived && bare(&now) {
+                        return None;
+                    }
+                    if bounced || shows && (to_next || next.is_none()) {
                         let st = State::Done {
                             settled: true,
                             changed: true,
@@ -151,6 +166,72 @@ impl Actor {
             }
             self.watching(tokio::time::sleep(pause)).await;
         }
+    }
+
+    /// Plays a drag that rests before it lifts, then reads the screen it left.
+    pub(super) async fn scrolled(
+        &mut self,
+        s: &mut Session,
+        cfg: Config,
+        drag: Gesture,
+    ) -> Result<Scrolled, Error> {
+        let device = self.device()?;
+        let before = self.before_the_input(s, true).await;
+        let started = self.begin_action();
+        self.watching(device.scroll(drag)).await?;
+        let (st, at_the_end) = self.after_the_drag(before.as_ref(), cfg, started).await;
+        Ok(Scrolled {
+            st,
+            now: self.fresh(s).await?,
+            at_the_end,
+        })
+    }
+
+    /// Waits until what a drag moved holds still, and says whether it came back to where it was, as an iOS list does
+    /// at its end. A list that rests under the finger is where it stays from the lift on (decision D1369), so its rows
+    /// say so before the pixels do. A screen the drag never moved is the settle's to judge.
+    pub(super) async fn after_the_drag(
+        &mut self,
+        before: Option<&RawTree>,
+        cfg: Config,
+        started: Duration,
+    ) -> (State, bool) {
+        if let (Some(before), Ok(device)) = (before, self.device()) {
+            let from = self.now();
+            let mut held: Option<(RawTree, Duration)> = None;
+            let mut moved = false;
+            loop {
+                let at = self.now();
+                let spent = at.saturating_sub(from);
+                let Ok(tree) = self.watching(device.tree()).await else {
+                    break;
+                };
+                let same = tree.agrees(before);
+                moved |= !same;
+                if !whole(&tree)
+                    || paged(&tree)
+                    || tree.loading()
+                    || spent >= if moved { FOLLOWED } else { DRAG_SHOWS }
+                {
+                    break;
+                }
+                match held.as_ref().filter(|(t, _)| t.agrees(&tree)) {
+                    Some((_, since)) if moved && at.saturating_sub(*since) >= HELD => {
+                        let st = State::Done {
+                            settled: true,
+                            changed: true,
+                            still_changing: None,
+                            elapsed: self.now().saturating_sub(started),
+                        };
+                        return (st, same);
+                    }
+                    Some(_) => {}
+                    None => held = Some((tree, at)),
+                }
+                self.watching(tokio::time::sleep(PAUSE)).await;
+            }
+        }
+        (self.settle(cfg, started).await, false)
     }
 
     fn drew_and_went_quiet(&self, cfg: Config) -> bool {

@@ -222,6 +222,9 @@ impl DeviceScreen for ScopedDevice {
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
         self.inner.video()
     }
+    fn tree_leads(&self) -> bool {
+        self.inner.tree_leads()
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }

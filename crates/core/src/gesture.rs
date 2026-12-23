@@ -203,6 +203,43 @@ pub fn pull(area: Rect, direction: Direction, travel: f32) -> Gesture {
     gesture
 }
 
+/// How long a brisk scroll waits after its first move, in ms: a list decides it is dragged at the first frame after
+/// that move.
+const BRISK_LEAD_MS: u32 = 25;
+const BRISK_MOVE_MS: u32 = 60;
+const BRISK_STEPS: u32 = 4;
+
+/// `g`, a one-finger drag that rests before it lifts, over the same line in less time (decision D1369): a first move of
+/// `PULL_LEAD`, one frame for the list to take the drag, the rest of the way in 60 ms, and a rest of `rest_ms`. Any
+/// other gesture, and a drag too short to divide, comes back as it was.
+pub fn brisk(g: Gesture, rest_ms: u32) -> Gesture {
+    let [path] = g.fingers.as_slice() else {
+        return g;
+    };
+    let (Some(from), Some(to)) = (path.first(), path.last()) else {
+        return g;
+    };
+    let (from, to) = (from.at, to.at);
+    let rests = path.iter().filter(|p| p.at == to).count() > 1;
+    let travel = (to.x - from.x).hypot(to.y - from.y);
+    if !rests || travel < 3.0 * PULL_LEAD {
+        return g;
+    }
+    let share = PULL_LEAD / travel;
+    let lead = Point {
+        x: from.x + (to.x - from.x) * share,
+        y: from.y + (to.y - from.y) * share,
+    };
+    let mut quick = drag(lead, to, BRISK_STEPS, BRISK_MOVE_MS, rest_ms);
+    let path = &mut quick.fingers[0];
+    for point in path.iter_mut() {
+        point.t_ms += BRISK_LEAD_MS;
+    }
+    path[0].t_ms = BRISK_LEAD_MS / 3;
+    path.insert(0, TimedPoint { at: from, t_ms: 0 });
+    quick
+}
+
 /// One tap, or `count` taps 80 ms apart, or one press that lifts after `long_ms`.
 pub fn tap(at: Point, count: u32, long_ms: Option<u32>) -> Gesture {
     let up = long_ms.unwrap_or(0);
@@ -373,6 +410,31 @@ mod tests {
         );
         assert!(p.windows(2).all(|w| w[1].at.y <= w[0].at.y));
         assert!(p.windows(2).all(|w| w[1].t_ms >= w[0].t_ms));
+    }
+
+    #[test]
+    fn a_brisk_scroll_moves_the_finger_as_far_as_the_scroll_and_rests_before_the_lift() {
+        for way in [
+            Direction::Up,
+            Direction::Down,
+            Direction::Left,
+            Direction::Right,
+        ] {
+            let slow = scroll(AREA, way);
+            let quick = brisk(slow.clone(), 50);
+            let (s, q) = (path(&slow), path(&quick));
+            let (end, lift) = (s[s.len() - 1].at, q[q.len() - 1]);
+            assert_eq!((q[0], lift.at), (s[0], end));
+            let first = (q[1].at.x - q[0].at.x).hypot(q[1].at.y - q[0].at.y);
+            assert!((first - PULL_LEAD).abs() < 0.01, "{first}");
+            let there = q
+                .iter()
+                .find(|p| (p.at.x - end.x).hypot(p.at.y - end.y) < 0.01);
+            assert_eq!(lift.t_ms - there.unwrap().t_ms, 50);
+            assert!(q.windows(2).all(|w| w[1].t_ms > w[0].t_ms));
+        }
+        let flick = fling(AREA, Direction::Down);
+        assert_eq!(brisk(flick.clone(), 50).fingers, flick.fingers);
     }
 
     #[test]

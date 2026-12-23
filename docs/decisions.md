@@ -13142,3 +13142,47 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 **What stays safe.** An agent another daemon owns is still found before anything is started. A new agent can now meet the old one's accessibility registration a little more often; it already asked again for up to 3 s (D581). A jar that lost bytes (D582) fails to load, and its size is checked once its agent has ended; an empty or missing one is told before the start.
 
 **Rejected.** Preparing the encoder after the accessibility registration, so that the two do not compete for the phone: the agent was ready about 20 ms sooner and the first picture came 35 ms later (1,053 against 1,024 ms for the whole launch). Runtime options for a faster start of Java on the phone (`-Xusejit:false`, `-Xverify:none`, a set heap) gave nothing.
+
+## D1368. A Simulator's reply comes from the screen's content, and an app is launched by the helper (Simulator, 2026-12-23, amends D1356)
+
+**Found.** simio reads a tree in 20 to 60 ms, but a reply still waited for quiet pixels. While a page slides in, the tree lists the old page as well, moved 0.3 of the screen's width to the left, until 0.6 to 0.8 s after the tap. The new page's rows are at their final places from the first read. A push or a pop takes a touch at any moment: 48 of 48 landed, sent 120 to 400 ms after the tap.
+
+**Choice.** The content reply of D1356 runs wherever simio reads. A page moved to the side by that amount is left out of the tree, and the read is marked as arriving. A read that caught a passing state (an element past the edge, no elements at all) is made again every 25 ms for up to 1 s before XCTest takes over. The helper launches apps itself instead of a `simctl launch` process.
+
+**Limits.** Physical iPhones and screens read through XCTest wait as before.
+
+## D1369. A scroll is a short drag that rests before the lift, and the rows say when it is done (Simulator and Android, 2026-12-23, amends D300, D302, D312, D133)
+
+**Found.** On a Simulator a list stays where it is from the lift on, even after a rest of 35 to 50 ms. The only distance lost was at the recogniser's start. A nudge of 16 points, 25 ms, a move of 60 ms and a rest of 50 ms moves a list as evenly as the drag of 405 ms did (504 give or take 1 point against 468 give or take 0.3, for a finger that goes 520).
+
+**Choice.** `gesture::brisk` plays every `scroll` that way on a Simulator's HID route, and on Android with its old rest of 150 ms. The reply goes out once rows have moved and held for 50 ms. A list that comes back to where it was has reached its end. `scroll --until` flings only on Android, and only for a row more than six screens away, where it was three: a fling coasts for 2 to 3 s and often passes the row. A list whose content is taller than its frame is told as one that scrolls without asking XCTest. A reply that only lost lines waits no longer when what is left moved.
+
+**Proof.** API 37 emulator, 40 scrolls for each build in Settings, a native, a React Native and a Flutter list: every scroll moved, on the same rows as 0.2.1's give or take one. Simulator: 0 of 120 taps on a row went wrong when sent right after a scroll.
+
+**Limits.** No physical phone has played the short drag yet; the Honor X8 was asleep and locked.
+
+## D1370. The next touch waits for a sheet or alert to finish, and the reply does not (Simulator, 2026-12-23)
+
+**Found.** iOS lists a sheet or alert where it will stand about 100 ms after the tap, and drops touches until its animation ends. Counted from the first read that lists the change: a sheet coming in or leaving lost 6 of 6 touches at 450 ms and none at 500; an alert that leaves lost 1 of 6 at 400. The daemon slept 400 ms after such a reply, which every agent paid.
+
+**Choice.** The iOS device notes when the number of alerts or of sheets in the tree changes and holds a touch until 600 ms after that. They are counted apart, because an alert over a sheet takes the sheet's place in the tree. A model that thinks for a second waits for nothing. An app's own alert, which the translator gives as loose texts and buttons, is put back together when its layout is iOS 26's to the point.
+
+**Proof.** `Show alert`, `OK`, `Show sheet`, `Ask first` and so on, sent with no pause and checked against the testbed's own log: 0 of 320 wrong. At 500 ms it was 1 round in 15 on a machine at load 6.
+
+**Limits.** A full-screen cover carries no mark; 0 of 8 taps on one were lost.
+
+## D1371. A bar that stays empty is listed as it is (Simulator, 2026-12-23, amends D187, D898, D945)
+
+**Found.** The toolbar of a contact's page in Contacts is empty, and XCTest lists it so. We took it for a gap, started XCTest (2 to 8 s) and read through it for the rest of the session.
+
+**Choice.** simio has already hit-tested along the bar. If it is still empty after 400 ms (the slowest bar seen to fill took 200), it is listed empty, and the page is remembered so that later reads do not wait again. A page is told by what it holds outside its lists.
+
+## D1372. Fewer screens fall back to XCTest, and two that should now do (Simulator, 2026-12-23, amends D258, D277, D327, D945)
+
+**Found.** Ten of fourteen built-in apps on iOS 26.5 left the fast tree. Seven did because some other app, such as News or Health, had a web process running. Welcome pages and context menus were taken for alerts or for screens that scroll. The first rule also hid two real gaps: the tree leaves out the conversations of Messages, the rows of Maps' sheet and the texts of Wallet's first card.
+
+**Choice.** A web process counts only for the app that owns it, which `launchctl print pid/<app>` says; it is asked once for each app and set of web processes (240 ms). While a service that shows pages inside other apps runs (`SafariViewService`), any counts, as before. An alert is compact and centred: a welcome page has 72 points or more above its button. A list's frame ends with its content, which is what a context menu needs. A pop-up button is a button. A tree that finds the home screen under a bar is read again first. A list with content and no rows, and a nameless box with a named element on top of it, go to XCTest.
+
+**Proof.** After the change Safari (a web page), Calendar and Preview (content past the edge), Maps, Messages and Wallet fall back, and the other nine do not. For Files, Reminders, Fitness and Health the lines through both trees say the same; Maps, Messages and Wallet are complete, where the fast tree alone had 9 of 24, 5 of 7 and 5 of 8 lines.
+
+**Limits.** The fast tree also leaves out `Edit` in the navigation bar of Shortcuts, a link inside a text in News, and `Get Mail` and the contact photos in Contacts. 0.2.1 has the first gap too. Nothing in the tree gives them away.

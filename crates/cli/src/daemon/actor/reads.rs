@@ -20,13 +20,19 @@ pub(super) fn acts(call: &Call) -> bool {
 }
 
 /// A reply that only takes lines away is a window caught while it opens: the old screen is gone and the new one is
-/// not in the tree yet.
+/// not in the tree yet. Unless what is left moved: a list drawn whole loses rows at one edge when it scrolls and gains
+/// none at the other (Settings, iOS 26.5, decision D1369).
 pub(super) fn only_lost_lines(s: &Session, now: &Rendered) -> bool {
-    matches!(
-        s.last.as_ref().map(|prev| diff(prev, now)),
-        Some(DiffOrFull::Diff(changes))
-            if !changes.is_empty() && changes.iter().all(|c| matches!(c, Change::Removed(_)))
-    )
+    s.last.as_ref().is_some_and(|prev| {
+        let lost = matches!(diff(prev, now), DiffOrFull::Diff(changes)
+            if !changes.is_empty() && changes.iter().all(|c| matches!(c, Change::Removed(_))));
+        lost && !prev.elements.iter().any(|was| {
+            now.index_of(was.r#ref).is_some_and(|i| {
+                let is = now.elements[i].bounds;
+                is.h == was.bounds.h && (is.y - was.bounds.y).abs() >= 2.0
+            })
+        })
+    })
 }
 
 /// What a reply says about `now`: the changes since the screen the session last saw, or the whole screen when it saw

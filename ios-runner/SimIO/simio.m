@@ -863,6 +863,20 @@ static void PUFrames(id device, double pixelsPerPoint)
     }
 }
 
+// What `simctl launch` asks for, without the 110 ms the program takes to start.
+static NSDictionary *PULaunch(NSString *bundle)
+{
+    SEL launch = sel_registerName("launchApplicationWithID:options:pid:error:");
+    if (![bundle isKindOfClass:NSString.class] || ![PUSimDevice respondsToSelector:launch]) {
+        return @{@"ok": @NO, @"error": @"cannot launch an app"};
+    }
+    int pid = 0;
+    NSError *error = nil;
+    BOOL done = ((BOOL (*)(id, SEL, id, id, int *, NSError **))objc_msgSend)(PUSimDevice, launch, bundle, @{}, &pid, &error);
+    if (!done) return @{@"ok": @NO, @"error": [NSString stringWithFormat:@"the launch failed: %@", error.localizedDescription]};
+    return @{@"ok": @YES, @"pid": @(pid)};
+}
+
 // A request that makes a handler throw (a path that is not a list of points, a value of the wrong type) answers an
 // error and the helper lives; the daemon would otherwise start it again and meet the same request.
 static NSDictionary *PUAnswer(char *line, size_t capacity)
@@ -879,6 +893,8 @@ static NSDictionary *PUAnswer(char *line, size_t capacity)
             answer = PUPressButton(request[@"name"]);
         } else if ([request[@"op"] isEqual:@"tree"]) {
             answer = PUTree();
+        } else if ([request[@"op"] isEqual:@"launch"]) {
+            answer = PULaunch(request[@"bundle"]);
         } else if ([request[@"op"] isEqual:@"front"]) {
             answer = PUFront();
         } else if ([request[@"op"] isEqual:@"set_value"]) {

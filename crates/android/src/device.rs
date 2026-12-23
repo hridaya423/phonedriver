@@ -13,6 +13,7 @@ use phonedriver_core::element::Actions;
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
 use phonedriver_core::geometry::{Rect, Size};
+use phonedriver_core::gesture;
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::{NodeFlags, RawNode, RawTree};
@@ -36,6 +37,8 @@ use crate::notifications;
 use crate::profile;
 use crate::settings;
 
+/// How long before its lift a scroll says it rested; the time is stamped, not spent (decision D1360).
+const REST_MS: u32 = 150;
 const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// How much longer a lit screen's first frame is waited for. A software encoder on a loaded API 37 emulator gave its
 /// first frame up to 5 s late.
@@ -1240,7 +1243,7 @@ impl DeviceInput for AndroidDevice {
         fill_reply(&reply)
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
-        self.play(g, true, true).await
+        self.play(gesture::brisk(g, REST_MS), true, true).await
     }
     async fn drag(&self, g: Gesture) -> Result<()> {
         self.play(g, true, false).await

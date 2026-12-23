@@ -22,9 +22,11 @@ pub fn raw_tree(mut reply: Value, screen: Size) -> Result<RawTree, Error> {
     tidy(&mut reply);
     let package = reply["app"]["bundle_id"].as_str().map(str::to_string);
     let alerts = reply.get_mut("alerts").map(Value::take);
+    let arriving = reply["arriving"] == true;
     let mut tree = RawTree::from_ios_value(reply).map_err(|e| Error::Transport {
         detail: format!("the runner sent a snapshot that does not parse: {e}"),
     })?;
+    tree.arriving = arriving;
     let full = Rect {
         x: 0.0,
         y: 0.0,
@@ -878,11 +880,21 @@ pub fn has_process(launchctl: &str, bundle: &str) -> bool {
     })
 }
 
-/// Whether a WebKit content process runs for the Simulator `udid`, from the Mac's `ps -axo pid=,ppid=,command=`;
-/// `None` when the listing holds no `launchd_sim` for that Simulator, so it cannot say. On iOS 26.5 it is the
+/// The WebKit content processes of a Simulator, as the Mac's `ps` shows them.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WebContent {
+    None,
+    /// Their process ids. Which app each belongs to, only that app's launchd domain says ([`web_content_of`]).
+    Runs(Vec<String>),
+    /// One may belong to a service that shows its page inside another app, as `SafariViewService` does.
+    Hosted,
+}
+
+/// The WebKit content processes that run for the Simulator `udid`, from the Mac's `ps -axo pid=,ppid=,command=`;
+/// `None` when the listing holds no `launchd_sim` for that Simulator, so it cannot say. On iOS 26.5 one is the
 /// ExtensionKit `WebContentExtension`, a child of that Simulator's `launchd_sim`, and `launchctl list` inside the
 /// Simulator does not list it (decisions D258, D327).
-pub fn web_content_in(ps: &str, udid: &str) -> Option<bool> {
+pub fn web_content_in(ps: &str, udid: &str) -> Option<WebContent> {
     let rows: Vec<(&str, &str, String)> = ps
         .lines()
         .filter_map(|l| {
@@ -903,10 +915,32 @@ pub fn web_content_in(ps: &str, udid: &str) -> Option<bool> {
     if launchd.is_empty() {
         return None;
     }
-    Some(
-        rows.iter()
-            .any(|(_, ppid, c)| launchd.contains(ppid) && c.contains("WebContent")),
-    )
+    let ours = || rows.iter().filter(|(_, ppid, _)| launchd.contains(ppid));
+    let web: Vec<String> = ours()
+        .filter(|(_, _, c)| c.contains("WebContent"))
+        .map(|(pid, _, _)| pid.to_string())
+        .collect();
+    let hosts = |c: &str| c.contains("ViewService") || c.contains("CompositionService");
+    Some(match web.is_empty() {
+        true => WebContent::None,
+        false if ours().any(|(_, _, c)| hosts(c)) => WebContent::Hosted,
+        false => WebContent::Runs(web),
+    })
+}
+
+/// Whether an app has a WebKit content process of its own, from `launchctl print pid/<app>` inside its Simulator, whose
+/// `services` hold a line of process id, status and name for each; `None` when it says nothing of that app.
+pub fn web_content_of(domain: &str) -> Option<bool> {
+    let (_, services) = domain.split_once("services = {")?;
+    Some(services.lines().any(|l| {
+        let mut words = l.split_whitespace();
+        words
+            .next()
+            .is_some_and(|pid| pid.parse::<u32>().is_ok_and(|pid| pid > 0))
+            && words
+                .nth(1)
+                .is_some_and(|name| name.starts_with("com.apple.WebKit.WebContent"))
+    }))
 }
 
 /// iOS's interactive pop: a drag from the left edge to past the middle.
@@ -1352,5 +1386,36 @@ mod tests {
             },
             "a text the name does not end with leaves the row's own bounds"
         );
+    }
+
+    /// `ps` and `launchctl print` as an iOS 26.5 Simulator gave them with Safari open and Calendar in front.
+    #[test]
+    fn a_web_page_is_only_the_apps_that_has_its_process_unless_a_service_shows_it() {
+        let ps = |extra: &str| {
+            format!(
+                "73080 1 launchd_sim /x/Devices/U-1/data/launchd_bootstrap.plist\n\
+                 40535 73080 /x/WebContentExtension.appex/com.apple.WebKit.WebContent -LaunchArguments\n\
+                 72058 1 /System/x/com.apple.WebKit.WebContent\n{extra}"
+            )
+        };
+        assert_eq!(
+            web_content_in(&ps(""), "U-1"),
+            Some(WebContent::Runs(vec!["40535".into()]))
+        );
+        assert_eq!(
+            web_content_in(
+                &ps("41000 73080 /x/SafariViewService.app/SafariViewService"),
+                "U-1"
+            ),
+            Some(WebContent::Hosted)
+        );
+        let domain = |line: &str| format!("pid/9 = {{\n\tservices = {{\n\t\t{line}\n\t}}\n}}");
+        let page = "40535      - \tcom.apple.WebKit.WebContent.15C0E99B";
+        assert_eq!(web_content_of(&domain(page)), Some(true));
+        assert_eq!(
+            web_content_of(&domain("0      - \tcom.apple.WebKit.WebContent")),
+            Some(false)
+        );
+        assert_eq!(web_content_of("Could not find domain for pid 9"), None);
     }
 }

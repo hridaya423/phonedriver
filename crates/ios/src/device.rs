@@ -1,5 +1,6 @@
 //! `IosDevice`: the `Device` port over the PhonedriverRunner, Simulator tier (architecture 7, 7.3).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,9 +18,10 @@ use phonedriver_core::device::{
 use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::{Rect, Size};
+use phonedriver_core::gesture;
 use phonedriver_core::network::{LogWait, LogWaited};
 use phonedriver_core::notice::Notices;
-use phonedriver_core::raw::RawTree;
+use phonedriver_core::raw::{RawNode, RawTree};
 use phonedriver_video::frame_store::{Frame, FrameStore};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, broadcast, watch};
@@ -110,14 +112,27 @@ const NO_FRONT_APP: &str = "the Simulator reports no frontmost application";
 /// of six (decision D850).
 const FRONT_APP_WAIT: Duration = Duration::from_secs(25);
 
+/// How long iOS takes no touch once it first lists a sheet or alert that comes in, or the page one leaves: every touch
+/// up to 450 ms after a sheet was first listed or gone was lost and every one from 500 ms on landed, 6 of 6 each; an
+/// alert took them 100 ms sooner. At a load of 6 one touch in 30 was lost at 500 ms (iOS 26.5 Simulator, decision
+/// D1370).
+const TAKES_NO_TOUCH: Duration = Duration::from_millis(600);
+
 /// While an app starts, the runner's snapshot fails with `kAXErrorServerNotFound` until the app's accessibility
 /// server answers, or still reports the app that was in front: for about 1.3 s after `simctl launch` returns for
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
-/// How long a read that caught an empty bar over the keys is made again: a SwiftUI keyboard toolbar was empty for
-/// about 0.12 s after its number pad showed (iOS 27.0, decision D945).
-const BAR_FILLS_WAIT: Duration = Duration::from_secs(1);
+/// How long a read that caught a screen on its way in is made again: a page that slides in is cut off by the screen's
+/// edge for up to 0.8 s (iOS 26.5, decision D1368).
+const ARRIVES_WAIT: Duration = Duration::from_secs(1);
+/// How long an empty bar is given to fill before it is listed as it is. The slowest seen took 0.2 s; the toolbar of a
+/// contact's page in Contacts stays empty, and XCTest lists it so (iOS 26.5, decision D1371).
+const BAR_STAYS_EMPTY: Duration = Duration::from_millis(400);
+const MOVING_RETRY: Duration = Duration::from_millis(25);
+/// How long a Simulator's scroll rests before its lift: at 35 ms a list was where it stays from the lift on (iOS 26.5,
+/// 40 drags, decision D1369).
+const BRISK_REST_MS: u32 = 50;
 /// The first reads after a `launch` wait this long for the app's accessibility server. Observed once in about 40
 /// `dev --once` runs on the iOS 26.5 Simulator (a machine in use by other builds): a launch step failed with
 /// `runner tree: Error getting main window kAXErrorServerNotFound` after the 5 s above, and 100 launches later
@@ -414,6 +429,10 @@ struct Reads {
     /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
     /// it turns it on again (decision D318).
     accessibility: Mutex<Option<JoinHandle<()>>>,
+    /// The pages whose empty bar stayed empty (`Unfit::EmptyBar`).
+    empty_bars: Mutex<HashSet<u64>>,
+    /// How many alerts and sheets the last read listed, and when that number last changed.
+    over_the_page: Mutex<(Option<[usize; 2]>, Option<Instant>)>,
 }
 
 /// A text typed in runs through simio's HID keyboard: the hardware keyboard stays attached from the first run to the
@@ -493,6 +512,9 @@ pub struct IosDevice {
     held: Mutex<Option<Instant>>,
     /// The last time `web_content_runs` found no WebKit content process, and the picture shown then.
     no_web: Mutex<Option<NoWeb>>,
+    /// Whether the app of a process id had a page of its own among the WebKit content processes that ran: asking its
+    /// launchd domain takes about 240 ms.
+    web_of: Mutex<Option<WebOf>>,
     /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
     pasteboard: tokio::sync::Mutex<Option<Linked>>,
 }
@@ -989,6 +1011,8 @@ impl IosDevice {
                 release_due: Arc::default(),
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
+                empty_bars: Mutex::default(),
+                over_the_page: Mutex::default(),
             },
             store,
             activity,
@@ -1005,6 +1029,7 @@ impl IosDevice {
             launched: Mutex::new(None),
             held: Mutex::new(None),
             no_web: Mutex::new(None),
+            web_of: Mutex::new(None),
             pasteboard: Default::default(),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
@@ -1179,6 +1204,39 @@ impl IosDevice {
         drop(self.tap.lock().await);
     }
 
+    /// Waits until a sheet or alert that came or went takes a touch, and gives it to the page under it.
+    async fn over_the_page_settles(&self) {
+        let since = self
+            .reads
+            .over_the_page
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1;
+        if let Some(left) = since.and_then(|at| TAKES_NO_TOUCH.checked_sub(at.elapsed())) {
+            tokio::time::sleep(left).await;
+        }
+    }
+
+    /// Alerts and sheets are counted apart: an alert over a sheet takes the sheet's place in the tree.
+    fn note_over_the_page(&self, tree: &RawTree) {
+        let count = |over: fn(&RawNode) -> bool| tree.nodes.iter().filter(|n| over(n)).count();
+        let now = [
+            count(|n| n.role == Role::Alert),
+            count(|n| {
+                n.resource_id.as_deref() == Some(simtree::DISMISS_REGION)
+                    || matches!(n.label.as_deref(), Some("dismiss popup" | "dismiss pop-up"))
+            }),
+        ];
+        let mut seen = self
+            .reads
+            .over_the_page
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if seen.0.replace(now).is_some_and(|before| before != now) {
+            seen.1 = Some(Instant::now());
+        }
+    }
+
     /// `landed` before an input that goes past the runner: a tap XCTest failed is this input's error.
     async fn landed_to_act(&self) -> Result<()> {
         self.landed().await.map_err(before_this)?;
@@ -1336,9 +1394,12 @@ impl IosDevice {
         {
             let _busy = Busy::new(&self.activity);
             self.landed_to_act().await?;
+            self.over_the_page_settles().await;
             if asked.elapsed() >= BANNER_AGAIN {
                 *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
             }
+            let brisk = rest.then(|| gesture::brisk(g.clone(), BRISK_REST_MS));
+            let path = brisk.as_ref().map_or(path, |g| &g.fingers[0]);
             return match simio.lock().await.touch(path, rest).await {
                 Err(e) => Err(self.gone_if_shut_down(e).await),
                 ok => ok,
@@ -1454,6 +1515,19 @@ impl IosDevice {
         }
     }
 
+    /// Whether the empty bar of `page` has had its time to fill, in this read or in one before it.
+    fn stays_empty(&self, page: u64, began: Instant) -> bool {
+        let mut known = self
+            .reads
+            .empty_bars
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if began.elapsed() >= BAR_STAYS_EMPTY {
+            known.insert(page);
+        }
+        known.contains(&page)
+    }
+
     /// `None` when this screen is for the runner to read.
     async fn simio_snapshot<D: Future<Output = bool>, R: Future<Output = ()>>(
         &self,
@@ -1494,9 +1568,19 @@ impl IosDevice {
                 }
                 asked => asked?,
             };
-            return match simtree::translate(&read) {
-                Err(simtree::Unfit::Moving(_)) if began.elapsed() < BAR_FILLS_WAIT => {
-                    tokio::time::sleep(APP_START_RETRY).await;
+            let mut tree = simtree::translate(&read, false);
+            if let Err(simtree::Unfit::EmptyBar(page)) = tree
+                && self.stays_empty(page, began)
+            {
+                tree = simtree::translate(&read, true);
+            }
+            return match tree {
+                Err(simtree::Unfit::EmptyBar(_)) => {
+                    tokio::time::sleep(MOVING_RETRY).await;
+                    continue;
+                }
+                Err(simtree::Unfit::Moving(_)) if began.elapsed() < ARRIVES_WAIT => {
+                    tokio::time::sleep(MOVING_RETRY).await;
                     continue;
                 }
                 // 13 fresh sessions in 30 handed over on their first read (2026-11-30): the runner of the session
@@ -1525,7 +1609,10 @@ impl IosDevice {
                     }
                     continue;
                 }
-                Ok(t) if t.middle_empty && self.web_content_runs().await => {
+                Ok(t)
+                    if t.middle_empty
+                        && self.web_content_runs(read["app"]["pid"].as_u64()).await =>
+                {
                     self.hand_over("web content is not in the accessibility translator's tree");
                     Ok(None)
                 }
@@ -1562,13 +1649,14 @@ impl IosDevice {
             })
     }
 
-    /// Whether any app of this Simulator has a WebKit content process: a screen that shows nothing in its middle is
-    /// then taken for a page. `launchctl list` costs about 245 ms against `ps`'s 38 ms, so it is asked only when
+    /// Whether the app in front, `front` by its process id, has a WebKit content process: a screen that shows nothing in
+    /// its middle is then taken for a page. One another app has counted as well until D1372: News or Health left one
+    /// behind, and Calendar, Files, Wallet and four more were read through XCTest for it. `launchctl list` costs about 245 ms against `ps`'s 38 ms, so it is asked only when
     /// `ps` cannot say (D327).
     ///
     /// A screen whose middle shows nothing is read several times in one call, and `ps` costs 25 to 38 ms each time, so
     /// a `false` holds a short while on the same picture.
-    async fn web_content_runs(&self) -> bool {
+    async fn web_content_runs(&self, front: Option<u64>) -> bool {
         let seq = self.store.latest().map(|f| f.seq);
         let followed = self.activity.followed.load(Ordering::SeqCst);
         {
@@ -1578,7 +1666,7 @@ impl IosDevice {
             }
             *no_web = None;
         }
-        let runs = self.web_content_asked().await;
+        let runs = self.web_content_asked(front).await;
         if !runs {
             *self.no_web.lock().unwrap_or_else(|e| e.into_inner()) = Some(NoWeb {
                 seq,
@@ -1588,20 +1676,37 @@ impl IosDevice {
         runs
     }
 
-    async fn web_content_asked(&self) -> bool {
+    async fn web_content_asked(&self, front: Option<u64>) -> bool {
         let ps = tokio::process::Command::new("ps")
             .args(["-axo", "pid=,ppid=,command="])
             .output()
             .await;
-        if let Some(runs) = ps
+        let running = ps
             .ok()
-            .and_then(|o| map::web_content_in(&String::from_utf8_lossy(&o.stdout), &self.udid))
-        {
-            return runs;
+            .and_then(|o| map::web_content_in(&String::from_utf8_lossy(&o.stdout), &self.udid));
+        match (running, front) {
+            (Some(map::WebContent::None), _) => false,
+            (Some(map::WebContent::Runs(web)), Some(front)) => {
+                let asked = (front, web);
+                if let Some((known, has)) = &*self.web_of.lock().unwrap_or_else(|e| e.into_inner())
+                    && *known == asked
+                {
+                    return *has;
+                }
+                let domain = format!("pid/{front}");
+                let has = simctl(&["spawn", &self.udid, "launchctl", "print", &domain])
+                    .await
+                    .ok()
+                    .and_then(|domain| map::web_content_of(&domain))
+                    .unwrap_or(true);
+                *self.web_of.lock().unwrap_or_else(|e| e.into_inner()) = Some((asked, has));
+                has
+            }
+            (Some(_), _) => true,
+            (None, _) => simctl(&["spawn", &self.udid, "launchctl", "list"])
+                .await
+                .map_or(true, |list| list.contains("com.apple.WebKit.WebContent")),
         }
-        simctl(&["spawn", &self.udid, "launchctl", "list"])
-            .await
-            .map_or(true, |list| list.contains("com.apple.WebKit.WebContent"))
     }
 }
 
@@ -1653,6 +1758,8 @@ impl Drop for IosDevice {
         }
     }
 }
+
+type WebOf = ((u64, Vec<String>), bool);
 
 struct NoWeb {
     seq: Option<u64>,
@@ -1968,11 +2075,16 @@ impl DeviceScreen for IosDevice {
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
         let tree = map::raw_tree(reply, screen)?;
+        self.note_over_the_page(&tree);
         self.learn_status_bar(screen, tree.status_bar);
         Ok(tree)
     }
     fn current_screen(&self) -> Option<Size> {
         Some(self.screen())
+    }
+    /// While simio reads: a tree took 21 to 60 ms, and XCTest's three times that.
+    fn tree_leads(&self) -> bool {
+        self.reads.simio.load(Ordering::Relaxed)
     }
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
     fn frames_follow(&self) -> bool {
@@ -1984,9 +2096,9 @@ impl DeviceScreen for IosDevice {
         matches!(self.host, Host::Simulator) && !self.reads.simio.load(Ordering::Relaxed)
     }
     /// A Simulator read through simio: the accessibility translator gives a list's rows but no scroll position and
-    /// no scroll bars (iOS 26.5, decision D312), so nothing in its tree says a list scrolls, and a `tap` on a row off
-    /// screen could not look. When this screen holds a table, a collection view or a scroll view, the runner reads
-    /// from now on, as for any screen simio cannot show.
+    /// no scroll bars (iOS 26.5, decision D312), so only a list's content size says that it scrolls when no row is past its edge,
+    /// and a `tap` on a row off screen could not look. When the size of one on this screen is not given either, the
+    /// runner reads from now on, as for any screen simio cannot show.
     async fn read_what_scrolls(&self) -> bool {
         let Some(simio) = self
             .simio
@@ -2000,7 +2112,7 @@ impl DeviceScreen for IosDevice {
             .await
             .tree()
             .await
-            .is_ok_and(|read| simtree::holds_a_list(&read))
+            .is_ok_and(|read| simtree::may_scroll(&read))
         {
             return false;
         }
@@ -2439,7 +2551,14 @@ impl DeviceApps for IosDevice {
             let _busy = Busy::new(&self.activity);
             match self.host {
                 Host::Simulator => {
-                    simctl(&["launch", &self.udid, &app.0]).await?;
+                    let direct = match &self.simio {
+                        Some(simio) => simio.lock().await.launch(&app.0).await.is_ok(),
+                        None => false,
+                    };
+                    // simctl's words say why an app cannot be launched.
+                    if !direct {
+                        simctl(&["launch", &self.udid, &app.0]).await?;
+                    }
                 }
                 Host::Cable(_) | Host::Network | Host::Tunnel(_) => {
                     self.request(Op::Launch, json!({"op": "activate", "bundle_id": app.0}))
@@ -2448,8 +2567,13 @@ impl DeviceApps for IosDevice {
             }
         }
         let deadline = Instant::now() + APP_START_WAIT;
+        let step = if self.tree_leads() {
+            MOVING_RETRY
+        } else {
+            APP_START_RETRY
+        };
         while Instant::now() < deadline && self.foreground().await?.as_ref() != Some(app) {
-            tokio::time::sleep(APP_START_RETRY).await;
+            tokio::time::sleep(step).await;
         }
         Ok(())
     }
@@ -3899,6 +4023,63 @@ done
         std::fs::rename(&new, &file).unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().len(), length);
         assert_eq!(said().await, Some(false));
+    }
+
+    /// Decision D1370: iOS drops a touch made while a sheet comes in, and the agent's next tap can be that soon.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_touch_waits_for_a_sheet_the_last_read_first_listed_and_for_nothing_else() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+reads=0
+app='{"p":-1,"t":1,"l":"App","b":[0,0,402,874],"e":1}'
+row='{"p":0,"t":9,"l":"Not now","b":[20,400,360,50],"e":1}'
+region='{"p":0,"t":1,"i":"PopoverDismissRegion","l":"dismiss popup","b":[0,0,402,874],"e":1}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"op":"tree"'*)
+      reads=$((reads+1)); nodes="$app,$row"
+      if [ $reads -ge 2 ]; then nodes="$app,$region,$row"; fi
+      echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"a.b\",\"pid\":1},\"nodes\":[$nodes]}";;
+    *) echo "{\"id\":$id,\"ok\":true,\"covered\":false}";;
+  esac
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-SHEET".into(),
+            udid: "U-SHEET".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: lost_runner::lazy("U-SHEET").await.0,
+            simio: Some(SimIo::start(home.path(), "U-SHEET").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: Duration::ZERO,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let tap = async || {
+            let from = Instant::now();
+            let at = phonedriver_core::geometry::Point { x: 200.0, y: 425.0 };
+            device.gesture(gesture::tap(at, 1, None)).await.unwrap();
+            from.elapsed()
+        };
+        device.tree().await.unwrap();
+        assert!(tap().await < TAKES_NO_TOUCH / 2);
+        device.tree().await.unwrap();
+        assert!(tap().await > TAKES_NO_TOUCH * 3 / 4);
+        device.tree().await.unwrap();
+        assert!(tap().await < TAKES_NO_TOUCH / 2);
     }
 
     /// The Simulator's HID touches near the top of the screen, where a notification banner may lie (D879).

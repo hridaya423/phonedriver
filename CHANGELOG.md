@@ -10,6 +10,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **Faster on real Android phones** (D1360 to D1365). On an Honor X8 with Android 13, against 0.2.1, medians over three rounds: back 824 to 323 ms, a tap that changes the page in place 617 to 360, a scroll 1,135 to 599, a warm launch 970 to 532, a tap that opens a new screen 1,144 to 834. The agent on the phone reads a tree's branches at once, reads a new window before Android lists it, and reads a quiet screen ahead of the next request; a page that is sliding in is answered for where it will rest; the crash log is followed instead of read after every action.
 - **An Android session starts sooner** (D1366): the first launch on an Honor X8 went from 1,696 to 1,350 ms and a launch of an app already running from 543 to 454 (medians, 3 and 6 each), against the build before this change.
 - **Connecting to an Android phone is about 290 ms shorter** (D1367): the first launch of a session on an Honor X8 went from 1,312 to 1,024 ms (medians of 5 and 5).
+- **iOS Simulators answer taps and back 1.6 to 2.1 times sooner, launches and scrolls 1.3 times** (D1368 to D1370). Medians against 0.2.1 on an iPhone 17 with iOS 26.5: back 1,049 to 511 ms, a new screen 1,602 to 857, a tap that changes the page in place 342 to 202, a launch 1,581 to 1,212. A sheet or alert no longer holds the reply back; only a touch sent within 0.6 s of it waits.
+- **Fewer Simulator screens fall back to XCTest** (D1371, D1372), which takes 2 to 8 s to start and is slower from then on. A web page open in another app, an empty toolbar, a welcome page or a context menu no longer cause it.
+- **Scrolls are shorter** on Android and on Simulators (D1369): about 790 to 290 ms on an API 37 emulator, ending on the same rows.
 - **`set` writes several native Android text fields in one request** (D1357): three fields of a new contact went from 2.9 s to 0.5 s. Password fields, fields given with `secret`, and anything the approval guard asks about are still set one at a time.
 - With one Android phone connected, a call that names no device no longer lists Simulators and iPhones each time (D1358).
 
@@ -20,6 +23,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
+- **On a Simulator, the conversations in Messages, the places in Maps and the first card in Wallet are listed** (D1372). They were missing unless some other app had a web page open.
 - **`type` judges its field on the screen it aimed at** (D1321): after the screen changed by itself, a field that had become a web page's was not recognised, and a secret went into it instead of being refused.
 - **A cancelled `assert` that waits for its condition stops** (D1320): it held the device until its timeout, so the next call queued behind it. `wait` and `shell` already stopped (D1223).
 

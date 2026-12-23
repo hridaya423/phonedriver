@@ -53,6 +53,11 @@ pub trait DeviceScreen: DeviceCore {
     fn frames_follow(&self) -> bool {
         self.info().capabilities.contains(Capabilities::FRAMES)
     }
+    /// Whether `tree()` answers in tens of milliseconds and shows a page from its first moment, so a reply can be
+    /// made from reads that begin with the input (decisions D1356, D1368).
+    fn tree_leads(&self) -> bool {
+        self.info().id.starts_with("android:")
+    }
     async fn screenshot(&self, q: Quality) -> Result<Image>;
     /// The screen at its own pixels, which a store asks for: `screenshot` is one pixel to the point.
     async fn screenshot_pixels(&self) -> Result<Image> {

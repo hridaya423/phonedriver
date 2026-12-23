@@ -52,7 +52,7 @@ fn without_refs(text: &str) -> String {
 }
 
 fn by_axp(name: &str) -> Result<(String, Vec<String>, bool), Unfit> {
-    simtree::translate(&fixture(name, "axp")).map(|t| rendered(&t.wire))
+    simtree::translate(&fixture(name, "axp"), false).map(|t| rendered(&t.wire))
 }
 
 fn by_runner(name: &str) -> (String, Vec<String>, bool) {
@@ -82,7 +82,7 @@ fn the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_t
         let keyboard = tree.windows.iter().find(|w| w.kind == "input_method");
         keyboard.unwrap().bounds.y
     };
-    let axp = simtree::translate(&fixture("keyboard", "axp")).unwrap();
+    let axp = simtree::translate(&fixture("keyboard", "axp"), false).unwrap();
     assert_eq!(top(&axp.wire), top(&fixture("keyboard", "runner")));
 }
 

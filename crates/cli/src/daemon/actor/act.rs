@@ -1,6 +1,7 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
 use super::aim::{exit_of, only_the_signal};
+use super::content::Scrolled;
 use super::look::Skip;
 use super::ops::SYSTEM_UI;
 use super::typing::{
@@ -21,10 +22,10 @@ use phonedriver_core::raw::{IOS_VALUE_UNITS, RawNode};
 const GESTURE_AREA: &str = "system gesture area";
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
-/// A sheet (iOS names its dimming view `dismiss popup`) or alert a tap put up takes a touch only after its
-/// presentation ends: the next tap, sent 100 ms after the reply, was lost 10 of 10 for a sheet's `Not now` and 2 of 4 for an alert's `OK` on an iOS 26.5 Simulator (the app's
-/// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
-const MODAL_PRESENTS: Duration = Duration::from_millis(400);
+/// How many screens of rows away a row is for a fling to reach it sooner than drags do. A fling coasts for 2 to 3 s and
+/// often passes the row: row 80 took 1.9 to 3.5 s by drags and 3.4 to 4.2 s by flings, and row 150 about 4 to 6 s
+/// either way (three testbeds of 14 rows a screen, API 37 emulator, decision D1369).
+const FLING_SCREENS: i64 = 6;
 
 fn focus_not_taken(field: Ref, is_field: bool, kept: Ref, clearing: bool) -> Error {
     let (done, then) = match clearing {
@@ -185,14 +186,6 @@ fn as_the_profile(device: &dyn Device) -> String {
         .profile()
         .map(|p| format!(" as Android user {}", p.user))
         .unwrap_or_default()
-}
-
-fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
-    screen.is_some_and(|l| {
-        l.elements
-            .iter()
-            .any(|e| matches!(e.role, Role::Alert | Role::Dialog) || e.dismisses_a_popup())
-    })
 }
 
 pub(super) const PROCESS_ENDED: &str =
@@ -1370,7 +1363,6 @@ impl Actor {
                     long.is_some() || semantic.is_some(),
                     p.settle,
                 );
-                let modal_before = a_modal_is_in_front(s.last.as_ref());
                 let before = self
                     .before_the_input(s, p.settle && checked.is_none())
                     .await;
@@ -1462,7 +1454,6 @@ impl Actor {
                 let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
                     .await?;
                 self.lap("after_the_press", t);
-                self.let_a_modal_present(s, modal_before).await;
                 match press {
                     Some(press) => {
                         let t = Instant::now();
@@ -1881,9 +1872,9 @@ impl Actor {
                 }
                 cfg.timeout += self.now().saturating_sub(started);
                 // The app's own window is listed by now, so any screen that holds still is its first.
-                if let Some((tree, read_at)) = drawn.filter(|_| {
-                    !gone_before && !prompted && device.info().id.starts_with("android:")
-                }) {
+                if let Some((tree, read_at)) =
+                    drawn.filter(|_| !gone_before && !prompted && device.tree_leads())
+                {
                     self.before = Some(RawTree::default());
                     let at = self.now().saturating_sub(read_at.elapsed());
                     self.launched_on = Some((tree, at, self.windows_heard));
@@ -2952,19 +2943,6 @@ impl Actor {
         }
     }
 
-    /// A tap moves input focus a moment after it is sent. Observed on the testbed's sign-up form (API 37 emulators,
-    /// 3 of 6 runs, and twice in benchmark pass 9): the field was emptied, the paste that followed at once went
-    /// nowhere, and the reply said "NOT verified: shows no text". With the focus read first, 0 of 8.
-    /// Waits out the presentation of a sheet or alert the tap put up, on a Simulator.
-    async fn let_a_modal_present(&self, s: &Session, modal_before: bool) {
-        let simulator = self
-            .device()
-            .is_ok_and(|d| d.info().id.starts_with("sim:") && d.frames_follow());
-        if simulator && !modal_before && a_modal_is_in_front(s.last.as_ref()) {
-            tokio::time::sleep(MODAL_PRESENTS).await;
-        }
-    }
-
     /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222). On a
     /// Simulator, whose frames are its screen buffer, a tap after which nothing was drawn claims no change, and taps in
     /// a row on different elements after which nothing was drawn say touches may not be arriving (decision D246).
@@ -3512,7 +3490,6 @@ impl Actor {
         gone: &Element,
         stale: Error,
     ) -> Result<(Resolved, String), Error> {
-        let device = self.device()?;
         let mut now = self.fresh(s).await?;
         let mut drags = 0u32;
         let mut direction = Direction::Down;
@@ -3550,11 +3527,8 @@ impl Actor {
             let drag = gesture::scroll(area, direction);
             self.still_aimed(s, &aim::path_of(&drag), None, false)
                 .await?;
-            let started = self.begin_action();
-            device.scroll(drag).await?;
             drags += 1;
-            self.settle(cfg, started).await;
-            now = self.fresh(s).await?;
+            now = self.scrolled(s, cfg, drag).await?.now;
         }
     }
 
@@ -3573,7 +3547,6 @@ impl Actor {
         limit: u32,
         max: Option<u32>,
     ) -> Result<ActionResult, Error> {
-        let device = self.device()?;
         let mut now = self.fresh(s).await?;
         let nothing = || Error::Refused {
             detail: format!(
@@ -3639,11 +3612,10 @@ impl Actor {
             let g = gesture::scroll(area, direction);
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
-            let started = self.begin_action();
-            device.scroll(g).await?;
             scrolls += 1;
-            last = Some(self.settle(cfg, started).await);
-            let next = Box::new(self.fresh(s).await?);
+            let Scrolled { st, now: next, .. } = self.scrolled(s, cfg, g).await?;
+            last = Some(st);
+            let next = Box::new(next);
             let before = ahead.take();
             let skip = match pulling {
                 true => {
@@ -3741,6 +3713,7 @@ impl Actor {
             let before = self.before_the_input(s, settle).await;
             let started = self.begin_action();
             self.before = before;
+            self.dragged = true;
             let t = Instant::now();
             device.scroll(first).await?;
             self.lap("gesture", t);
@@ -3753,7 +3726,7 @@ impl Actor {
         let mut idle = 0u32;
         let mut moved_any = false;
         let mut last = None;
-        let may_fling = frames_flow(&*device);
+        let may_fling = frames_flow(&*device) && device.info().id.starts_with("android:");
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let mut sorted = true;
         let (mut pulls, mut pulling, mut ahead) = (0u32, true, None);
@@ -3862,7 +3835,6 @@ impl Actor {
                     ),
                 });
             }
-            let started = self.begin_action();
             let (dir, far) = match numbered_distance(&until, &now, direction) {
                 Some((behind, rows, span)) => {
                     let dir = if behind {
@@ -3870,7 +3842,7 @@ impl Actor {
                     } else {
                         direction
                     };
-                    (dir, rows > 3 * span)
+                    (dir, rows > FLING_SCREENS * span)
                 }
                 None => match sorted_distance(&until, &now, direction, holder).filter(|_| sorted) {
                     Some((behind, far)) if behind => (direction.opposite(), far),
@@ -3883,7 +3855,8 @@ impl Actor {
                     }
                 },
             };
-            // A fling moves nothing on the iOS runner, so a device without a frame stream scrolls one drag at a time.
+            // A fling moves nothing on the iOS runner, and on a Simulator its coast shows 24 rows a second where drags
+            // that rest show 40 (decision D1369).
             let fling = far && may_fling;
             let g = if fling {
                 gesture::fling(area, dir)
@@ -3892,16 +3865,26 @@ impl Actor {
             };
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
-            if fling {
+            let done = if fling {
+                let started = self.begin_action();
                 device.gesture(g).await?;
+                Scrolled {
+                    st: self.settle(cfg, started).await,
+                    now: self.fresh(s).await?,
+                    at_the_end: false,
+                }
             } else {
-                device.scroll(g).await?;
-            }
+                self.scrolled(s, cfg, g).await?
+            };
             gestures += 1;
-            last = Some(self.settle(cfg, started).await);
-            let mut next = Box::new(self.fresh(s).await?);
+            last = Some(done.st);
+            let mut next = Box::new(done.now);
             let moved = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
-            idle = if moved { 0 } else { idle + 1 };
+            idle = match (moved, done.at_the_end) {
+                (true, _) => 0,
+                (false, true) => idle.max(1) + 1,
+                (false, false) => idle + 1,
+            };
             moved_any |= moved;
             let before = ahead.take();
             let missing = match s.seek(&until, &next, holder, true) {

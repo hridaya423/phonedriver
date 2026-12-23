@@ -7,6 +7,7 @@ use phonedriver_core::element::Role;
 use phonedriver_core::gesture::PULL_LEAD;
 use phonedriver_core::refs::RefTable;
 
+use super::content::Scrolled;
 use super::*;
 use crate::daemon::session::{Way, looks};
 
@@ -252,7 +253,6 @@ impl Actor {
         cfg: Config,
         target: &Target,
     ) -> Result<(Resolved, String), Error> {
-        let device = self.device()?;
         let held = s.refs.clone();
         let mut now = self.fresh(s).await?;
         let mut looked = Vec::new();
@@ -320,12 +320,17 @@ impl Actor {
                 let drag = across(gesture::pull(area, way.direction.opposite(), finger), x);
                 self.guard_touch(s, consent, &drag, false, Some(&now), None)
                     .await?;
-                let started = self.begin_action();
-                self.watching(device.scroll(drag)).await?;
-                self.settle(cfg, started).await;
-                let next = self.fresh(s).await?;
+                let Scrolled {
+                    now: next,
+                    at_the_end,
+                    ..
+                } = self.scrolled(s, cfg, drag).await?;
                 let changed = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
-                idle = if changed { 0 } else { idle + 1 };
+                idle = match (changed, at_the_end) {
+                    (true, _) => 0,
+                    (false, true) => idle.max(1) + 1,
+                    (false, false) => idle + 1,
+                };
                 moved += u32::from(changed);
                 let shift = if changed {
                     shifted(&now, &next, way.holder, way.direction)
@@ -470,11 +475,7 @@ impl Actor {
         );
         self.guard_touch(s, consent, &pull, false, Some(after), None)
             .await?;
-        let device = self.device()?;
-        let started = self.begin_action();
-        self.watching(device.scroll(pull)).await?;
-        self.settle(cfg, started).await;
-        let back = self.fresh(s).await?;
+        let back = self.scrolled(s, cfg, pull).await?.now;
         let again = unique_rows(&back, holder).is_some_and(|rows| {
             rows.len() == was.len() && rows.iter().all(|row| was.contains(row))
         });
@@ -536,6 +537,7 @@ impl Actor {
                 false => direction.opposite(),
             };
             let x = beside_pickers(area, direction, leg.screens.iter());
+            let before = self.before_the_input(s, true).await;
             let mut started = self.begin_action();
             for n in 0..pulls as usize {
                 let from = off - off.signum() * each * n as f32;
@@ -550,7 +552,7 @@ impl Actor {
                 started = self.begin_action();
                 self.watching(device.scroll(pull)).await?;
             }
-            self.settle(cfg, started).await;
+            self.after_the_drag(before.as_ref(), cfg, started).await;
             seen = self.fresh(s).await?;
             let Some(now) = leg.off(&seen) else {
                 return Ok(false);

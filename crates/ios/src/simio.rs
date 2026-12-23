@@ -319,6 +319,13 @@ impl SimIo {
         }
     }
 
+    /// Launches `bundle`, or brings it in front.
+    pub async fn launch(&mut self, bundle: &str) -> Result<()> {
+        self.ask(json!({"op": "launch", "bundle": bundle}))
+            .await
+            .map(|_| ())
+    }
+
     /// Sets `value` on the text field `app` shows where `field` was read (decision D625); `false` when no field of
     /// that app was set.
     pub async fn set_value(&mut self, app: &str, field: &Element, value: &str) -> Result<bool> {
