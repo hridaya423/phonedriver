@@ -924,22 +924,6 @@ impl Actor {
                 element = e;
             }
         }
-        {
-            use std::io::Write;
-            let fld = f;
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/tmp/slots.log")
-                .unwrap();
-            writeln!(
-                f,
-                "{:?} -> {element:?} {:?}\n",
-                name(&fld.field),
-                now.header.app.as_ref().map(|a| a.id.clone())
-            )
-            .ok();
-        }
         let label = if remembered {
             format!("{label} (hint it showed when empty)")
         } else {
