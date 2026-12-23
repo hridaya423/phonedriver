@@ -8,7 +8,6 @@ export const metadata: Metadata = { title: { absolute: "Page not found | phonedr
 export default function NotFound() {
   return (
     <PageTop
-      say="Open this page."
       mark={
         <>
           <canvas className="pt-halt" aria-hidden="true" />
@@ -16,7 +15,7 @@ export default function NotFound() {
         </>
       }
     >
-      <p className="lab">404 · no element matched</p>
+      <p className="missing-number">40<span>4</span></p>
       <h1>Nothing on this screen.</h1>
       <p className="lede">
         Try the <Link href="/docs/">docs</Link>, the <Link href="/benchmarks/">benchmarks</Link> or the <Link href="/">home page</Link>.

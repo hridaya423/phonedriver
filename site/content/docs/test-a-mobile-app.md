@@ -4,7 +4,7 @@ seo: How to have Claude Code test an Android or iOS app on a device
 nav: Test your app
 description: Install a build on an emulator, Simulator, or phone, let Claude Code or Codex hunt for bugs, and save working flows as zero-model CI replay tests.
 meta: Install a build on an emulator, simulator or phone, ask an agent to test it and report bugs, then save working flows as deterministic replay tests.
-updated: 2026-12-04
+updated: 2026-12-18
 date: 2026-11-14
 ---
 
@@ -91,7 +91,13 @@ Every benchmark on this site ran unattended (`claude -p` against `-no-window` em
 
 ## React Native, Expo, and Flutter
 
-I haven't personally tested a React Native, Expo, or Flutter app yet, because phonedriver doesn't care which framework built the binary—it reads whatever accessibility tree Android or iOS exposes. Run `phonedriver snapshot` on your build; if controls are missing, [open an issue]({{REPO}}/issues) with the snapshot and I'll dig in.
+phonedriver reads whatever accessibility tree Android or iOS exposes, so it does not matter which framework built the app. The repository has a React Native testbed and a Flutter testbed, and 0.2.0 was run on both on an API 37 Android emulator:
+
+- A sheet that rises up to a second after a tap on a React Native button or `Pressable` was in the tap's reply 39 or 40 of 40 times; Flutter 10 of 10.
+- In a debug build, `snapshot --source` names the line of code that made each element: all 88 elements on five React Native screens (`App.tsx:129:7  Button`, through Metro), and ten Flutter elements at the line that makes them.
+- `phonedriver dev` hot reloads Flutter live; the React Native reload through Metro is proven in tests only.
+
+Not tested: Expo, and any React Native or Flutter app other than the testbeds. Run `phonedriver snapshot` on your build; if controls are missing, [open an issue]({{REPO}}/issues) with the snapshot.
 
 :::receipts Benchmark numbers & limits
 - **Planted-bug benchmark (5 December 2026, Claude Sonnet 5.5, Android emulator, phonedriver 0.2.0):** `qa-signup` (email banner drops last char; Create ignores tap after rejected submit) passed **2/3** at **471,678** median tokens (mobile-mcp 1.0.21: 2/2, 755k). The failed run did not report the dead Create tap. `qa-shop` (stale total after Decrease; `SAVE10` subtracts flat 10.00) passed **3/3** at **103,876** tokens (mobile-mcp: 2/2, 530k). On 10 November 2026, with phonedriver 0.1.0, the two jobs passed 6 of 6 runs at 121,854 and 92,570 tokens. Full method on [benchmarks](/benchmarks/#jobs).
@@ -110,4 +116,4 @@ Yes—Android over USB or Wi-Fi with nothing installed, and iPhone from a Mac af
 
 ### How many tokens does an agent test run use?
 
-On the two Android bug-finding benchmarks (Claude Sonnet 5.5), medians were 121,854 tokens for the sign-up form and 92,570 for the shop screen. Your own app and prompt complexity will vary.
+On the two Android bug-finding benchmarks (Claude Sonnet 5.5, phonedriver 0.2.0, 5 December 2026), medians were 471,678 tokens for the sign-up form and 103,876 for the shop screen. Your own app and prompt complexity will vary.

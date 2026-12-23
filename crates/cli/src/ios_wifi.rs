@@ -1,6 +1,8 @@
 //! `phonedriver wifi on`, `wifi off` and `phonedriver ios register`: one-time steps for a physical iOS device.
 
+use std::future::Future;
 use std::path::Path;
+use std::time::Duration;
 
 use phonedriver_ios::lan::{self, Lan};
 use phonedriver_ios::transport::{self, Attached, Link};
@@ -60,6 +62,40 @@ fn pairs(on: bool, link: Link, xcode: bool) -> bool {
     on && !xcode && matches!(link, Link::Usb { .. })
 }
 
+/// When a step that should take about a second gets a line saying what it waits for. D103 measured the whole pairing
+/// at 1.2 s on iOS 26.5.
+const NUDGE_AFTER: Duration = Duration::from_secs(3);
+const LOCKDOWN_WITHIN: Duration = Duration::from_secs(30);
+/// Long enough to pick up the device and answer a prompt on it.
+const PAIR_WITHIN: Duration = Duration::from_secs(120);
+
+/// Runs one step of `wifi on`, says what it waits for after `NUDGE_AFTER`, and fails after `limit`. Issue #81: on
+/// Windows with iOS 27.2.1 the command waited with no output and no end.
+async fn step<T>(
+    udid: &str,
+    what: &str,
+    nudge: &str,
+    limit: Duration,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let mut work = std::pin::pin!(work);
+    if let Ok(done) = tokio::time::timeout(NUDGE_AFTER, &mut work).await {
+        return done;
+    }
+    eprintln!("ios:{udid}: still {what}. {nudge}");
+    tokio::time::timeout(limit.saturating_sub(NUDGE_AFTER), work)
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "ios:{udid}: {what} did not finish within {} s. {nudge} Then run `phonedriver wifi on` again.",
+                limit.as_secs()
+            ))
+        })
+}
+
+const UNLOCK: &str = "Unlock it and keep it on the cable.";
+const ANSWER: &str = "Unlock it and answer any prompt on its screen (Trust or Allow).";
+
 /// The setting is read back only on the cable: turned off over Wi-Fi, the device drops the connection that would
 /// read it (observed 2026-11-12, "device socket io failed", with the setting off).
 async fn flow(home: &Path, on: bool, wanted: Option<&str>) -> Result<String, String> {
@@ -75,14 +111,31 @@ async fn flow(home: &Path, on: bool, wanted: Option<&str>) -> Result<String, Str
             action: phonedriver_core::error::UserAction::PairForWifi,
         }));
     }
-    transport::allow_network(device, on).await.map_err(|e| {
-        let e = transport::classify(&name(device), &e);
-        format!("{e}. {}", e.hint())
-    })?;
+    let udid = &device.udid;
+    let switching = match on {
+        true => "turning on Wi-Fi connections",
+        false => "turning off Wi-Fi connections",
+    };
+    step(udid, switching, UNLOCK, LOCKDOWN_WITHIN, async {
+        transport::allow_network(device, on).await.map_err(|e| {
+            let e = transport::classify(&name(device), &e);
+            format!("{e}. {}", e.hint())
+        })
+    })
+    .await?;
     if matches!(device.link, Link::Usb { .. }) {
-        let is = transport::network_allowed(device)
-            .await
-            .map_err(|e| format!("cannot read the setting back: {e}"))?;
+        let is = step(
+            udid,
+            "reading the setting back",
+            UNLOCK,
+            LOCKDOWN_WITHIN,
+            async {
+                transport::network_allowed(device)
+                    .await
+                    .map_err(|e| format!("cannot read the setting back: {e}"))
+            },
+        )
+        .await?;
         if is != on {
             return Err(format!(
                 "{} did not keep the setting. Open Finder, select the device and set \"Show this iPhone when on Wi-Fi\" there.",
@@ -91,9 +144,12 @@ async fn flow(home: &Path, on: bool, wanted: Option<&str>) -> Result<String, Str
         }
     }
     if pairs(on, device.link, phonedriver_ios::setup::XCODE) {
-        phonedriver_ios::remote::pair(device, home)
-            .await
-            .map_err(hinted)?;
+        step(udid, "pairing for Wi-Fi", ANSWER, PAIR_WITHIN, async {
+            phonedriver_ios::remote::pair(device, home)
+                .await
+                .map_err(hinted)
+        })
+        .await?;
     }
     match on {
         true => lan::remember(home, &device.udid),
@@ -147,5 +203,28 @@ fn report(run: impl FnOnce(&tokio::runtime::Runtime) -> Result<String, String>) 
             eprintln!("error: {message}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_the_device_never_answers_fails_naming_the_step_instead_of_hanging() {
+        let e = step(
+            "A",
+            "pairing for Wi-Fi",
+            "Unlock it.",
+            PAIR_WITHIN,
+            std::future::pending::<Result<(), String>>(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            e.starts_with("ios:A: pairing for Wi-Fi did not finish within 120 s. Unlock it."),
+            "{e}"
+        );
+        assert!(e.contains("phonedriver wifi on"), "{e}");
     }
 }

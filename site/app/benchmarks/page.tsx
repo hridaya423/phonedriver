@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { JsonLd } from "@/components/Bits";
+import { SectionEngine } from "@/components/Engines";
 import { PageTop } from "@/components/PageTop";
+import { Stopwatch } from "@/components/SectionArt";
 import {
   HARNESSES,
   NOVEMBER,
@@ -24,6 +26,7 @@ import {
   type SimKey,
   type SimTool,
 } from "@/lib/bench";
+import { iphone } from "@/lib/home-bench";
 import { JOBS } from "@/lib/data";
 import { meta } from "@/lib/meta";
 import { AUTHOR, PUBLISHER, REPO, TODAY, raw, url } from "@/lib/site";
@@ -137,7 +140,6 @@ export default function Benchmarks() {
   const mixed = jobs.filter(({ cells }) => cells.some(([h]) => h === "adb")).reduce((n, j) => n + j.cells[0][1].tokens, 0);
   const sim = simulator();
   const pd = sim.tools[0];
-  const simWins = SIM_STEPS.filter(([k]) => sim.tools.every((t) => t[k].medianMs >= pd[k].medianMs)).length;
   const ld = [
     {
       "@context": "https://schema.org",
@@ -170,39 +172,23 @@ export default function Benchmarks() {
   return (
     <>
       <JsonLd data={ld} />
-      <PageTop
-        say="Prove it."
-        crumbs={[["Benchmarks", "/benchmarks/"]]}
-        md
-        mark={<p className="pt-big or">{ratio(mm.tokens / us.tokens)}</p>}
-        cap={`fewer tokens than mobile-mcp on nine real phone jobs, ${b.date}`}
-      >
+      <PageTop crumbs={[["Benchmarks", "/benchmarks/"]]} md illustration={<Stopwatch milliseconds={read.phonedriver} />}>
         <h1>Benchmarks</h1>
         <p className="lede">
-          On nine real phone jobs, mobile-mcp used {ratio(mm.tokens / us.tokens)} the tokens of phonedriver, and reading a screen takes {fmt(read.phonedriver)} ms
-          where adb takes {fmt(read.adb)} ms. On the iOS Simulator, in simulator-use&apos;s own benchmark, phonedriver was the fastest of four tools{" "}
-          {simWins === SIM_STEPS.length ? "at every step" : `at ${simWins} of ${SIM_STEPS.length} steps`}; simulator-use typed faster by hiding the on-screen
-          keyboard, which phonedriver keeps up as a phone does. Every number, what was thrown away and the raw data are below.
+          On an Android 17 emulator, phonedriver read a 1,000‑row list in {fmt(read.phonedriver)}&nbsp;ms. adb took {fmt(read.adb)}&nbsp;ms.
+          Across nine Android tasks, phonedriver used {Math.round((1 - us.tokens / mm.tokens) * 100)}% fewer tokens than mobile-mcp.
         </p>
-        <ul className="jump">
-          <li>
-            <a href="#jobs">Real phone jobs</a>
-          </li>
-          <li>
-            <a href="#speed">Speed</a>
-          </li>
-          <li>
-            <a href="#simulator">iOS Simulator</a>
-          </li>
-          <li>
-            <a href="#tokens">An earlier token run</a>
-          </li>
-          <li>
-            <a href="#data">Raw data</a>
-          </li>
-        </ul>
       </PageTop>
-      <div className="wrap">
+      <div className="wrap report">
+        <nav className="jump" aria-label="Benchmark sections">
+          <SectionEngine />
+          <a href="#jobs">Nine jobs</a>
+          <a href="#speed">Android speed</a>
+          <a href="#simulator">iOS Simulator</a>
+          <a href="#iphone">Real iPhone</a>
+          <a href="#tokens">Earlier tests</a>
+          <a href="#data">Raw data</a>
+        </nav>
         <article className="prose">
           <div className="body">
             <h2 id="jobs">Nine jobs only a phone can do</h2>
@@ -576,6 +562,13 @@ export default function Benchmarks() {
               <a href={`${REPO}/issues`}>open an issue</a> and I will rerun it.
             </p>
 
+            <h2 id="iphone">Real iPhone</h2>
+            <p>We ran phonedriver on an iPhone 14 Plus with iOS 26.1 over USB on 6 November 2026. Each operation ran 20 times after three warm-ups. The runner used XCTest. These are absolute times from that build.</p>
+            <div className="tw"><table>
+              <thead><tr><th>Operation</th><th>Median</th><th>95th percentile</th></tr></thead>
+              <tbody>{iphone().map(({label,values})=><tr key={label}><th scope="row">{label}</th><td>{fmt(values[0])} ms</td><td>{fmt(values[1])} ms</td></tr>)}</tbody>
+            </table></div>
+            <p><a href={raw("docs/bench/history/m5.md")}>Read the device report</a></p>
             <h2 id="tokens">An earlier token run: three small tasks</h2>
             <p>
               Before the nine jobs, a smaller run on a 2560x1600 tablet emulator: Claude Sonnet 5.5 through <code>claude -p</code>, each tool the only tool, three tasks

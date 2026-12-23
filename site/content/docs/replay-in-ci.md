@@ -4,7 +4,7 @@ seo: Replay AI mobile test runs in GitHub Actions with no model
 nav: Replay in CI
 description: Save what an agent did on your app as a steps file, replay it with no model, and run the files on every commit with the phonedriver GitHub Action on an Android emulator or an iOS Simulator.
 meta: Save what an AI agent did on your app as a steps file and replay it on every commit in GitHub Actions, with zero model calls.
-updated: 2026-12-04
+updated: 2026-12-18
 date: 2026-11-17
 ---
 
@@ -101,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./gradlew assembleDebug
-      - uses: hridaya423/phonedriver@v0.2.0
+      - uses: hridaya423/phonedriver@v0.2.1
         with:
           app: app/build/outputs/apk/debug/app-debug.apk
           runs: e2e/*.steps

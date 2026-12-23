@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SectionEngine } from "./Engines";
 import type { Ld } from "@/lib/ld";
 import { crumbsLd } from "@/lib/ld";
 
@@ -31,12 +32,13 @@ export function Crumbs({ items, md = false }: { items: [string, string][]; md?: 
   );
 }
 
-export function OnPage({ toc }: { toc: { id: string; text: string }[] }) {
+export function OnPage({ toc, label = "On this page" }: { label?: string; toc: { id: string; text: string }[] }) {
   if (toc.length < 2) return null;
   return (
     <aside className="onpage">
-      <nav aria-label="On this page">
-        <p className="lab">On this page</p>
+      <nav aria-label={label}>
+        <SectionEngine />
+        <p className="lab">{label}</p>
         {toc.map((t) => (
           <a key={t.id} href={`#${t.id}`}>
             {t.text}

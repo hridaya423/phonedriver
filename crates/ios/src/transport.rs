@@ -133,6 +133,27 @@ fn cabled_of(listed: Vec<UsbmuxdDevice>) -> Vec<Attached> {
     out
 }
 
+/// The devices usbmuxd lists on Wi-Fi and not on a cable. phonedriver does not reach a device through those
+/// listings (D47, D103), so `doctor` names them to explain why `devices` leaves them out.
+fn network_only_of(listed: &[UsbmuxdDevice]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in listed {
+        let cabled = listed
+            .iter()
+            .any(|o| o.udid == d.udid && o.connection_type == Connection::Usb);
+        if matches!(d.connection_type, Connection::Network(_)) && !cabled && !out.contains(&d.udid)
+        {
+            out.push(d.udid.clone());
+        }
+    }
+    out
+}
+
+pub async fn network_only() -> Result<Vec<String>, IdeviceError> {
+    let mut mux = usbmuxd_addr().connect(0).await?;
+    Ok(network_only_of(&mux.get_devices().await?))
+}
+
 /// One entry per device; the cable wins over the network.
 fn merge(mut cabled: Vec<Attached>, lan: Vec<Attached>) -> Vec<Attached> {
     for device in lan {

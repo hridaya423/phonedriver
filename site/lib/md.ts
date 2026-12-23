@@ -95,7 +95,7 @@ export function render(md: string, toc?: Toc): string {
       const code = buf.join("\n");
       const body = lang === "screen" || lang === "console" ? screen(code) : esc(code);
       const copy = code.split("\n").filter((l) => l.startsWith("$ ")).map((l) => l.slice(2)).join("\n") || code;
-      out.push(`<div class="code"><pre tabindex="0" class="lang-${lang || "text"}"><code>${body}</code></pre><button type="button" class="cp" data-copy="${esc(copy).replace(/"/g, "&quot;")}">Copy</button></div>`);
+      out.push(`<div class="code"><span class="language">${esc(lang || "text")}</span><pre tabindex="0" class="lang-${lang || "text"}"><code>${body}</code></pre><button type="button" class="cp" data-copy="${esc(copy).replace(/"/g, "&quot;")}">Copy</button></div>`);
       continue;
     }
     if (ln.startsWith("<") && !ln.startsWith("<br")) {

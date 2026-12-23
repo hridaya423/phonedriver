@@ -13435,3 +13435,22 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 - Two rows called `Location` in the search of Settings: one with no path under it is looked for on the front list first.
 
 **Limits.** All shown on Android 14 only.
+
+
+## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
+
+**Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.
+
+**Reading.** The second report follows from the first. phonedriver never reaches a device through usbmuxd's network listings (D47): it finds a device on Wi-Fi by its own `_apple-mobdev2._tcp` and `_remotepairing._tcp` announcements, and only for the devices `wifi on` remembered; off a Mac the services then go through the remote pairing tunnel (D103), because the device closes lockdown's services over Wi-Fi. `wifi on` never finished, so the phone was never remembered or paired. idevice parses the Windows `NetworkAddress` (family 2 in the first byte) correctly; the reporter's rewrites of it could not change the result because phonedriver drops those listings by design. Where `wifi on` waited is not known. The likeliest step is the remote pair-setup: idevice waits without limit after the device answers `awaitingUserConsent`, which on iOS 26.5 (D103) it did not send.
+
+**Choice.** Each step of `wifi on` (the lockdown switch, reading it back, the remote pairing) prints what it is waiting for after 3 s and fails after a limit, 30 s for the lockdown steps and 120 s for the pairing, naming the step and what to do. `doctor` adds a warning for each device usbmuxd lists on Wi-Fi and phonedriver does not: before `wifi on` it says to run it on the cable; after, it says no announcement was found and names multicast DNS on UDP 5353.
+
+**Proof.** Unit tests on Windows (win-pc): a step that never answers fails with its name in 120 s of paused time; a step that answers after the nudge succeeds; usbmuxd listings yield each Wi-Fi-only udid once and skip a cabled one; the two `doctor` texts. Not run against an iPhone on iOS 27.2: whether the pairing now asks on the device, and whether it then completes, is still unproven.
+
+## D1309. The website measures itself with cookieless PostHog; the tool still sends nothing (2026-12-18, beside D9)
+
+**Choice.** phonedriver.dev loads posthog-js (pinned, bundled, sent through `/ingest` on the site's own host) in cookieless mode: page views, autocaptured clicks, dead and rage clicks, heatmaps, web vitals, script errors, and named events for a copied command (`command_copied`), a link to GitHub or npm (`outbound_click`) and a played video (`video_played`). Each event carries `traffic_channel` and `traffic_source` from the landing referrer or `utm_source`, so visits from AI answers count apart from search. The PostHog project discards client IPs. Cookieless mode turns off session replay and surveys, and its events get no GeoIP or bot detection (PostHog docs, data-collection: "What each mode does by consent state"; production served `sessionRecording: false` on 2026-12-18), so the site does not ask for them. A daily workflow (`stats.yml`) posts the public numbers (stars, npm downloads, release downloads, and repo traffic when a token allows it) to the same project.
+
+**Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
+
+**Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.

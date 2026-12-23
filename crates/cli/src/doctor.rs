@@ -1344,6 +1344,16 @@ pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Che
             "ios usbmuxd",
             format!("answers; {} iPhone or iPad attached", attached.len()),
         ));
+        let remembered = phonedriver_ios::lan::remembered(home);
+        for udid in phonedriver_ios::transport::network_only()
+            .await
+            .unwrap_or_default()
+        {
+            let name = format!("ios:{udid}");
+            if wants(only, &name) && !attached.iter().any(|d| d.udid == udid) {
+                checks.push(wifi_only(&name, remembered.contains(&udid)));
+            }
+        }
     }
     if XCODE
         && attached.iter().any(|d| {
@@ -1429,6 +1439,25 @@ pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Che
         });
     }
     checks
+}
+
+/// A device usbmuxd lists on Wi-Fi that phonedriver does not list: phonedriver finds a device on Wi-Fi by its own
+/// network announcement, only after `phonedriver wifi on` ran on the cable (D47, D103; issue #81).
+fn wifi_only(name: &str, remembered: bool) -> Check {
+    match remembered {
+        false => Check::bad(
+            Status::Warn,
+            name,
+            "usbmuxd sees it on Wi-Fi, but phonedriver reaches a device on Wi-Fi only after `phonedriver wifi on` ran on the cable",
+            "Plug it in, unlock it, run `phonedriver wifi on`, then unplug it.",
+        ),
+        true => Check::bad(
+            Status::Warn,
+            name,
+            "usbmuxd sees it on Wi-Fi, but phonedriver found no announcement from it on this network within 2 s",
+            "Wake and unlock it. If it still is not listed, check that the firewall lets multicast DNS (UDP port 5353) in on this network.",
+        ),
+    }
 }
 
 #[cfg(target_os = "linux")]

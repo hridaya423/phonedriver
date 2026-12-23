@@ -4,11 +4,11 @@ export const SITE_URL = (process.env.PHONEDRIVER_SITE_URL ?? "https://phonedrive
 export const REPO = "https://github.com/hridaya423/phonedriver";
 export const SPONSORS = "https://github.com/sponsors/hridaya423";
 export const GLAMA = "https://glama.ai/mcp/servers/hridaya423/phonedriver";
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 export const BOOT =
   "Set up phonedriver so you can use my phone. Run `npx -y phonedriver start`, which finds or starts a phone, checks my setup and adds its MCP server to the agents on this machine, and help me fix what it stops on. Then run `npx -y phonedriver skill`, follow it, and show me what is on my phone's screen.";
-export const TODAY = "2026-12-04";
-export const HOME = "2026-12-04";
+export const TODAY = "2026-12-23";
+export const HOME = "2026-12-23";
 export const PUBLISHED = "2026-11-10";
 export const ROOT = join(process.cwd(), "..");
 
@@ -19,11 +19,10 @@ export const NAV = [
   { href: "/docs/", label: "Docs" },
   { href: "/benchmarks/", label: "Benchmarks" },
   { href: "/compare/", label: "Compare" },
-  { href: "/blog/", label: "Blog" },
 ];
 
 export const RELEASED = "2026-11-10";
-export const LATEST = "2026-12-04";
+export const LATEST = "2026-12-14";
 export const NPM = "https://www.npmjs.com/package/phonedriver";
 export const X = "https://x.com/hridyaagrawal";
 export const X_HANDLE = "@hridyaagrawal";

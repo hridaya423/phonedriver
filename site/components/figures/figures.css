@@ -64,3 +64,9 @@
 .body .fx :is(ul,ol){margin:0;padding:0;list-style:none}
 .body .fx :is(ul,ol)>li{margin:0;padding-left:0}
 .body .fx ul>li::before{content:none}
+.fx .fx-t:before{border-radius:50%}
+.fx .fx-verdict{font-family:var(--font-display),var(--sans);font-weight:630;letter-spacing:-.035em;word-spacing:normal}
+@container (max-width:350px){
+.fx-seg{flex-wrap:wrap}
+.fx-btn{font-size:11px;padding-inline:7px;min-height:40px}
+}

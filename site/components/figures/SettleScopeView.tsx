@@ -260,11 +260,11 @@ export function SettleScopeView({ first, sig, expect, quiet }: Props) {
                 <i key={i} className="ss-b" data-n={r.counted.has(i) ? "" : undefined} style={{ left: xs(t), height: `calc((100% - 30px) * ${yOf(a)})` }} />
               ))}
               <span className="ss-ph a" style={{ left: 0, width: xs(r.start ?? expect) }}>
-                {r.start === null ? `waited ${expect} ms` : "1 first"}
+                {r.start === null ? `waited ${expect} ms` : <>1<span> first</span></>}
               </span>
               {r.changed && (
                 <span className="ss-ph b" style={{ left: xs(r.last!), width: xs(quiet) }}>
-                  2 quiet
+                  2<span> quiet</span>
                 </span>
               )}
             </div>

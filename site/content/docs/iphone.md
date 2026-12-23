@@ -3,11 +3,11 @@ title: How to control a real iPhone or iPad with phonedriver
 nav: Real iPhone
 meta: Control a real iPhone or iPad from an AI agent over USB or Wi-Fi (Mac or Windows, free Apple ID). Tested on iPhone 13 Pro Max, 14 Plus, 16e, and iPad Pro.
 description: Plug in an iPhone or iPad, run phonedriver ios setup once (from a Mac or from Windows), and optionally unplug the cable over Wi-Fi. Tested on iPhone 13 Pro Max, 14 Plus, 16e, and iPad Pro.
-updated: 2026-11-30
+updated: 2026-12-18
 seo: How to let an AI agent control a real iPhone or iPad over MCP
 ---
 
-Plug an iPhone or iPad into a Mac with Xcode and run `phonedriver ios setup`, or from Windows follow [iPhone from Windows](#iphone-from-windows). That signs and starts phonedriver's minimal XCTest runner with your Apple developer team—a free Apple ID works fine (its signature lasts 7 days, and the next command after that signs the runner again by itself).
+Plug an iPhone or iPad into a Mac with Xcode and run `phonedriver ios setup`, or from Windows follow [iPhone from Windows](#iphone-from-windows). That signs and starts phonedriver's minimal XCTest runner with your Apple developer team—a free Apple ID works fine (its signature lasts 7 days; on a Mac the next command after that signs the runner again by itself, and from Windows you sign it again with Sideloadly).
 
 Tested on an iPhone 13 Pro Max (iOS 27.0.1), an iPhone 14 Plus (iOS 26.1), an iPad Pro (iOS 27.0), and, from Windows, an iPhone 16e (iOS 26.5). Snapshots, screenshots, and settled diffs feel snappy; bare taps sit at 454–534 ms at p50 because of XCTest's confirmation delay.
 
@@ -63,7 +63,7 @@ No—it builds its own small Objective-C XCTest runner without the WebDriver HTT
 
 ### Do I need a paid Apple developer account?
 
-No. A free Apple ID works. Its signature lasts 7 days; when it has run out, the next phonedriver command signs the runner again and installs it, with the phone attached and unlocked. A paid account's signature lasts a year.
+No. A free Apple ID works. Its signature lasts 7 days; when it has run out, on a Mac the next phonedriver command signs the runner again and installs it, with the phone attached and unlocked. From Windows, sign it again with Sideloadly ([iPhone from Windows](/docs/iphone-from-windows/)). A paid account's signature lasts a year.
 
 ### Can I control an iPhone from Windows or Linux?
 
