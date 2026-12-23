@@ -971,7 +971,8 @@ pub fn web_content_of(domain: &str) -> Option<bool> {
     }))
 }
 
-/// iOS's interactive pop: a drag from the left edge to past the middle.
+/// iOS's interactive pop: a drag from the left edge to past the middle. An iPhone 13 Pro Max (iOS 27.0.1) went back 8
+/// of 8 times on one of 150 ms and 1 of 5 on one of 300 (decision D1390).
 pub fn back_swipe(screen: Size) -> Gesture {
     let y = screen.h / 2.0;
     swipe(
@@ -980,7 +981,7 @@ pub fn back_swipe(screen: Size) -> Gesture {
             x: screen.w * 0.7,
             y,
         },
-        300,
+        150,
     )
 }
 

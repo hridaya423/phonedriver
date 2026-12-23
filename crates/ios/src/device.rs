@@ -151,6 +151,9 @@ const MOVING_RETRY: Duration = Duration::from_millis(25);
 /// How long a Simulator's scroll rests before its lift: at 35 ms a list was where it stays from the lift on (iOS 26.5,
 /// 40 drags, decision D1369).
 const BRISK_REST_MS: u32 = 50;
+/// The same on a phone: at 70 ms Settings threw a 570 point drag to its end, 3 of 3, and at 85 and 100 ms it moved with
+/// the finger, 7 of 7 (iPhone 13 Pro Max, iOS 27.0.1, decision D1387).
+const PHONE_REST_MS: u32 = 100;
 /// The first reads after a `launch` wait this long for the app's accessibility server. Observed once in about 40
 /// `dev --once` runs on the iOS 26.5 Simulator (a machine in use by other builds): a launch step failed with
 /// `runner tree: Error getting main window kAXErrorServerNotFound` after the 5 s above, and 100 launches later
@@ -1467,7 +1470,13 @@ impl IosDevice {
         }
         self.over_the_page_settles().await;
         let mut request = match rest {
-            true => map::scroll_request(gesture::brisk(g, BRISK_REST_MS)),
+            true => {
+                let still = match self.host {
+                    Host::Simulator => BRISK_REST_MS,
+                    _ => PHONE_REST_MS,
+                };
+                map::scroll_request(gesture::brisk(g, still))
+            }
             false => map::gesture_request(&g),
         };
         if let Some(other) = under_banner {

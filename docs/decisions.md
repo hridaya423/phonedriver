@@ -13237,7 +13237,7 @@ On the iPhone (iOS 27.0.1) the testbed's notification prompt was read the same w
 
 The drags that look for a row further down started in the same strip, so the list never moved and the tap said that nothing matches (seen on the iPhone with 0.2.1 and with this build). They start above it now; `a_row_further_down_a_list_under_a_floating_search_field_is_found`.
 
-**Limits.** The 34 points were measured on one screen of one phone. The second fix ran on the iPhone once: the drags moved the list to its end and `General` was still not found, though it is in that list. The cause is not known; the phone ran out of storage before the search could be repeated.
+**Limits.** The 34 points were measured on one screen of one phone. The search for `General` went past it at first: every drag flung the list (D1387).
 
 ## D1379. Apps are ended and opened by the system, not by XCTest's waits (iOS runner, 2026-12-23)
 
@@ -13291,7 +13291,7 @@ The drags that look for a row further down started in the same strip, so the lis
 
 **Proof.** iOS 26.5 Simulator through the runner, a real banner over Settings' General page: 5,673 and 5,629 ms before, 741 and 959 after, and the page went back each time.
 
-**Limits.** That a banner caused the 9.4 s is inferred from the wait's length; the phone was not looked at. A page that turns the edge swipe off stays where it is, and the reply says so. Not run on a physical iPhone.
+**Limits.** That a banner caused the 9.4 s is inferred from the wait's length; the phone was not looked at. A page that turns the edge swipe off stays where it is, and the reply says so. On a physical iPhone the swipe did not go back as first built (D1390).
 
 ## D1386. Releases are built as one unit with full link-time optimisation (2026-12-23)
 
@@ -13300,3 +13300,67 @@ The drags that look for a row further down started in the same strip, so the lis
 **Choice.** The `dist` profile uses `lto = "fat"` and `codegen-units = 1`. The macOS binary goes from 34.2 to 22.1 MB. It is not faster: three rounds turn about gave the same CPU per call. The build takes 4 m 44 s where it took 2 m 01 s on the Mac mini.
 
 **Rejected.** Another allocator, and rewriting the two frame functions: neither can be felt in a call.
+
+## D1387. A drag on an iPhone rests 100 ms before it lifts (2026-12-23, amends D1369 and D1374)
+
+**Found.** Looking for `General`, every drag of 570 points threw Settings more than 1,000 points, to its end and past the row. A Simulator's list stops where the finger rests for 50 ms before the lift (D1369); a phone's does not. A `scroll up` moved 705 to 805 points where the finger moved 373, so rows went by unseen.
+
+**Choice.** 100 ms on a phone, 50 on a Simulator.
+
+**Proof.** iPhone 13 Pro Max, iOS 27.0.1. A rest of 50 or 70 ms flung the list each time, at any speed of the drag; 85 ms held it 3 of 3 and 100 ms 6 of 6. With 100 ms `scroll up` moved exactly 373 points, and `tap General` finds the row in one or two drags. The reply to a `scroll up` comes sooner, 0.67 to 0.92 s where it took 1.30 to 1.46, since nothing is left to coast; a `scroll down` takes 0.64 to 0.85 s where it took 0.51 to 0.79.
+
+## D1388. `home` on an iPhone opens the home screen like an app (2026-12-23)
+
+**Found.** XCTest's press of the home button returned after 480 to 490 ms, and the home screen was in front after 930 to 956. The bare button event took as long. Opened like an app, the home screen was in front after 662 to 668 (2 of each).
+
+**Choice.** With an app in front the runner opens `com.apple.springboard` and waits until it is there. With the system's own screens in front, such as Notification Centre, or when that fails, it presses the button as before. The reply is made from the first read of the home screen: its visible icons were where they stayed in 3 of 3 runs, and one read of its 724 nodes takes 230 ms.
+
+**Proof.** 954 to 975 ms for the command, three runs, against a median of 1,312 in D1379's comparison. The reply matched a `snapshot` taken later but for the clock.
+
+**Limits.** Phones only. Simulators press the button through simio.
+
+## D1389. Notification Centre is not a locked phone (iOS runner, 2026-12-23)
+
+**Found.** After `press notifications` on an iPhone every call was refused with "The device is locked", `press home` too, so only a person could go on. 0.2.1 does the same. SpringBoard posts the same lock state for an open Notification Centre as for a locked phone.
+
+**Choice.** The phone counts as locked when SpringBoard says so and the key bag (`MKBGetDeviceLockState`) does not say 0, unlocked.
+
+**Proof.** iPhone 13 Pro Max, iOS 27.0.1: with Notification Centre open SpringBoard said 1 and the key bag 0. `press notifications`, then `press home`, is back in Settings with its screen unchanged.
+
+**Limits.** What the key bag says of a locked phone was not measured, since unlocking it needs its owner. On a phone with no passcode it should never say 0, so there Notification Centre still reads as locked.
+
+## D1390. The edge swipe takes 150 ms (iOS, 2026-12-23, amends D1385)
+
+**Found.** On an iPhone the swipe that `back` uses under a banner, and on every page without a back button, left the page where it was, and the reply said `pressed back`. It had been proven on a Simulator only. A swipe of 300 ms went back 1 of 5 times, 250 ms 1 of 2, and 60 to 200 ms each time.
+
+**Choice.** 150 ms on phones and Simulators.
+
+**Proof.** iPhone 13 Pro Max, iOS 27.0.1: 8 of 8. Under a real banner over General: back in Settings in 1.2 s. iPhone 17 Simulator, iOS 26.5: 3 of 3 through simio and 3 of 3 through the runner.
+
+## D1391. A row cut by the screen's edge is moved by its whole height (2026-12-23, amends D1378)
+
+**Found.** `Accessibility` showed 5.7 of its 56 points at the foot of Settings. The drag that was to clear it was as long as those 5.7 asked for, the row stayed under the bar, and the tap was refused. 0.2.1 tapped and nothing opened.
+
+**Choice.** A row that ends at its list's edge is taken to be as tall as the row above it. If it is still covered after the drag, it is moved once more.
+
+**Proof.** The same tap on the iPhone: `scrolled down, then tapped "Accessibility"`, and the page opened.
+
+## D1392. An iOS reply has the toolbar of the page it shows (2026-12-23, amends D1374)
+
+**Found.** On an iPhone the replies were compared with a `snapshot` one second later. After `back` to Settings the search field was missing and a back button of no name was listed: the field comes back 400 to 600 ms after the tap, and the button of the page that left stays for up to a second. After a tap on `General` the search field of the page before was still listed.
+
+**Choice.** The nameless button is taken out while the page before had a named one. The toolbar of the page before is looked for until 400 ms after the new page has slid in, where it was until the slide ended. When iOS goes back to a screen the agent was shown, a read that has all of it is the reply, with no second read to agree. A read that only lacks some of it, with the leaving page's button still there, waits.
+
+**Proof.** iPhone 13 Pro Max, iOS 27.0.1: `back` to Settings says `is back, unchanged` in 712 to 893 ms. Before, it took 598 to 671 and left the search field out. `General` no longer lists the field.
+
+**Rejected.** Comparing two reads without what is off the screen and without back buttons: `back` 862 ms against 843, medians of 10 and 7, and the replies lacked the same lines.
+
+## D1393. On an iPhone a chained tap looks for its target as soon as the page rests (2026-12-23, amends D1356)
+
+**Found.** `tap General` then `Keyboard` in one call took longer than the same two taps in two. `Keyboard` is further down the page. The first tap held the page for 400 ms to see whether the target would come, gave that up, and then waited for the polled pictures to go quiet as well.
+
+**Choice.** Where frames do not flow, a page at rest that does not list the next target is answered for like any other, and the look for the target starts, which reads the page again. Devices with frames wait as before.
+
+**Proof.** iPhone 13 Pro Max, three rounds turn about: 3,327, 3,889 and 3,962 ms before, 2,943, 3,035 and 3,128 after. The right page opened each time. Dropping only the second wait gave 3,022 and 3,113 against 2,842 and 3,722, no clear gain.
+
+**Limits.** A target that comes later than the look's own read costs a drag down and back up. Opening a page by itself is no faster (D1392).

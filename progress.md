@@ -15915,6 +15915,39 @@ Took the proven parts of the speed work and left out the rest: 18 files, 121 lin
 
 Windows (`C:/pd-v2/cut25`), run by the agent that made the cut: `cargo check --locked --workspace --all-targets` finished; core and android lib tests `88 passed` and `72 passed`; `checked_tap settle readiness set:: until` `56 passed; 0 failed; 2 ignored`, the same with `PHONEDRIVER_EARLY_SETTLE=1`. `android-agent/test.sh` `ok: 3788 patches rebuilt`. `cargo clippy --workspace --all-targets -- -D warnings` fails on 10 lints in `mcp.rs`, `wait.rs` and `set.rs` that the cut did not touch. The full suite has not run on this state.
 
+## 2026-12-23, `home`, scrolls and `back` on a physical iPhone (D1387 to D1392)
+
+Every read of a tap, `back` and `home` was timed on the iPhone 13 Pro Max (iOS 27.0.1), and replies were held against a `snapshot` a second later. That gave one speedup and five faults, four of them in 0.2.1 too.
+
+- `home` 1,312 to about 900 ms (D1388).
+- A scroll flung the list past rows; it rests 100 ms before the lift now (D1387). This was why `tap General` found nothing (D1378).
+- `press notifications` left the session refused as locked (D1389).
+- The edge swipe did not go back on a phone, though the reply said so (D1390). D1385 rested on it and had been proven on a Simulator only.
+- A row cut by the screen's edge was refused (D1391).
+- `back` left the search field out of its reply and listed a nameless button (D1392).
+- Two taps in one call, the second below the fold, 3,889 to 3,035 ms (D1393).
+
+Medians in ms on the iPhone, three rounds turn about with 0.2.1, before D1393; 0 errors; the Mac's load went from 7 to 48 meanwhile (`ab-021-f9`):
+
+| action | 0.2.1 | now |
+|---|---|---|
+| restart of an app | 5,391 | 1,043 |
+| launch, app already running | 3,129 | 308 |
+| tap, new screen | 2,858 | 1,683 |
+| tap, same page | 1,652 | 498 |
+| tab | 1,758 | 464 |
+| back | 1,812 | 895 |
+| scroll | 2,146 | 874 |
+| home | 2,275 | 868 |
+| two taps in one call | 5,573 | 4,862 |
+| one whole round | 56,017 | 24,147 |
+
+The Simulator's slower launches and reads in the table below came from the mix of screens: page for page it is faster than 0.2.1 (two rounds on a new iPhone 17 Simulator: snapshot 38 to 23, back 1,192 to 263, two taps 1,675 to 700; Contacts on the same card 2,637 to 2,024 and 2,236). `scroll up` against the top of a list is not faster there.
+
+**Proof.** On the phone: `edge.sh` 8 of 8 back at 150 ms, `bb2.py` back under a real banner in 1.2 s, `press notifications` then `press home` back in Settings, `tap Accessibility` on a 5.7 point sliver opened the page, `iph_ab.py` with `latecheck.py` for the replies. Simulator, iOS 26.5: 6 of 6 edge swipes. The scripts are in `.context/boom`. `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings` on the final code: the mini 1,057 passed, win-pc 1,018 passed, 0 failed, no warnings.
+
+**Not done.** The key bag's answer on a locked phone was not measured. A tap that opens a new page is no faster than before: iOS takes 0.6 to 0.8 s to slide it in, and a read during the slide takes 200 to 500 ms.
+
 ## 2026-12-23, a physical iPhone and the audit (D1377 to D1386)
 
 The owner lent an iPhone 13 Pro Max (iOS 27.0.1, USB). The second behind a touch was a fault in the runner, not the phone: a request that came during a snapshot swallowed its wake-up. An outside audit of the code then named reads made twice, and three experiments nobody uses.

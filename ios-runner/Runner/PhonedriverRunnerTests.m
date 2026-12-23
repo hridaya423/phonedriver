@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import <dlfcn.h>
 #import <notify.h>
 #import <sys/utsname.h>
 
@@ -32,6 +33,23 @@ static NSString *PUModel(void)
 #endif
 }
 
+// SpringBoard says locked under an open Notification Centre too. There the key bag says 0, unlocked (iPhone 13 Pro Max,
+// iOS 27.0.1, decision D1389); on a phone with no passcode it never does.
+static BOOL PUKeysOut(void)
+{
+#if TARGET_OS_SIMULATOR
+    return NO;
+#else
+    static int (*state)(CFDictionaryRef);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *bag = dlopen("/System/Library/PrivateFrameworks/MobileKeyBag.framework/MobileKeyBag", RTLD_NOW);
+        if (bag) state = dlsym(bag, "MKBGetDeviceLockState");
+    });
+    return state && state(NULL) == 0;
+#endif
+}
+
 // The runner's own process runs letterboxed (it has no launch screen), so UIScreen reports
 // 320 x 480 there; SpringBoard's frame is the real screen in points.
 // SpringBoard posts its lock state under this name. The tree of a locked iPhone is the lock screen's, which reads
@@ -43,7 +61,7 @@ static BOOL PULocked(void)
     dispatch_once(&once, ^{ notify_register_check("com.apple.springboard.lockstate", &token); });
     uint64_t state = 0;
     notify_get_state(token, &state);
-    return state != 0;
+    return state != 0 && !PUKeysOut();
 }
 
 static NSDictionary *PUHello(void)

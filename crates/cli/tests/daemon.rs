@@ -4789,26 +4789,31 @@ fn a_list_under_floating_search(row: u32) -> RawTree {
         r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
         {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,0,360,800],"f":"vVeS","a":["scroll_down"]}},
+        {{"p":1,"w":1,"cls":"android.widget.Button","text":"Hotspot","b":[16,{},344,{row}],"f":"vVe","a":["tap"]}},
         {{"p":1,"w":1,"cls":"android.widget.Button","text":"General","b":[16,{row},344,{}],"f":"vVe","a":["tap"]}},
         {{"p":0,"w":1,"cls":"androidx.appcompat.widget.Toolbar","desc":"Toolbar","b":[0,0,360,800],"f":"vVe"}},
-        {{"p":3,"w":1,"cls":"android.widget.EditText","desc":"Search","b":[28,734,332,762],"f":"vVeE","a":["tap","set_text"]}}]}}"#,
-        row + 56
+        {{"p":4,"w":1,"cls":"android.widget.EditText","desc":"Search","b":[28,734,332,762],"f":"vVeE","a":["tap","set_text"]}}]}}"#,
+        row - 56,
+        (row + 56).min(800)
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
 /// On an iPhone 13 Pro Max a tap on Settings' General did nothing: the row was under the glass around the search field,
-/// where the tap found a strip that looked free (decision D1378).
+/// where the tap found a strip that looked free (decision D1378). Of a row at the screen's edge only 6 points showed, and
+/// a drag as long as those asked for left it covered (decision D1391).
 #[tokio::test(start_paused = true)]
 async fn a_row_under_a_floating_search_field_is_moved_clear_and_tapped_where_it_went() {
-    for (row, drags, tapped) in [(718, 1, 628.0), (600, 0, 628.0)] {
+    for (row, drags) in [(718, 1), (794, 1), (600, 0)] {
         let (source, fake) = FakeSource::with(vec![a_list_under_floating_search(row)]);
         let (d, _home) = daemon(source);
         ok(&d, "default", "snapshot", json!({})).await;
-        fake.on_gesture(|g| {
-            (g.fingers[0].len() > 2).then(|| vec![a_list_under_floating_search(600)])
+        fake.on_gesture(move |g| {
+            let drag = &g.fingers[0];
+            let up = (drag[0].at.y - drag[drag.len() - 1].at.y) as u32;
+            (up > 0).then(|| vec![a_list_under_floating_search(row - up)])
         });
-        let r = ok(
+        ok(
             &d,
             "default",
             "act",
@@ -4816,8 +4821,8 @@ async fn a_row_under_a_floating_search_field_is_moved_clear_and_tapped_where_it_
         )
         .await;
         let starts = starts(&fake);
-        assert_eq!(starts.len(), drags + 1, "{r} {:?}", fake.calls());
-        assert_eq!(starts[drags].y, tapped, "{:?}", fake.calls());
+        assert_eq!(starts.len(), drags + 1, "{:?}", fake.calls());
+        assert!(starts[drags].y + 28.0 <= 700.0, "{:?}", fake.calls());
     }
 }
 

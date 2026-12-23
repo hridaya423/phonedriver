@@ -15,6 +15,8 @@ const HELD_SLIDING: Duration = Duration::from_millis(75);
 /// The same for the first page of an iOS app: Contacts lists a card's `Message` and `Mail` 130 to 150 ms after the
 /// rest of the card (iOS 26.5, 4 of 4 launches).
 const HELD_LAUNCHED: Duration = Duration::from_millis(250);
+/// How long after an iOS page has slid in the toolbar of the page it covers may still be listed (decision D1392).
+const BAR_LEAVES: Duration = Duration::from_millis(400);
 /// Between the end of one read and the start of the next.
 const PAUSE: Duration = Duration::from_millis(10);
 /// The same while something on it says it is loading. Settings' `Internet` lists its whole page 1.3 s after the tap
@@ -105,6 +107,7 @@ impl Actor {
         let mut changed: Option<Duration> = None;
         let dragged = std::mem::take(&mut self.dragged);
         let mut going = false;
+        let mut arrived_at: Option<Duration> = None;
         let ios = !device.info().id.starts_with("android:");
         loop {
             let (at, heard) = (self.now(), self.windows_heard);
@@ -115,8 +118,12 @@ impl Actor {
             // UIKit gives a page its touches while it slides in: 48 of 48 landed (iOS 26.5, decision D1368).
             let away = moving && !ios;
             let mut tree = rest.unwrap_or(read);
-            let old_bar =
-                ios && (tree.arriving || going) && old_bar_stays(before, &mut tree, &mut going);
+            let leaving = ios && drop_left_back_button(before, &mut tree);
+            if tree.arriving {
+                arrived_at = Some(at);
+            }
+            let lately = arrived_at.is_some_and(|then| at.saturating_sub(then) < BAR_LEAVES);
+            let old_bar = ios && (lately || going) && old_bar_stays(before, &mut tree, &mut going);
             let mut pause = PAUSE;
             let spent = self.now().saturating_sub(from);
             let followed = if tree.loading() {
@@ -133,6 +140,19 @@ impl Actor {
                 return None;
             }
             let bounced = dragged && same && changed.is_some();
+            // A phone's home screen is in front once the app has left it, with every icon where it stays (3 of 3 on an
+            // iPhone 13 Pro Max, iOS 27.0.1, decision D1388).
+            let front = |t: &RawTree| t.windows.first().and_then(|w| w.package.clone());
+            let home = !frames_flow(&*device)
+                && front(&tree).as_deref() == Some(SPRINGBOARD)
+                && front(before).as_deref() != Some(SPRINGBOARD);
+            // A page iOS goes back to is where it stays from the first read, so once it has all the agent saw of it
+            // there is nothing to wait for (decision D1392).
+            let seen = (ios && !same).then(|| self.rendered(s, &tree, None));
+            let back = seen.and_then(|now| s.back_without(&now));
+            if home && held.is_none() || back == Some(0) {
+                held = Some((tree.clone(), Duration::ZERO, heard));
+            }
             if same && !bounced {
                 // Pixels that changed and went quiet, or no change at all, are the settle's to judge.
                 if spent >= first || verify.is_none() && self.drew_and_went_quiet(cfg) {
@@ -168,14 +188,21 @@ impl Actor {
                     });
                     // Typed text is answered for once its field shows it (decision D1381).
                     let typed = verify.is_none_or(|v| v.check(&now, false) == Verdict::Landed);
-                    let short = next.is_some() && !to_next || !typed;
+                    // A phone's pictures are polled, so the settle on them says nothing more of a target this page at
+                    // rest does not list, and the search for it reads the page again (decision D1393).
+                    let not_here = next.is_some() && !to_next && !frames_flow(&*device);
+                    let short = next.is_some() && !to_next && !not_here || !typed;
                     if short && at.saturating_sub(*since) >= CONTENT_HELD {
                         return None;
                     }
                     if next.is_none() && shows && arrived && bare(&now) {
                         return None;
                     }
-                    if typed && (bounced || shows && (to_next || next.is_none())) {
+                    let filling = leaving && back.is_some_and(|lacks| lacks > 0);
+                    if typed
+                        && !filling
+                        && (bounced || shows && (to_next || not_here || next.is_none()))
+                    {
                         let st = State::Done {
                             settled: true,
                             changed: true,
@@ -412,6 +439,24 @@ fn paged(tree: &RawTree) -> bool {
     tree.nodes.iter().any(|n| n.role == Role::WebView)
 }
 
+fn is_back_button(n: &RawNode) -> bool {
+    n.resource_id.as_deref() == Some("BackButton")
+}
+
+/// Takes out the back button of the page that left, which loses its name at once and stays listed for up to 1 s
+/// (Settings on an iPhone 13 Pro Max, iOS 27.0.1, decision D1392), and says whether it was there.
+fn drop_left_back_button(before: &RawTree, tree: &mut RawTree) -> bool {
+    let named = |t: &RawTree, named: bool| {
+        let found = |n: &RawNode| is_back_button(n) && n.label.is_some() == named;
+        t.nodes.iter().position(found)
+    };
+    if let (Some(_), Some(left)) = (named(before, true), named(tree, false)) {
+        tree.remove(&[left]);
+        return true;
+    }
+    false
+}
+
 fn same_windows(a: &RawTree, b: &RawTree) -> bool {
     a.windows
         .iter()
@@ -479,6 +524,26 @@ mod tests {
             let (mut tree, mut going) = (page(&then), false);
             let stays = old_bar_stays(&page(before), &mut tree, &mut going);
             assert_eq!((stays, tree.nodes.len()), (waits, left), "{then:?}");
+        }
+    }
+
+    /// Settings on an iPhone 13 Pro Max (iOS 27.0.1, decision D1392).
+    #[test]
+    fn only_the_nameless_back_button_of_the_page_that_left_is_taken_out() {
+        let button = |label: Option<&str>| {
+            let mut tree = page(&[("Button", "Settings", [16.0, 41.0, 44.0, 44.0])]);
+            tree.nodes[1].label = label.map(Into::into);
+            tree.nodes[1].resource_id = Some("BackButton".into());
+            tree
+        };
+        for (before, now, left) in [
+            (Some("Settings"), None, true),
+            (Some("Settings"), Some("Settings"), false),
+            (None, None, false),
+        ] {
+            let mut tree = button(now);
+            assert_eq!(drop_left_back_button(&button(before), &mut tree), left);
+            assert_eq!(tree.nodes.len(), if left { 1 } else { 2 });
         }
     }
 }

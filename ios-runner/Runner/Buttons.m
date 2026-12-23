@@ -2,6 +2,7 @@
 
 #import "Gesture.h"
 #import "Json.h"
+#import "Snapshot.h"
 #import "XCTestPrivate.h"
 
 // XCUIDevice's orientation setter waits for the app in front to go idle, and Safari after it opened a page did not:
@@ -26,10 +27,27 @@ static BOOL PUTurn(UIDeviceOrientation orientation, NSError **error)
     return !failure;
 }
 
+#if !TARGET_OS_SIMULATOR
+// XCTest's press of the home button took 490 ms to return and had the home screen in front after 930 to 956, its bare
+// event no less; opened like an app, the home screen was there after 662 to 668 (iPhone 13 Pro Max, iOS 27.0.1,
+// decision D1388).
+static BOOL PUWentHome(void)
+{
+    NSString *home = @"com.apple.springboard";
+    BOOL (^there)(void) = ^BOOL { return [PUFront(nil)[@"app"][@"bundle_id"] isEqualToString:home]; };
+    if (there()) return NO;
+    PUOpenApp(home);
+    return PUSpinUntil(there, 1.5);
+}
+#endif
+
 BOOL PUButton(NSString *name, NSError **error)
 {
     XCUIDevice *device = XCUIDevice.sharedDevice;
     if ([name isEqualToString:@"home"]) {
+#if !TARGET_OS_SIMULATOR
+        if (PUWentHome()) return YES;
+#endif
         [device pressButton:XCUIDeviceButtonHome];
     } else if ([name isEqualToString:@"lock"]) {
         [device pressLockButton];

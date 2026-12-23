@@ -232,6 +232,20 @@ impl Session {
         self.reply_diff(now, false)
     }
 
+    /// What `now` lacks of a screen the agent left, when it has nothing that screen did not have.
+    pub fn back_without(&self, now: &Rendered) -> Option<usize> {
+        let left = self.left.iter().map(|l| &l.screen);
+        left.chain(self.below.as_ref().map(|b| &b.screen))
+            .filter_map(|was| match diff_below(was, now, None) {
+                DiffOrFull::Diff(changes) => changes
+                    .iter()
+                    .all(|c| matches!(c, Change::Removed(_)))
+                    .then_some(changes.len()),
+                DiffOrFull::Full => None,
+            })
+            .min()
+    }
+
     /// The agent was shown `last` by a call that did not go through `diff_for_reply`.
     pub fn was_shown(&mut self, whole: bool) {
         self.calls += 1;

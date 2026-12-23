@@ -240,7 +240,9 @@ impl Leg {
 
 impl Actor {
     /// Moves `target`, a row under a bar at the foot of the screen, out from under it with one drag as long as it needs,
-    /// and finds it again (decision D1378). `None` where nothing that scrolls down holds it or the drag left it there.
+    /// and finds it again (decision D1378). A row the screen's edge cuts is taken to be as tall as the one above it, and
+    /// moved once more when it was taller (decision D1391). `None` where nothing that scrolls down holds it or the drags
+    /// left it there.
     pub(super) async fn clear_of_the_bar(
         &mut self,
         s: &mut Session,
@@ -249,33 +251,52 @@ impl Actor {
         target: &Target,
         covered: &Element,
     ) -> Result<Option<Resolved>, Error> {
-        let now = self.screen_for_guard(s).await?;
-        let Some((i, (_, bar, Direction::Down))) = now
-            .index_of(covered.r#ref)
-            .and_then(|i| Some((i, now.covered_by(i)?)))
-        else {
-            return Ok(None);
-        };
-        let Some(list) = looks(&now).into_iter().find_map(|way| {
-            let holder = now.index_of(way.holder)?;
-            (way.direction == Direction::Down && now.ancestors(i).any(|a| a == holder))
-                .then_some(now.elements[holder].bounds)
-        }) else {
-            return Ok(None);
-        };
-        let row = now.elements[i].bounds;
-        let finger = row.y + row.h - bar.y + PULL_LEAD + BAR_MARGIN;
-        if finger > LOOK_DISTANCE * list.h {
-            return Ok(None);
+        let mut covered = covered.clone();
+        for _ in 0..2 {
+            let now = self.screen_for_guard(s).await?;
+            let Some((i, (_, bar, Direction::Down))) = now
+                .index_of(covered.r#ref)
+                .and_then(|i| Some((i, now.covered_by(i)?)))
+            else {
+                return Ok(None);
+            };
+            let Some(list) = looks(&now).into_iter().find_map(|way| {
+                let holder = now.index_of(way.holder)?;
+                (way.direction == Direction::Down && now.ancestors(i).any(|a| a == holder))
+                    .then_some(now.elements[holder].bounds)
+            }) else {
+                return Ok(None);
+            };
+            let row = now.elements[i].bounds;
+            let above = now.elements[..i]
+                .iter()
+                .rev()
+                .find(|e| e.role == now.elements[i].role && e.bounds.y + e.bounds.h <= row.y + 1.0);
+            let tall = match row.y + row.h >= list.y + list.h - 1.0 {
+                true => above.map_or(row.h, |e| e.bounds.h.max(row.h)),
+                false => row.h,
+            };
+            let finger = row.y + tall - bar.y + PULL_LEAD + BAR_MARGIN;
+            if finger > LOOK_DISTANCE * list.h {
+                return Ok(None);
+            }
+            let x = beside_pickers(list, Direction::Down, std::iter::once(&now));
+            let drag = across(gesture::pull(list, Direction::Up, finger), x);
+            self.guard_touch(s, consent, &drag, false, Some(&now), None)
+                .await?;
+            let moved = self.scrolled(s, cfg, drag).await?;
+            let Ok(found) = s.resolve(target, &moved.now) else {
+                return Ok(None);
+            };
+            if found.covered.is_none() && !found.under_keyboard {
+                return Ok(Some(found));
+            }
+            match found.element {
+                Some(e) if !found.under_keyboard => covered = e,
+                _ => return Ok(None),
+            }
         }
-        let x = beside_pickers(list, Direction::Down, std::iter::once(&now));
-        let drag = across(gesture::pull(list, Direction::Up, finger), x);
-        self.guard_touch(s, consent, &drag, false, Some(&now), None)
-            .await?;
-        let moved = self.scrolled(s, cfg, drag).await?;
-        Ok(s.resolve(target, &moved.now)
-            .ok()
-            .filter(|r| r.covered.is_none() && !r.under_keyboard))
+        Ok(None)
     }
 
     /// Looks for the text a `tap` named where the screen shows no such text, nothing close to it, and something that
