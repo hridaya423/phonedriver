@@ -15939,7 +15939,7 @@ The scroll row mixes scrolls down (about 260) with scrolls against the top of a 
 
 **Tests changed.** `a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches` asserted the sleep D1370 removes; `a_touch_waits_for_a_sheet_the_last_read_first_listed_and_for_nothing_else` holds the same promise where it is kept now. `scroll_until_stops_when_the_text_shows_and_reports_its_ref` fed pages that shared no row, which a drag pulls back over (D309); they share one now.
 
-**Found on the way.** The shared `Bench iPhone 17` Simulator drops the home button and hardware keys, 0 of 13, with 0.2.1 too and after a reboot, while a new Simulator takes 13 of 13. It needs an erase; it was left as it is.
+**Found on the way.** The shared `Bench iPhone 17` Simulator drops the home button and hardware keys, 0 of 13, with 0.2.1 too and after a reboot, while a new Simulator takes 13 of 13. An erase does not cure it, nor does turning `simslim` off for it, while a new Simulator that `simslim` has trimmed is fine; the fault follows that device and its cause is unknown.
 
 **Not done.** The Honor X8 was asleep and locked, so the short drag has not run on a real phone. `Edit` in Shortcuts and three more elements are still missing from the fast tree (D1372, Limits).
 
