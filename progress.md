@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 10WH diff rendering
+
+Shared one lazy Names across added lines, multi-field updates and the unnamed-control count. On wh-fixdiff (Linux, Rust 1.101.0, no blaze), ran `cargo run --release -p phonedriver-core --example hunt` on b099af112 and the patch. Median of nine text calls after warmup, adding the last quarter as ID-only buttons, fell from 124 to 13 µs at 80, 19,738 to 353 µs at 1,000 and 340,434 to 3,921 µs at 4,000. Labeled controls showed no gain. The PR includes the disposable example.
+
+`cmp` matched complete replies for both label modes at those sizes and a mixed 80-button screen. Only #cart appeared among seven ID candidates. Six bare controls covered duplicates against retained and added elements, framework and foreign packages, and an embedded UUID. `cargo test --locked -p phonedriver-core --lib --tests` passed 40 unit and 2 golden tests. Rustfmt checked both files. No device timings.
+
+`PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --test all act_returns_a_diff_after_the_tree_changes_and_the_screen_goes_quiet` passed (1). The snapshot jar replaced missing Android build tools. The fake-source daemon test checks exact added and removed lines after snapshot and act. The report path calls diff_for_reply then DiffOrFull::text.
