@@ -671,6 +671,9 @@ pub struct ScreenshotParams {
     /// The whole screen, and only when a good part of it is drawn with nothing in the snapshot that says what it is.
     #[serde(default)]
     pub drawn: bool,
+    /// A numbered box around each of these points: where the taps of the call went.
+    #[serde(default)]
+    pub touched: Vec<PointJson>,
     /// No picture of now, and the ones the `Picture` steps of the last call took.
     #[serde(default)]
     pub kept: bool,
@@ -1310,6 +1313,12 @@ pub enum Step {
     Each {
         matching: String,
     },
+    /// A row or tile dragged until it stands just before or after another.
+    Move {
+        matching: String,
+        by: String,
+        after: bool,
+    },
     /// A tap of the one row the caller chose from the screen this session showed it (decision D1323), sent only
     /// when that row and every row of the list it is in still read as they read then.
     Observed(ObservedTap),
@@ -1449,6 +1458,22 @@ impl Step {
         }
         if v["kind"] == "picture" {
             return Ok(Step::Picture);
+        }
+        if v["kind"] == "move" {
+            let text = |v: &serde_json::Value| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(String::from)
+            };
+            return match (text(&v["matching"]), text(&v["by"])) {
+                (Some(what), Some(by)) => Ok(Step::Move {
+                    matching: what,
+                    by,
+                    after: v["after"] == true,
+                }),
+                _ => Err("a move step's `matching` and `by` are text".into()),
+            };
         }
         if v["kind"] == "each" {
             return match v["matching"].as_str().map(str::trim) {

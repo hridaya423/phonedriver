@@ -10,8 +10,8 @@ use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
     DeviceScreen, FieldWindow, FillField, Filled, FrameRef, Gesture, Image, Installed, Key,
-    LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest,
-    Shortcut, TextInput, Url, WebPage,
+    LogReply, LogRequest, PageSpot, Quality, Recorded, Result, ScreenState, ShellReply,
+    ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
@@ -342,7 +342,7 @@ impl DeviceInput for ScopedDevice {
     async fn button(&self, b: Button) -> Result<()> {
         match b {
             Button::Home | Button::Back | Button::Lock => {}
-            Button::Recents | Button::Notifications => {
+            Button::Recents | Button::Notifications | Button::QuickSettings => {
                 return Err(refused(format!(
                     "this button is refused under an app scope: it opens a screen of other apps' windows or notifications. `press home` and `press back` work. {}",
                     self.lift()
@@ -582,6 +582,10 @@ impl DeviceObserve for ScopedDevice {
                 ))
             })?;
         self.inner.page(Some(&AppId(approved))).await
+    }
+    async fn page_to(&self, name: &str) -> Result<Option<PageSpot>> {
+        self.page(None).await?;
+        self.inner.page_to(name).await
     }
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         if !self.scope.allows(&app.0) {

@@ -526,7 +526,7 @@ pub(super) fn show_batch(
     if acted && !r.settled {
         head.push_str(&format!(" · not settled after {}ms", r.settle_ms));
     } else if acted && !r.changed {
-        head.push_str(&format!(" · no change after {}ms", r.settle_ms));
+        head.push_str(&format!("{NO_CHANGE}{}ms", r.settle_ms));
     } else if r.observation.kind == Kind::Full {
         head.push_str(" · new screen");
     } else if acted

@@ -1965,13 +1965,8 @@ impl Actor {
                     "this device cannot inject touches",
                 )?;
                 if let Some(limit) = collect {
-                    if until.is_some() {
-                        return Err(Error::Refused {
-                            detail: "a scroll takes `until` or `collect`, not both; nothing was scrolled".into(),
-                        });
-                    }
                     return self
-                        .collect(s, &consent, cfg, direction, within, limit, max)
+                        .collect(s, &consent, cfg, direction, within, until, limit, max)
                         .await;
                 }
                 self.scroll(s, &consent, p.settle, cfg, direction, within, until, max)
@@ -3543,6 +3538,7 @@ impl Actor {
         cfg: Config,
         direction: Direction,
         within: Option<Target>,
+        until: Option<Target>,
         limit: u32,
         max: Option<u32>,
     ) -> Result<ActionResult, Error> {
@@ -3591,6 +3587,11 @@ impl Actor {
             };
             if all.len() >= limit {
                 break format!("stopped at the limit of {limit}");
+            }
+            if let Some(until) = &until
+                && matches!(s.resolve(until, &now), Ok(_) | Err(Error::Ambiguous { .. }))
+            {
+                break "what `until` names is in sight".to_string();
             }
             if !now.elements[holder].actions.contains(way) || idle >= 2 {
                 break "the list ended".to_string();

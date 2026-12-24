@@ -1483,6 +1483,26 @@ impl Actor {
             None => None,
         };
         let mut marked = None;
+        if !p.touched.is_empty() {
+            let marks: Vec<phonedriver_video::marks::Mark> = p
+                .touched
+                .iter()
+                .enumerate()
+                .map(|(i, at)| phonedriver_video::marks::Mark {
+                    label: (i + 1).to_string(),
+                    x: at.x - TOUCHED / 2.0,
+                    y: at.y - TOUCHED / 2.0,
+                    w: TOUCHED,
+                    h: TOUCHED,
+                })
+                .collect();
+            image.bytes =
+                phonedriver_video::marks::draw_marks(&image.bytes, &marks).map_err(|detail| {
+                    Error::Transport {
+                        detail: format!("cannot draw marks: {detail}"),
+                    }
+                })?;
+        }
         if let Some(now) = now.filter(|_| p.marks) {
             let marks: Vec<phonedriver_video::marks::Mark> = now
                 .elements
@@ -1828,6 +1848,8 @@ async fn on_top(device: &dyn Device, app: &AppId) -> bool {
 
 /// How many pictures the steps of one call bring.
 const PICTURES: usize = 12;
+/// The side of the box around a point that was touched, in points.
+const TOUCHED: f32 = 16.0;
 /// The share of the screen that is drawn with no words for it before its picture is worth sending.
 const DRAWN: f32 = 0.12;
 /// A screen that lists more than this says enough: what is unexplained there is mostly the dimmed page under a dialog.

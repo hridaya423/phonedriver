@@ -509,7 +509,25 @@ impl Actor {
                 let perf = self
                     .perf_begin(asks_perf(&p.expect), Some(&p.action))
                     .await?;
-                let mut done = match self.act(s, p).await {
+                let mut acted = self.act(s, p.clone()).await;
+                if let Err(Error::OffScreen {
+                    covered_by: Some(_),
+                    scroll_hint,
+                    ..
+                }) = &acted
+                    && matches!(p.action, Action::Tap { .. })
+                {
+                    let way = *scroll_hint;
+                    if let Ok(done) = Box::pin(self.out_from_under(s, &p, way)).await {
+                        acted = Ok(done);
+                    }
+                }
+                if let Err(Error::NotFound { .. }) = &acted
+                    && let Some(done) = Box::pin(self.back_up_the_page(s, &p)).await?
+                {
+                    acted = Ok(done);
+                }
+                let mut done = match acted {
                     Ok(done) => {
                         if let Some(c) = &done.crashed {
                             self.said(c, began);

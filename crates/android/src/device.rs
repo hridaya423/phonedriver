@@ -6,8 +6,8 @@ use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
     DeviceScreen, DisplayMode, FieldWindow, FillField, Filled, FrameRef, Gesture, Image,
-    ImageFormat, Installed, Key, LogReply, LogRequest, Profile, Quality, Recorded, Result,
-    ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
+    ImageFormat, Installed, Key, LogReply, LogRequest, PageSpot, Profile, Quality, Recorded,
+    Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
 use phonedriver_core::element::Actions;
 use phonedriver_core::error::{Error, Op};
@@ -1267,6 +1267,12 @@ impl DeviceInput for AndroidDevice {
         match b {
             Button::Fingerprint => return self.touch_sensor(ENROLLED_FINGER).await,
             Button::WrongFingerprint => return self.touch_sensor(OTHER_FINGER).await,
+            Button::QuickSettings => {
+                self.adb
+                    .shell(&self.serial, "cmd statusbar expand-settings")
+                    .await?;
+                return Ok(());
+            }
             Button::Landscape | Button::Portrait => {
                 // With auto-rotate on, Android ignores `user_rotation`, so it is turned off first.
                 let quarter = user_rotation(self.display, b == Button::Landscape);
@@ -1633,6 +1639,13 @@ impl DeviceObserve for AndroidDevice {
             })?,
         };
         devtools::page(&self.adb, &self.serial, &front).await
+    }
+    async fn page_to(&self, name: &str) -> Result<Option<PageSpot>> {
+        self.main_user_only("`page`")?;
+        match self.foreground().await? {
+            Some(front) => devtools::page_to(&self.adb, &self.serial, &front, name).await,
+            None => Ok(None),
+        }
     }
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         self.main_user_only("reading source lines")?;

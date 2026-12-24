@@ -12,6 +12,9 @@ const DEAD_ZONE: f32 = 12.0;
 /// The longest drag a correction of a slider makes: an eased drag of 321 points moved the iOS 26 slider not at all
 /// and one of 214 moved it 51% (iPhone 17 Simulator).
 const SLIDE_MAX: f32 = 200.0;
+// A web page's list of choices closes a moment after one is tapped (WebView 125).
+const CLOSING: usize = 4;
+const CLOSING_POLL: Duration = Duration::from_millis(200);
 
 const LEFT_SHOWN: usize = 5;
 
@@ -1649,7 +1652,7 @@ impl Actor {
         s: &mut Session,
         f: &SetField,
         label: &str,
-        e: Element,
+        mut e: Element,
         seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
@@ -1688,6 +1691,14 @@ impl Actor {
             role: None,
         };
         let mut option = s.resolve(&target, &now);
+        if matches!(option, Err(Error::NotFound { .. }))
+            && let Ok(want) = Want::parse(&f.value)
+            && let Some(ok) = super::pick::open_picker(&now, want)
+                .and_then(|at| now.index_of(at))
+                .map(|i| now.elements[i].clone())
+        {
+            return Box::pin(self.set_picker(s, f, label, ok, want, &now, sub)).await;
+        }
         if matches!(option, Err(Error::NotFound { .. }))
             && super::reach::sentence(&now, &f.value).is_none()
             && let Some(field) = opened_field(seen, &now, was.as_deref())
@@ -1755,6 +1766,24 @@ impl Actor {
         let option = option?.element.ok_or_else(unreachable_state)?;
         let mut chosen = Box::pin(self.act_now(s, tap(option.r#ref))).await?;
         let (mut held, mut now) = self.read_back(s, f, &e).await?;
+        for _ in 0..CLOSING {
+            if held.is_some() || !now.dialog_in_front() || agree(&now).is_some() {
+                break;
+            }
+            tokio::time::sleep(CLOSING_POLL).await;
+            (held, now) = self.read_back(s, f, &e).await?;
+        }
+        // A web page that moved back when the keyboard went has the control as a new one.
+        if now.index_of(e.r#ref).is_none() && !now.dialog_in_front() {
+            let mut twins = now
+                .elements
+                .iter()
+                .filter(|t| t.role == e.role && t.label == e.label && t.label.is_some());
+            if let (Some(twin), None) = (twins.next(), twins.next()) {
+                e = twin.clone();
+                held = read_back_on(s, f, &e, &now)?;
+            }
+        }
         let left_open = now.index_of(e.r#ref).is_none() && now.index_of(option.r#ref).is_some();
         if left_open {
             held = None;
@@ -1791,10 +1820,24 @@ impl Actor {
                     quote(&f.value)
                 ),
             }),
+            // A web page's `<select>` with a name of its own lists that name and not what is chosen (WebView 125).
+            None if was.is_none()
+                && !left_open
+                && now.index_of(e.r#ref).is_some()
+                && !now.dialog_in_front() =>
+            {
+                let result = FieldResult {
+                    field: label.to_string(),
+                    shows: format!("{} (chosen; the app does not list what it shows)", f.value),
+                    already: false,
+                    dismissed: Vec::new(),
+                };
+                Ok((result, Some(chosen), Some(e.r#ref), Some(now)))
+            }
             None => Err(Error::NotSet {
                 detail: format!(
                     "{label} left the screen or shows no value after {} was chosen",
-                    quote(&f.value)
+                    quote(&f.value),
                 ),
             }),
         }
@@ -1933,16 +1976,24 @@ impl Actor {
             };
             return Ok((result, None, Some(e.r#ref), None));
         }
-        let picked = Box::pin(self.act_now(
-            s,
+        let pick = |at: Ref| {
             sub(Action::Tap {
-                target: Target::Ref { r#ref: e.r#ref },
+                target: Target::Ref { r#ref: at },
                 count: None,
                 long: None,
                 select: Some(f.value.clone()),
-            }),
-        ))
-        .await?;
+            })
+        };
+        let mut picked = Box::pin(self.act_now(s, pick(e.r#ref))).await;
+        // A web page's date dialog was not read once in ten runs (WebView 125) and was a moment later.
+        if picked.as_ref().is_err_and(super::pick::unread) {
+            tokio::time::sleep(CLOSING_POLL).await;
+            let now = self.set_read(s).await?;
+            if let Some(open) = super::pick::open_picker(&now, want) {
+                picked = Box::pin(self.act_now(s, pick(open))).await;
+            }
+        }
+        let picked = picked?;
         let (after, now) = self.read_back(s, f, &e).await?;
         if let Some(shown) = after
             .as_deref()

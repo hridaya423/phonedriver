@@ -14,8 +14,8 @@ use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
     DeviceScreen, FieldWindow, FillField, Filled, FrameRef, Gesture, Image, Installed, Key,
-    LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest,
-    Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
+    LogReply, LogRequest, PageSpot, Quality, Recorded, Result, ScreenState, ShellReply,
+    ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::{Error, StoppedOn};
@@ -657,6 +657,10 @@ impl DeviceObserve for Stoppable {
     }
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.inner.page(app).await
+    }
+    async fn page_to(&self, name: &str) -> Result<Option<PageSpot>> {
+        self.gate()?;
+        self.inner.page_to(name).await
     }
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         self.inner.sight(app).await

@@ -1141,6 +1141,16 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
             None => Err("`each` needs `matching`".into()),
         };
     }
+    if tool == "move" {
+        let after = rest["after"].is_string();
+        let other = &rest[if after { "after" } else { "before" }];
+        return match (rest["matching"].as_str(), other.as_str()) {
+            (Some(what), Some(other)) => Ok(vec![
+                json!({"kind": "move", "matching": what, "by": other, "after": after}),
+            ]),
+            _ => Err("`move` needs `matching` and `before` or `after`".into()),
+        };
+    }
     if tool == "assert" {
         let mut step = assert_step(rest)?;
         if let Some(target) = step["target"].as_str() {
@@ -1991,10 +2001,21 @@ impl Mcp {
             c.as_text()
                 .is_some_and(|t| t.text.contains(crate::commands::REDRAWN))
         });
+        let missed: Vec<(f32, f32)> = done
+            .content
+            .iter()
+            .filter_map(|c| c.as_text())
+            .filter(|t| t.text.contains(crate::commands::NO_CHANGE))
+            .flat_map(|t| crate::commands::points_tapped(&t.text))
+            .collect();
         let globals = self.globals(device);
         let shot = self
             .with_client(async |client| {
                 let mut params = json!({"inline": true, "inline_only": true, "drawn": !redrawn});
+                if !missed.is_empty() {
+                    let at = |(x, y): &(f32, f32)| json!({"x": x, "y": y});
+                    params["touched"] = missed.iter().map(at).collect();
+                }
                 if !client.keeps_inline_shot() {
                     return Ok(None);
                 }
@@ -2014,6 +2035,9 @@ impl Mcp {
         if had != hash {
             if had == 0 && !redrawn {
                 done.content.push(ContentBlock::text(DRAWN));
+            }
+            if !missed.is_empty() {
+                done.content.push(ContentBlock::text(MISSED));
             }
             done.content.push(ContentBlock::image(data, "image/png"));
         }
@@ -2298,6 +2322,8 @@ impl Mcp {
 
 /// What goes before a picture sent with a reply.
 const UNLISTED: &str = "this screen gives no element list, so here is its picture: `tap 120,340` on it, or `zoom in 120,340` in a `do` for what is too small to read or shows only close up, and `screenshot` between its steps for a picture there too";
+/// What goes before a picture with the points of a call that changed nothing.
+const MISSED: &str = "The numbered boxes are where the taps went: if one is off what it was meant for, tap again by this picture.";
 fn hash_of(data: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
@@ -3397,7 +3423,8 @@ impl Mcp {
         description = "List apps (name, id, `grep` filter) or `action` install (file in `app`), stop, clear, uninstall, grant/revoke (`permissions` list), notify (`payload` JSON, iOS Simulator).",
         annotations(title = "Apps")
     )]
-    async fn apps(&self, Parameters(a): Parameters<AppsArgs>) -> CallToolResult {
+    async fn apps(&self, Parameters(mut a): Parameters<AppsArgs>) -> CallToolResult {
+        a.action = a.action.filter(|does| does != "list");
         if a.grep.is_some() && a.action.is_some() {
             return bad("`grep` filters the list: leave `action` out");
         }
@@ -3732,7 +3759,7 @@ impl Mcp {
 
     #[tool(
         name = "do",
-        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `type ls -la` types at the cursor (a terminal; then `enter`), `hold X`, `drag X to Y`, `read each Order*` opens every such row in turn and reads it (`read each *`: every row of the list), `swipe left`, `open https://…`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. End with `read` only to get the whole of a long page. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
+        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `type ls -la` types at the cursor (a terminal; then `enter`), `hold X`, `drag X to Y`, `move X before Y` (or after) reorders a list, `read each Order*` opens every such row in turn and reads it (`read each *`: every row of the list), `swipe left`, `open https://…`, `open quick settings`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. `read` gives the whole of a long page, `read Rent` every row of it with that word. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
         annotations(title = "Do a job")
     )]
     async fn do_job(
@@ -3886,7 +3913,7 @@ const LEAD: &str = "Operate an Android or iOS device.";
 const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
 /// Said after a `do` of one step, which is how a model walks an app it does not know: a turn per screen.
 const ONE_AT_A_TIME: &str = "If more is left, send all of it in one `do`, to the end: names are looked for on the pages to come, and a wrong guess only stops there.";
-const INSTRUCTIONS: &str = " Start with `do`: the app and every step of the job in one call, and again for what is left. Its reply is the proof: it says what each step changed. Never call `devices` or `apps` first. The system's own switches: `do` in Settings. Notifications: `snapshot` with `notifications`. `more` runs the tools not listed here. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
+const INSTRUCTIONS: &str = " Start with `do`: the app and every step of the job in one call, and again for what is left. Its reply is the proof: it says what each step changed. No need to list devices or apps first. The system's own switches: `do` in Settings. Notifications: `snapshot` with `notifications`. `more` runs the tools not listed here. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
 /// Sent only when `PHONEDRIVER_APP_SCOPE` is set: the refusal itself names the way out, and this says not to look for
 /// another (decision D1218).
 const SCOPED: &str = " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it.";

@@ -312,7 +312,12 @@ impl Actor {
                             });
                     let touches =
                         matches!(params.action, Action::Tap { .. } | Action::Press { .. });
+                    let along = match p.reach {
+                        true => Box::pin(self.along_the_page(s, &params)).await?,
+                        false => None,
+                    };
                     let sooner = match p.reach {
+                        true if along.is_some() => along.map(Ok),
                         true => Box::pin(self.reach_at_once(s, &params)).await?,
                         false => None,
                     };
@@ -379,9 +384,29 @@ impl Actor {
                         acted = Ok(r);
                     }
                     if p.reach
+                        && let Err(Error::OffScreen {
+                            covered_by: Some(_),
+                            scroll_hint,
+                            ..
+                        }) = &acted
+                    {
+                        let way = *scroll_hint;
+                        acted = Box::pin(self.out_from_under(s, &params, way)).await;
+                    }
+                    if p.reach && Self::unfocused(&acted) && reach::wanted(&params.action).is_some()
+                    {
+                        acted = Box::pin(self.out_from_under(s, &params, Direction::Down)).await;
+                    }
+                    if p.reach
                         && let Ok(r) = acted
                     {
                         acted = Box::pin(self.uncover(s, &params, r)).await;
+                    }
+                    if p.reach
+                        && acted.is_ok()
+                        && let Action::Open { url, .. } = &params.action
+                    {
+                        Box::pin(self.page_came(s, &params, url)).await?;
                     }
                     if p.reach
                         && leaves
@@ -504,9 +529,15 @@ impl Actor {
                     },
                     None => Err(no_reading(i)),
                 },
+                (Ok(()), Step::Look { find: Some(find) }) if !p.reach => {
+                    self.look(s, Some(&find)).await
+                }
                 (
                     Ok(()),
-                    step @ (Step::Select { .. } | Step::Each { .. } | Step::Look { find: None }),
+                    step @ (Step::Select { .. }
+                    | Step::Each { .. }
+                    | Step::Move { .. }
+                    | Step::Look { .. }),
                 ) => {
                     let params = ActParams {
                         drawn: false,
@@ -526,15 +557,21 @@ impl Actor {
                         Step::Each { matching } => {
                             Box::pin(self.read_each(s, &params, &matching)).await
                         }
+                        Step::Move {
+                            matching,
+                            by,
+                            after,
+                        } => Box::pin(self.arrange(s, &params, &matching, &by, after)).await,
                         Step::Select { matching } => {
                             Box::pin(self.select_all(s, &params, &matching)).await
                         }
-                        Step::Look { .. } if p.reach => Box::pin(self.look_down(s, &params)).await,
+                        Step::Look { find } if p.reach => {
+                            Box::pin(self.look_down(s, &params, find.as_deref())).await
+                        }
                         Step::Look { find } => self.look(s, find.as_deref()).await,
                         _ => Err(unreachable_state()),
                     }
                 }
-                (Ok(()), Step::Look { find }) => self.look(s, find.as_deref()).await,
                 (Ok(()), Step::Picture) => self.picture(s, i + 1).await,
                 (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (

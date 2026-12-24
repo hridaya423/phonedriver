@@ -200,7 +200,8 @@ pub(super) fn open_picker(now: &Rendered, want: Want) -> Option<Ref> {
                         t.starts_with("switch to text input mode")
                             || t.starts_with("switch to clock mode")
                     })
-            }) || face(now).is_some()
+            }) || matches!(wheels(now, None).len(), 2 | 3)
+                || face(now).is_some()
                 || dial(now).is_some()
         }
         Want::Date { .. } => {
@@ -209,7 +210,8 @@ pub(super) fn open_picker(now: &Rendered, want: Want) -> Option<Ref> {
                     id(e),
                     "date_picker_header_date" | "mtrl_picker_header_toggle"
                 )
-            }) || compose && face(now).is_none() && dial(now).is_none()
+            }) || wheels(now, None).len() == 3
+                || compose && face(now).is_none() && dial(now).is_none()
         }
     };
     confirm(now, None)
@@ -413,6 +415,11 @@ fn at(now: &Rendered, place: Point) -> Option<&Element> {
         let c = e.bounds.center();
         taps(e) && (c.x - place.x).abs() < 1.5 && (c.y - place.y).abs() < 1.5
     })
+}
+
+/// Whether the wheels were not read and nothing was turned yet.
+pub(super) fn unread(e: &Error) -> bool {
+    matches!(e, Error::NotPicked { detail, .. } if detail.contains("wheels on screen are not"))
 }
 
 /// Why wheels were not set, with what they show when they were already moved: an iPhone's wheels take each value

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use tokio::sync::watch;
 
-use super::{AppExit, AppId, DeviceCore, LogReply, LogRequest, Result, WebPage};
+use super::{AppExit, AppId, DeviceCore, LogReply, LogRequest, PageSpot, Result, WebPage};
 use crate::error::{Error, Op};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
@@ -103,6 +103,12 @@ pub trait DeviceObserve: DeviceCore {
             op: Op::Page,
             reason: "this device's web pages cannot be read whole; on Android, Chrome's and a debug build's can",
         })
+    }
+    /// Scrolls the web page in front to its one control or text of that name, and says where it then is; `None` when
+    /// it has none, or several, or this device cannot.
+    async fn page_to(&self, name: &str) -> Result<Option<PageSpot>> {
+        let _ = name;
+        Ok(None)
     }
     /// Where the app's own code made what `app` shows now, from a framework's debug build (decision D333). It is read
     /// only when asked: an ordinary snapshot never calls it.

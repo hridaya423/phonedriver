@@ -13510,6 +13510,30 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 
 **Limits.** Shown on Android 14. Text with other than ASCII characters is still pasted, and Termux drops a paste.
 
+## D1409. A job reorders, opens the shade, reads whole pages and gets out from under bars (2026-12-24)
+
+**Found.** Ten unseen jobs (quick-settings tiles, a chess board, a long diary, a checklist, a contact form, a form in Hebrew and others): 19 of 20 runs right. The turns went to dragging by coordinates and looking, scrolling a page a screen at a time, controls under a button bar, and two false failures. The miss was the chess board: two taps changed nothing, and the agent could not tell from the picture that it had tapped half a square off.
+
+**Reordering.** `move X before Y` and `move X after Y` drag X and read the order back after every drop, up to 12 drops. A row is taken by its handle, then its middle, then its edges. If the order is not reached, the step fails and says how it stands.
+
+**Panels.** `open quick settings` and `open notifications` open the shade. Android only; iOS refuses with the reason, and so does a session held to one app.
+
+**Reading.** In a job `read` gives the whole page: a web page in one step through devtools, any other by scrolling to its end, at most 120 screens or 90 seconds, and it says when it stopped before the end. `read X` gives every row that has X. Rows are told apart by where they stand on the page, so two equal rows are both printed.
+
+**Points that hit nothing.** The picture in the reply carries a numbered box where each tap landed.
+
+**Getting to a control.** A control under a bar, or a field that takes no focus there, is scrolled clear and tried again. A field further down can be named by the text it holds. British and American spellings are one name. `Item += a | b` takes "Add new checklist items" and an add row with only an id.
+
+**Two false failures.** A web `<select>` that lists no value, and a date typed while the wheel picker was open, were reported as failed. The first says "chosen; the app does not list what it shows"; the second is set on the wheels.
+
+**A page that did not come.** Android only brings a browser to the front for the address it was started with, so a read returned the page from before. A job waits two seconds for the opened address, then sends it once more with a `#`.
+
+**The browser finds the control (amends D71).** Scrolling a web page a screen at a time to a link at its foot took three gestures a page. After quick page changes WebView 125 listed a part of the page, or nothing, for as long as the page was open, also to a new connection, and the step failed. A job asks the page through devtools to scroll to its one control or text of that name. If the page's list does not show it within three seconds, a plain tap goes to the place the browser gives. That is not done for a name that asks for the person's word (pay, delete, send), as the approval guard reads the list. Four pages of a listing were read and turned in one call on four phones, two of them by such a tap.
+
+**A plain tap on a covered control** scrolls it clear as well, outside a job too, and a tap on a name further up a page read to its end goes back up to it. `scroll` takes `until` and `collect` together and gathers rows until the name is in sight.
+
+**Limits.** Shown on Android 14. A long page costs time: 60 screens of a diary took about 100 seconds. A row can be printed twice when a page moves by itself; none was lost in the pages checked by hand.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

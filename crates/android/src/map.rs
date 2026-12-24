@@ -51,6 +51,7 @@ pub fn button_keycode(b: Button) -> Option<i32> {
         Button::Back => Some(KEYCODE_BACK),
         Button::Recents => Some(KEYCODE_APP_SWITCH),
         Button::Notifications
+        | Button::QuickSettings
         | Button::Fingerprint
         | Button::WrongFingerprint
         | Button::Landscape

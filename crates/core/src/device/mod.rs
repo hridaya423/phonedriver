@@ -205,6 +205,7 @@ pub enum Button {
     Back,
     Recents,
     Notifications,
+    QuickSettings,
     Lock,
     VolumeUp,
     VolumeDown,
@@ -361,6 +362,14 @@ pub struct WebPage {
     pub title: String,
     pub url: String,
     pub text: String,
+}
+
+/// Where a web page shows a control, as parts of the view's width and height, and all the names it goes by.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageSpot {
+    pub x: f32,
+    pub y: f32,
+    pub names: Vec<String>,
 }
 
 /// A finished screen recording: an MP4 file of `frames` pictures over `ms`. `early` says why it ended before it was

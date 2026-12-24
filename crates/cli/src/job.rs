@@ -42,6 +42,11 @@ pub fn step(line: &str) -> Result<Value, String> {
     {
         return Ok(json!({"tool": "swipe", "direction": way}));
     }
+    if let Some(way) = line.strip_prefix("scroll ")
+        && matches!(way, "left" | "right" | "up" | "down")
+    {
+        return Ok(json!({"tool": "scroll", "direction": way}));
+    }
     for (word, way) in [("zoom in", "out"), ("zoom out", "in")] {
         let at = line
             .strip_prefix(word)
@@ -95,11 +100,32 @@ pub fn step(line: &str) -> Result<Value, String> {
     {
         return Ok(json!({"tool": "swipe", "from": plain(from), "to": plain(to)}));
     }
+    for (word, way) in [(" before ", "before"), (" after ", "after")] {
+        if let Some((what, other)) = line
+            .strip_prefix("move ")
+            .and_then(|all| all.split_once(word))
+        {
+            return Ok(json!({"tool": "move", "matching": plain(what), way: plain(other)}));
+        }
+    }
+    if let Some(panel) = line.strip_prefix("open ")
+        && let Some((_, key)) = PANELS
+            .iter()
+            .find(|(name, _)| panel.trim().eq_ignore_ascii_case(name))
+    {
+        return Ok(json!({"tool": "press", "key": key}));
+    }
     if let Some(url) = line.strip_prefix("open ").filter(|to| to.contains("://")) {
         return Ok(json!({"tool": "launch", "url": url.trim()}));
     }
     if matches!(line, "screenshot" | "picture") {
         return Ok(json!({"tool": "picture"}));
+    }
+    if let Some(time) = line.strip_prefix("wait").map(str::trim)
+        && !time.contains(|c: char| c.is_alphabetic() && !"secondsm".contains(c))
+        && (time.is_empty() || time.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return Ok(json!({"tool": "wait", "condition": "settled"}));
     }
     if line == "read" {
         return Ok(json!({"tool": "snapshot"}));
@@ -116,6 +142,13 @@ pub fn step(line: &str) -> Result<Value, String> {
 
 /// A stroke's touches are this far apart, in points and in ms: an app reads them once a frame.
 const DRAW_STEP: f64 = 16.0;
+
+/// The panels a pull from the top edge opens, and the button that opens each.
+const PANELS: &[(&str, &str)] = &[
+    ("quick settings", "quick_settings"),
+    ("notifications", "notifications"),
+    ("notification shade", "notifications"),
+];
 
 type Make = fn(&str) -> Value;
 

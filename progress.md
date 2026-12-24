@@ -16137,6 +16137,14 @@ By hand on Android 14: two shell commands typed, run and read in one call; a clo
 
 **Checks.** macOS: `cargo clippy -p phonedriver --all-targets -- -D warnings` clean, `cargo test -p phonedriver`: 61 and 298 passed, 0 failed. Linux: clippy clean, 514 of 515 passed; the one failure was two `android_forks` tests on the same ports, which CI keeps apart, and all three pass alone.
 
+**Ten more random jobs (D1409).** A flat hunt over German web pages, a photo of a letter, reordered quick settings, a chess board, a form in Hebrew, a diary to add up, a file clean-up and others. Blind, two runs each: 19 of 20 right, 3,993 thousand tokens for the 20 runs. The miss was the chess board, where the agent tapped half a square off. After the fixes the set led to, which is no blind number, one run each: 10 of 10 right, 870 thousand. One run of the 28 earlier jobs: 27 right; the 28th shared its phone with a test done by hand, and was right twice when run again.
+
+By hand on Android 14, each in one call: the quick-settings tiles put in order; a checklist filled and reordered; the Hebrew form filled to its last box; four pages of a listing read and turned on four phones, two of them by a tap where the browser said the link was; 25 rows of a diary found over 60 screens (about 100 seconds).
+
+A plain `tap` on a name further up a page that was read to its end scrolls back up to it (Settings, by hand).
+
+**Checks.** macOS: clippy clean, 61 and 298 passed, 0 failed. Linux: clippy clean, 515 of 515 passed. Guard break B7 failed the property test, as it should.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

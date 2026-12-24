@@ -619,6 +619,22 @@ pub(crate) fn show_perf(result: &Value) -> String {
 
 /// The hint under a tap whose frames moved and whose element lines did not: the two readings the tree cannot tell
 /// apart, and the call that does (decision D1189).
+pub(crate) const NO_CHANGE: &str = " · no change after ";
+/// The points a reply says were tapped.
+pub(crate) fn points_tapped(reply: &str) -> Vec<(f32, f32)> {
+    reply
+        .lines()
+        .filter_map(|line| {
+            let (x, y) = line
+                .split_once("tapped at ")?
+                .1
+                .split(' ')
+                .next()?
+                .split_once(',')?;
+            Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect()
+}
 pub(crate) const REDRAWN: &str = "hint: something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first";
 
 pub(crate) fn taps(summary: &str) -> bool {
@@ -668,7 +684,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         } else if let Some(why) = &r.nochange {
             head.push_str(&format!(" · {}", why.words(&r.summary)));
         } else if !r.changed {
-            head.push_str(&format!(" · no change after {}ms", r.settle_ms));
+            head.push_str(&format!("{NO_CHANGE}{}ms", r.settle_ms));
         } else if r.observation.kind == Kind::Full {
             head.push_str(" · new screen");
         } else if r.observation.text.is_empty() && r.verified.is_none() {

@@ -1,12 +1,13 @@
 //! Reads the web page in front through the DevTools socket Chrome and debuggable web views open on the device
-//! (decision D71), and follows the requests it makes (decision D217). Read only: one fixed script is evaluated, the
-//! network events are listened to, and nothing is clicked, typed or changed through it.
+//! (decision D71), and follows the requests it makes (decision D217). Fixed scripts are evaluated, one to read
+//! the page and one to scroll it to a control (decision D1409), and the network events are listened to; nothing is
+//! clicked, typed or changed through it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use phonedriver_core::device::{AppId, Result, WebPage};
+use phonedriver_core::device::{AppId, PageSpot, Result, WebPage};
 use phonedriver_core::error::Error;
 use phonedriver_core::requests::{Outcome, Requests};
 use serde_json::{Value, json};
@@ -21,6 +22,26 @@ const TABS_ASKED: usize = 12;
 const ANSWER_WAIT: Duration = Duration::from_millis(1500);
 const LARGEST_ANSWER: u64 = 32 * 1024 * 1024;
 const READ_PAGE: &str = "JSON.stringify({title: document.title, url: location.href, text: document.body ? document.body.innerText : ''})";
+const SCROLL_TO: &str = r#"name => {
+  const plain = t => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const want = plain(name);
+  const controls = 'a,button,input,select,textarea,summary,label,[role],[onclick],[tabindex]';
+  const names = e => [e.innerText, e.getAttribute('aria-label'), e.placeholder, e.title, e.alt,
+    /^(submit|button|reset)$/.test(e.type) ? e.value : ''].map(plain).filter(t => t);
+  const innermost = found => found.filter(e => !found.some(o => o !== e && e.contains(o)));
+  for (const which of [controls, 'body *']) {
+    const found = innermost([...document.querySelectorAll(which)].filter(e => names(e).includes(want) && e.getClientRects().length));
+    if (found.length > 1) return null;
+    if (found.length) {
+      const it = found[0].control || found[0];
+      it.scrollIntoView({block: 'center', behavior: 'instant'});
+      const box = it.getClientRects()[0] || it.getBoundingClientRect(), seen = window.visualViewport;
+      return {x: (box.x + box.width / 2 - seen.offsetLeft) / seen.width,
+        y: (box.y + box.height / 2 - seen.offsetTop) / seen.height, names: [...names(found[0]), ...names(it)]};
+    }
+  }
+  return null;
+}"#;
 const IS_VISIBLE: &str = "document.visibilityState";
 
 fn refused(detail: impl Into<String>) -> Error {
@@ -235,7 +256,7 @@ async fn socket_of(adb: &Adb, serial: &str, front: &AppId) -> Result<Option<Stri
     Ok(None)
 }
 
-async fn read(adb: &Adb, serial: &str, front: &AppId) -> Result<WebPage> {
+async fn on_page(adb: &Adb, serial: &str, front: &AppId, script: &str) -> Result<Value> {
     let socket = socket_of(adb, serial, front).await?.ok_or_else(|| {
         let front = &front.0;
         refused(format!(
@@ -258,26 +279,52 @@ async fn read(adb: &Adb, serial: &str, front: &AppId) -> Result<WebPage> {
             }
         }
         let mut s = adb.open_abstract(serial, &socket).await?;
-        let value = evaluate(&mut s, &path, READ_PAGE).await?;
-        let read: Value = serde_json::from_str(value.as_str().unwrap_or_default())
-            .map_err(|_| broken("returned no page"))?;
-        return Ok(WebPage {
-            title: read["title"].as_str().unwrap_or_default().to_string(),
-            url: read["url"].as_str().unwrap_or_default().to_string(),
-            text: read["text"].as_str().unwrap_or_default().to_string(),
-        });
+        return evaluate(&mut s, &path, script).await;
     }
     Err(refused(format!("{} shows no web page now", front.0)))
 }
 
-/// The web page `front` shows, whole.
-pub async fn page(adb: &Adb, serial: &str, front: &AppId) -> Result<WebPage> {
-    tokio::time::timeout(LIMIT, read(adb, serial, front))
+async fn asked(adb: &Adb, serial: &str, front: &AppId, script: &str) -> Result<Value> {
+    tokio::time::timeout(LIMIT, on_page(adb, serial, front, script))
         .await
         .map_err(|_| Error::Timeout {
             waited_ms: LIMIT.as_millis() as u32,
             condition: "the page's debugging socket to answer".into(),
         })?
+}
+
+/// The web page `front` shows, whole.
+pub async fn page(adb: &Adb, serial: &str, front: &AppId) -> Result<WebPage> {
+    let value = asked(adb, serial, front, READ_PAGE).await?;
+    let read: Value = serde_json::from_str(value.as_str().unwrap_or_default())
+        .map_err(|_| broken("returned no page"))?;
+    Ok(WebPage {
+        title: read["title"].as_str().unwrap_or_default().to_string(),
+        url: read["url"].as_str().unwrap_or_default().to_string(),
+        text: read["text"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Scrolls the page to its one control or text named `name`, and says where it then is.
+pub async fn page_to(
+    adb: &Adb,
+    serial: &str,
+    front: &AppId,
+    name: &str,
+) -> Result<Option<PageSpot>> {
+    let script = format!("({SCROLL_TO})({})", json!(name));
+    let spot = asked(adb, serial, front, &script).await?;
+    let part = |of: &str| spot[of].as_f64().map(|n| n as f32);
+    Ok(part("x").zip(part("y")).map(|(x, y)| PageSpot {
+        x,
+        y,
+        names: spot["names"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.as_str().map(String::from))
+            .collect(),
+    }))
 }
 
 /// A page's requests are followed for this long after the last screen read that showed its web view.

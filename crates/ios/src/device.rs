@@ -2459,6 +2459,12 @@ impl DeviceInput for IosDevice {
             Button::Notifications => {
                 return self.gesture(map::notifications_swipe(self.screen())).await;
             }
+            Button::QuickSettings => {
+                return Err(Error::Unsupported {
+                    op: Op::Button,
+                    reason: "Control Center opens with a drag from the top right corner down, or up from the bottom edge on an iPhone with a Home button",
+                });
+            }
             Button::Recents => {
                 return Err(Error::Unsupported {
                     op: Op::Button,

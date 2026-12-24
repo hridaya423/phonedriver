@@ -93,3 +93,5 @@ One paragraph per run, oldest first, moved out of `SKILL.md` unchanged. Add a ne
 2026-12-22, D1357, win-pc: a `set` field goes into the one `fill` request only when the guard would not ask about it (`guard::receiver`, `guard::lying_over`); any other is set as before, where the guard asks. `guard_property::` passed in the full run, and break B7 failed it as it should. The generators send no `set`; `set::a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it` covers it. Sync commit not moved.
 
 2026-12-23, D1382, win-pc: the hidden `until: {checked}` tap and its path past the settle are gone. `_property::` 13 passed. Break B7 failed it as it should. Sync commit not moved.
+
+2026-12-24, D1409, macOS and Linux: a job may tap a web page at the place its browser gives, when the page's list is behind; never for a name `guard::classify` knows. `_property::` passed in the full run, and break B7 failed it as it should. The generators open no web page. Sync commit not moved.
