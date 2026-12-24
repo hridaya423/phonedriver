@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### Idle daemon accept loop
+
+On Linux at b099af112, the accept loop slept for a second whenever a connection or farm kept the daemon alive past idle expiry. The loop now schedules that recheck alongside accept, stop and prune. A disconnect records activity before publishing zero connections, and exit checks the latest activity.
+
+In an exported tree with only IDLE_EXIT shortened to 200 ms, ran `cargo test --offline --locked -p phonedriver --test all idle3_probe -- --nocapture`. Each case held a real local socket open and timed a second Client hello, with no deadline override. At 210, 300, 450, 700, 950 and 2200 ms, main took 992 ms, timeout, 751 ms, timeout, 251 ms and timeout (1.5 s cap). Fixed times were 0.815, 1.639, 0.650, 0.677, 0.759 and 0.778 ms. The final case stalled the runtime for another 140 ms before timing. The 20 ms control took 0.80 ms before and 1.04 ms after. After 32 immediate socket drops per case, fixed shutdown took 11–13 ms. These measurements cover handshake latency only.
+
+With the production timer, `cargo test --offline --locked -p phonedriver --test all a_held_connection` failed on main at the 500 ms timeout and passed in the fixed suite. The snapshot lacked blaze. The first full run hit the 1024 descriptor limit. With `ulimit -n 65536`, `cargo test --offline --locked -p phonedriver` passed 62 unit and 299 integration tests, 6 ignored. `cargo fmt --check` passed. Export-only `idle3_edges` advanced Tokio time through a disconnect at 899 s and verified a fresh idle interval and eventual exit. An offline farm member kept the daemon alive across four rechecks, an aged file was pruned during the first second, and shutdown took 35 µs.

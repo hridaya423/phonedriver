@@ -1804,10 +1804,11 @@ impl Daemon {
 
     async fn accept(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
         use interprocess::local_socket::traits::tokio::Listener as _;
+        let idle_deadline =
+            || *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) + IDLE_EXIT;
         let mut pruned = Instant::now();
+        let mut recheck = pruned;
         loop {
-            let deadline =
-                *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) + IDLE_EXIT;
             tokio::select! {
                 conn = listener.accept() => {
                     let Ok(stream) = conn else { continue };
@@ -1816,8 +1817,8 @@ impl Daemon {
                     me.connections.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(async move {
                         me.clone().connection(stream).await;
-                        me.connections.fetch_sub(1, Ordering::SeqCst);
                         me.touch();
+                        me.connections.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
                 () = self.stop.notified() => break,
@@ -1827,12 +1828,12 @@ impl Daemon {
                     prune(&self.home);
                     pruned = Instant::now();
                 }
-                () = tokio::time::sleep_until(deadline) => {
+                () = tokio::time::sleep_until(idle_deadline().max(recheck)) => {
                     let idle = self.connections.load(Ordering::SeqCst) == 0
                         && !self.farm.is_up()
-                        && Instant::now() >= deadline;
+                        && Instant::now() >= idle_deadline();
                     if idle { break }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    recheck = Instant::now() + Duration::from_secs(1);
                 }
             }
         }
