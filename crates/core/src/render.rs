@@ -806,23 +806,9 @@ impl Rendered {
 
     /// Resolves a text target to the element an action should hit (architecture 4.4).
     pub fn resolve_text(&self, text: &str, role: Option<Role>) -> TextMatch {
-        let mut hits: Vec<usize> = Vec::new();
-        for (i, e) in self.elements.iter().enumerate() {
-            let in_hint = e
-                .hint
-                .as_deref()
-                .is_some_and(|h| h.split(" · ").any(|p| p == text));
-            if e.label.as_deref() != Some(text) && !in_hint {
-                continue;
-            }
-            let target = if pressable(e) {
-                i
-            } else {
-                self.ancestors(i)
-                    .find(|&a| pressable(&self.elements[a]) && !holds_rows(&self.elements[a]))
-                    .unwrap_or(i)
-            };
-            if role.is_none_or(|r| self.elements[target].role == r) && !hits.contains(&target) {
+        let mut hits = Vec::new();
+        for target in self.text_targets(role, |part| part == text) {
+            if !hits.contains(&target) {
                 hits.push(target);
             }
         }
@@ -837,6 +823,34 @@ impl Rendered {
             }
             many => TextMatch::Many(many.iter().map(|&i| self.elements[i].r#ref).collect()),
         }
+    }
+
+    /// Yields target indices for matching labels and hint segments in screen order.
+    /// Several matching children can yield the same pressable ancestor.
+    pub fn text_targets(
+        &self,
+        role: Option<Role>,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> impl Iterator<Item = usize> {
+        self.elements.iter().enumerate().filter_map(move |(i, e)| {
+            if !e.label.as_deref().is_some_and(&mut matches)
+                && !e
+                    .hint
+                    .as_deref()
+                    .is_some_and(|h| h.split(" · ").any(&mut matches))
+            {
+                return None;
+            }
+            let target = if pressable(e) {
+                i
+            } else {
+                self.ancestors(i)
+                    .find(|&a| pressable(&self.elements[a]) && !holds_rows(&self.elements[a]))
+                    .unwrap_or(i)
+            };
+            role.is_none_or(|r| self.elements[target].role == r)
+                .then_some(target)
+        })
     }
 }
 

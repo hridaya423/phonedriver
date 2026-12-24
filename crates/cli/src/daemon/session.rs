@@ -1245,28 +1245,17 @@ fn find_text(
     }
     let q = normalize(text);
     for pass in [Pass::Whole, Pass::Line, Pass::Words] {
-        let mut labels: Vec<&str> = Vec::new();
-        for e in &now.elements {
-            for l in parts(e) {
+        let mut refs: Vec<_> = now
+            .text_targets(role, |l| {
                 let l_norm = normalize(l);
-                let hit = match pass {
+                match pass {
                     Pass::Whole => l_norm == q,
                     Pass::Line => l_norm.split(" · ").any(|line| line == q),
                     Pass::Words => holds_as_words(&l_norm, &q, extra_words) && !undoes(&l_norm, &q),
-                };
-                if hit && !labels.contains(&l) {
-                    labels.push(l);
                 }
-            }
-        }
-        let mut refs = Vec::new();
-        for l in labels {
-            match now.resolve_text(l, role) {
-                TextMatch::One { r#ref, .. } => refs.push(r#ref),
-                TextMatch::Many(many) => refs.extend(many),
-                TextMatch::None => {}
-            }
-        }
+            })
+            .map(|i| now.elements[i].r#ref)
+            .collect();
         refs.sort();
         refs.dedup();
         match refs.as_slice() {
