@@ -1250,9 +1250,13 @@ async fn repeated_search_does_not_tap_the_focused_query() {
         let tree = json!({"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":nodes});
         RawTree::from_android_json(&tree.to_string(), Scale { density: 1.0 }).unwrap()
     }
-    for first in ["Tokyo, Japan", "Tokyo"] {
+    for (query, first) in [
+        ("Tokyo", "Tokyo, Japan"),
+        ("tokyo", "Tokyo, Japan"),
+        ("Tokyo", "Tokyo"),
+    ] {
         let fake = Arc::new(FakeDevice::new(vec![screen("", first)]));
-        fake.on_text(move |_| Some(vec![screen("Tokyo", first)]));
+        fake.on_text(move |_| Some(vec![screen(query, first)]));
         let home = tempfile::tempdir().unwrap();
         let daemon = Daemon::new(
             Arc::new(OneDevice(fake.clone())),
@@ -1262,8 +1266,8 @@ async fn repeated_search_does_not_tap_the_focused_query() {
         );
         daemon.call("s", "snapshot", json!({})).await.unwrap();
         let steps = [
-            pairs(&[("Search", "Tokyo")]),
-            json!({"kind":"tap","target":{"text":"Tokyo"}}),
+            pairs(&[("Search", query)]),
+            json!({"kind":"tap","target":{"text":query}}),
         ];
         let reply = daemon
             .call("s", "batch", json!({"reach": true, "steps": steps}))

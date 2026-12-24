@@ -10,6 +10,7 @@ use crate::wire::{
 };
 use phonedriver_core::error::STOPPED_ANSWERING;
 use phonedriver_core::taken::{self, Took};
+use phonedriver_core::text::fold;
 
 /// With no `until`, a person is taken to have finished when the screen is another one and nothing has moved on it
 /// for this long. A screen that keeps a spinner, a video or a countdown never goes quiet; `until` is for those.
@@ -26,7 +27,6 @@ fn check_search_tap(
         long: None,
         select: None,
     } = action
-        && !text.trim().is_empty()
         && let Ok(Step::Act(Action::Set { fields, .. })) = Step::parse(previous)
         && let [field] = fields.as_slice()
         && !field.secret
@@ -45,6 +45,10 @@ fn check_search_tap(
         {
             return Ok(());
         }
+        let query = fold(text);
+        if query.trim().is_empty() {
+            return Ok(());
+        }
         let mut matches = vec![now.line(input)];
         matches.extend(
             now.elements
@@ -52,7 +56,9 @@ fn check_search_tap(
                 .filter(|e| {
                     e.role == Role::Button
                         && e.actions.contains(Actions::TAP)
-                        && e.label.as_deref().is_some_and(|label| label.contains(text))
+                        && e.label
+                            .as_deref()
+                            .is_some_and(|label| fold(label).contains(&query))
                 })
                 .map(|e| now.line(e)),
         );
