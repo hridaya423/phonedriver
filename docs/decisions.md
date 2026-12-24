@@ -13759,3 +13759,11 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **What.** The Windows `Test` and `Doc tests` steps set `CARGO_PROFILE_DEV_DEBUG=0`. macOS and Linux keep `line-tables-only`. Panic messages keep their file and line; a `RUST_BACKTRACE` from a Windows CI run no longer has them.
 
 **Measured** (2026-12-24, `windows-latest`, warm dependency cache): building the tests took 570 s and 537 s with line tables, 284 s and 335 s without. `rust-lld` alone made no difference; macOS gained nothing from either.
+
+## D1438. CI tests an unoptimized workspace on macOS and Windows (2026-12-24, amends D1114)
+
+**What.** The macOS and Windows `Test` and `Doc tests` steps build phonedriver's four own crates at `opt-level = 0` (`.github/unoptimized.toml`) with `RUST_MIN_STACK` at 32 MiB. Dependencies keep their levels, so the dependency cache is the same. Linux keeps level 1 and the default stacks, and so does every build outside CI.
+
+**Measured** (2026-12-24, Linux, 4 cores, dependencies built, only the workspace's crates rebuilt, two builds each): 147 s and 146 s at level 1, 55 s and 54 s at level 0. 481 of 481 tests pass both ways.
+
+**What it costs.** Level 1 is what keeps stack frames small (D1114). A frame that outgrows its stack only on macOS or Windows is no longer caught by CI; one that does so everywhere still fails on Linux.

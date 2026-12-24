@@ -152,16 +152,21 @@ jobs:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE || '.' }}
       - *download-agent
       - *use-agent
+      # Linux keeps the frames and stacks a person's debug build has, so a frame that outgrows its stack still fails there.
+      - name: Build the workspace unoptimized
+        if: runner.os != 'Linux'
+        shell: bash
+        run: printf '%s\n' "UNOPTIMIZED=--config .github/unoptimized.toml" "RUST_MIN_STACK=33554432" >> "$GITHUB_ENV"
       - name: Test
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env: &test-debug
           # Writing the workspace's PDBs doubled the Windows build. Set on the steps, so the dependency cache's key stays.
           CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Windows' && '0' || 'line-tables-only' }}
-        run: cargo nextest run --locked --workspace --profile ci
+        run: cargo nextest run --locked --workspace --profile ci ${{ env.UNOPTIMIZED }}
       - name: Doc tests
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env: *test-debug
-        run: cargo test --locked --workspace --doc
+        run: cargo test --locked --workspace --doc ${{ env.UNOPTIMIZED }}
       - run: node --test packaging/npm/test/launcher.test.js
   size:
     needs: agent-jar
