@@ -101,6 +101,16 @@ pub(super) fn run_daemon(trace: TraceOptions) -> ExitCode {
             ("sim:", Arc::new(SimSource::new(socket::home()))),
             ("ios:", Arc::new(PhysicalSource::new(socket::home()))),
         ]);
+        let listener = match socket::listen(&socket::socket_path()).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!(
+                    "error: cannot listen on {}: {e}",
+                    socket::socket_path().display()
+                );
+                return ExitCode::from(1);
+            }
+        };
         let daemon = Daemon::start(
             Arc::new(sources),
             Config {
@@ -112,16 +122,6 @@ pub(super) fn run_daemon(trace: TraceOptions) -> ExitCode {
             app_scope,
         );
         daemon.notify_on_the_desktop();
-        let listener = match socket::listen(&socket::socket_path()).await {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!(
-                    "error: cannot listen on {}: {e}",
-                    socket::socket_path().display()
-                );
-                return ExitCode::from(1);
-            }
-        };
         println!("ready {}", std::process::id());
         phonedriver_ios::device::put_back_xctest_logs(&socket::home()).await;
         match daemon.serve_on(listener).await {

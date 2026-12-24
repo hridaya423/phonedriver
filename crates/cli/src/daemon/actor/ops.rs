@@ -313,6 +313,7 @@ impl Actor {
         let device = self.device()?;
         match p.action {
             RecordAction::Start => {
+                let _writing = crate::daemon::TMP.read().await;
                 let named = p.path.is_some();
                 let path = p.path.unwrap_or_else(|| self.tmp_file("mp4"));
                 if let Some(dir) = path.parent() {
@@ -1604,6 +1605,7 @@ impl Actor {
         let path = match keep {
             false => String::new(),
             true => {
+                let _writing = crate::daemon::TMP.read().await;
                 let path = self.tmp_file("png");
                 path.parent()
                     .map_or(Ok(()), crate::private::dir)
@@ -1737,6 +1739,7 @@ impl Actor {
             let path = match keep {
                 false => String::new(),
                 true => {
+                    let _writing = crate::daemon::TMP.read().await;
                     let path = self.tmp_file("png");
                     path.parent()
                         .map_or(Ok(()), crate::private::dir)

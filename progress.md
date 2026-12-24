@@ -16188,3 +16188,15 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24. Serve requests while cleaning old files
+
+The CLI binds before starting cleanup so a second process that loses the socket leaves the first one's files alone. Startup and D1259's six-hour sweep use a blocking worker. A saved screenshot or recording start can wait for the tmp walk. Shutdown joins the worker before replying. The age limits, directory walk and idle deadline are unchanged.
+
+On Linux wh-tmpfix3, Blaze was absent. Built b099af112 and this change with `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar CARGO_TARGET_DIR=$HOME/pd/target cargo build --locked -p phonedriver`. `python3 paired.py ~/old ~/pd/target/debug/phonedriver` alternated eight runs per binary. Median milliseconds from exec through socket hello, farm_status and process exit after immediate shutdown, respectively:
+
+- Empty home, 13.21 / 13.92 / 26.84 before, 14.28 / 15.07 / 27.80 after.
+- 100,000 retained PNGs, 124.64 / 125.01 / 139.41 before, 14.52 / 16.04 / 142.24 after.
+- 10,000 expired PNGs, 40.05 / 40.93 / 56.86 before, 13.11 / 13.55 / 52.48 after.
+
+`cargo test --offline --locked -p phonedriver --lib clean_does_not_follow` passed. D1259's named periodic test was absent. A temporary Linux integration probe submitted eight screenshot calls against a fake device with 10,000 expired files, then checked a 50 ms sweep and a fresh empty folder. The compiled all test binary filtered to `daemon::` passed 53 including the probe, which passed ten more runs. `python3 safety.py` passed ten immediate restarts with old, new and symlinked entries in both roots. `python3 duplicate.py` confirmed a losing bind kept an expired file until restart. No device or other OS tested.
