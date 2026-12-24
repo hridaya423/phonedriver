@@ -28,10 +28,9 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
+# Line tables cost a fifth of a clean build's CPU time and a quarter of its disk (D1440). For file and line numbers in a
+# backtrace, set CARGO_PROFILE_DEV_DEBUG=line-tables-only.
 [profile.dev]
-debug = "line-tables-only"
-
-[profile.dev.package."*"]
 debug = false
 
 # An unoptimized H.264 decoder fell behind an iPhone 13 Pro Max's stream and its screenshots stopped updating.

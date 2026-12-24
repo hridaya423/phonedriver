@@ -13753,3 +13753,11 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1440. Dev and test builds carry no debug info (2026-12-24)
+
+**Seen.** Agents build this workspace in many worktrees, disks filled with target directories, and a build stopped with "No space left on device". 24 recorded commands had already set `CARGO_PROFILE_DEV_DEBUG=0` by hand.
+
+**Choice.** `[profile.dev] debug = false` in place of `line-tables-only`. A panic still names its file and line; a backtrace names functions without them. `CARGO_PROFILE_DEV_DEBUG=line-tables-only` brings them back, and CI sets it, so a CI failure reads as before.
+
+**Proof.** Linux, 8 vCPU, two runs each. A clean `cargo test --workspace --no-run`: 804 and 811 CPU s before, 667 and 678 after; its target directory 4630 MB, then 3366 MB; peak memory of the largest process 3.1 GB, then 2.9 GB. Not measured on macOS or Windows.
