@@ -162,15 +162,18 @@ pub fn own_tables(listing: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `sqlite3` statements that print each table's mark, count, first rows and end mark, for [`parse_tables`].
+/// The `sqlite3` statements that print each table's mark, count, small table rows and end mark, for [`parse_tables`].
 pub fn table_statements(tables: &[String]) -> Vec<String> {
     tables
         .iter()
         .flat_map(|t| {
             [
                 format!(".print T {t}"),
-                format!("select count(*) from {t}"),
-                format!("select * from {t} limit {}", SMALL_TABLE + 1),
+                format!(
+                    "begin; select count(*) from {t}; select * from {t} limit \
+                     case when exists(select 1 from {t} limit 1 offset {SMALL_TABLE}) \
+                     then 0 else {SMALL_TABLE} end; commit"
+                ),
                 ".print END".to_string(),
             ]
         })

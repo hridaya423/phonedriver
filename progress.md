@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 10WH SQLite storage reads
+
+D454 still uses one process per database. Each table now shares one read transaction across its count and row query. SQLite skips row output if row 51 exists.
+
+On wh-fixsql, python3 whsql.py ran 15 alternating pairs of sqlite3 processes per case. SQLite 3.46.1 printed 3,342,551 then 20 bytes for 1,000 rows of 64 KiB each (median 4.487 then 1.890 ms). Versions 3.18.0 and 3.46.1 matched byte for byte at 0 and 50 rows and printed only marks and counts at 51 and one million. python3 whlock.py confirmed a WAL writer could commit between reads and a rollback journal writer could commit after the read transaction ended.
+
+Blaze was absent. cargo test --locked -p phonedriver-core passed 40 unit and 2 integration tests. A temporary Rust example ran table_statements twice in one readonly CLI process and parsed 1,000,000 rows from two 23-byte records. Linux shell quoting passed. No devices tested.
