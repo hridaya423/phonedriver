@@ -16188,3 +16188,9 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## Buffer trace and recording lines
+
+On Linux at b099af112, the isolated release harness (`cargo run --offline --release`, five batches, /proc/self/io syscw) measured 156 writes per default tap, 2,663 per full tap with 500 labels and 37 per recording step. Formatting each line before write_all brought each to one. Median times fell from 29.17 to 3.24 µs, 462.24 to 19.43 µs and 7.27 to 1.33 µs respectively. Bytes matched after normalizing trace timestamps. Each write temporarily holds the encoded line.
+
+Blaze was absent on the snapshot. With its agent.jar, `cargo test --locked -p phonedriver --test all -- trace:: record::` passed seven existing tests including both secret paths and one temporary probe. The probe read a 1.5 MB escaped observation before close, then verified all 800 IDs from eight concurrent callers in the same session, masking and exact JSON formatting. No device timings.
