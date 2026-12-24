@@ -637,11 +637,20 @@ def seed(task):
     elif task == "messages-pin-archive":
         reset_threads()
         have = {r["name"] for r in conversations()}
-        for i, (name, number) in enumerate(THREADS.items()):
-            if name not in have:
-                delete_contacts(name)
-                insert_contact(name, number)
-                emu("sms", "send", number, f"Hi from {name.split()[0]}, message {i + 1}")
+        missing = [n for n in THREADS if n not in have]
+        if missing:
+            delete_contacts(*missing)
+            for name in missing:
+                insert_contact(name, THREADS[name])
+            time.sleep(5)
+            for i, (name, number) in enumerate(THREADS.items()):
+                if name in missing:
+                    emu("sms", "send", number, f"Hi from {name.split()[0]}, message {i + 1}")
+            deadline = time.time() + 60
+            while set(THREADS) - {r["name"] for r in conversations()}:
+                if time.time() > deadline:
+                    raise SystemExit(f"Messages lists {[r['name'] for r in conversations()]}, wanted the names of the contacts")
+                time.sleep(2)
     elif task == "photos-crop":
         path = f"/tmp/jobs-harbor-{os.environ['SERIAL']}.png"
         open(path, "wb").write(png(1200, 800))

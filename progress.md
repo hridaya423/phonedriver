@@ -16177,6 +16177,10 @@ By hand on Android 14, after D1420: a note asked for in `Keep Notes` found in th
 
 *Checks.* Linux: clippy clean, 516 passed, 0 failed. Breaks B1 (secrets) and B7 (guard) failed their property tests, as they should, before the change to pickers. Windows, on the commit before (D1420): clippy clean, 495 passed, 0 failed. The iPhone itself was not asked again after the changes to capitals, greyed-out buttons and pickers; the Simulator was. Two early failures of Calendar and Reminders were the Simulator's: `simslim` had turned their services off.
 
+**A slower read and tap on Simulators, found by the benchmark (D1422).** 0.2.5 read a Simulator's screen in 58 ms where 0.2.1 took 29 to 39, and tapped in 434 ms where it took 364 (Mac mini, iPhone 17, iOS 26.5, both on the same afternoon, two passes each). The check for a picture after each reply read the screen a second time. After the change: read 39 and 38 ms, tap 394 and 395, the sign-in flow 1.75 and 1.78 s (1.86 before, 2.10 in 0.2.1), 10 of 10 flows. A launch of Maps still brings its picture.
+
+*Checks.* Linux: clippy clean, 516 passed, 0 failed.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

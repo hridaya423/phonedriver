@@ -13726,6 +13726,16 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 
 **Limits.** The tool `simslim` turns off the services that Calendar and Reminders need in every Simulator it finds: both then grey out `Add`, and a job there ends with nothing made. `scroll up` as a step of its own still pulls a sheet that is at its top. How far an upward drag moves the rows was measured on the Simulator only.
 
+## D1422. The picture check after a reply uses the screen the reply was made from (2026-12-24, amends D1402)
+
+**Seen.** The Simulator benchmark run again for 0.2.5, against 0.2.1 on the same Mac mini within the hour, two passes each: a read took 58 ms where 0.2.1 took 29 to 39, and a tap 434 ms where it took 364. After each reply the MCP server asks for a picture where much of the screen is drawn and nothing in the lines says what it is (D1402). For that the daemon read the whole screen again and took the picture, before it looked at how much the screen lists, which can rule the picture out.
+
+**Choice.** The check takes the screen the session was just shown. A screen that lists more than 24 elements, and is not a web page without its content, is answered before a picture is taken. What gets a picture stays the same.
+
+**Proof.** The same benchmark, two passes, the median of each: read 58 and 57 ms before, 39 and 38 after; tap 434 and 433, now 394 and 395; the sign-in flow 1.86 and 1.86 s, now 1.75 and 1.78; tokens the same; 10 of 10 flows and 20 of 20 taps right. A launch of Maps still brings the picture.
+
+**Limits.** A tap is still about 30 ms slower than in 0.2.1: on a short screen the picture is taken and looked at. With a pause of 0.3 s before each read, reads in the demo app take 135 ms against 73. There 0.2.1 had left simio for XCTest, which made its launch 3.7 to 4.5 s against 1 to 2. The accessibility translator itself needs about 100 ms after such a pause and 35 ms without one.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

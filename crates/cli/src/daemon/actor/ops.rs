@@ -1397,11 +1397,25 @@ impl Actor {
             });
         }
         let device = self.device()?;
-        let now = if p.marks || p.within.is_some() || p.unlabeled || p.unexplained || p.drawn {
+        let now = if p.drawn && s.last.is_some() {
+            s.last.clone()
+        } else if p.marks || p.within.is_some() || p.unlabeled || p.unexplained || p.drawn {
             Some(self.fresh(s).await?)
         } else {
             None
         };
+        // A map or a game in a web page can be a few marks on one color.
+        let page = p.drawn
+            && now
+                .as_ref()
+                .and_then(Rendered::unlisted_page)
+                .is_some_and(|e| {
+                    let screen = self.screen_size();
+                    e.bounds.area() > DRAWN * screen.w * screen.h
+                });
+        if p.drawn && !page && now.as_ref().is_some_and(|now| now.elements.len() > LISTED) {
+            return Ok(no_picture());
+        }
         let part = match (&p.within, &now) {
             (Some(target), Some(now)) => {
                 let found = s.resolve_read(target, now)?;
@@ -1471,13 +1485,7 @@ impl Actor {
             if p.unexplained {
                 return self.unexplained(image, explained, inline, keep).await;
             }
-            let listed = now.as_ref().map_or(0, |now| now.elements.len());
-            // A map or a game in a web page can be a few marks on one color.
-            let page = now
-                .as_ref()
-                .and_then(Rendered::unlisted_page)
-                .is_some_and(|e| e.bounds.area() > DRAWN * (image.width * image.height) as f32);
-            if !page && (listed > LISTED || !drawn(&image, &explained)?) {
+            if !page && !drawn(&image, &explained)? {
                 return Ok(no_picture());
             }
         }

@@ -11,6 +11,7 @@ import argparse
 import csv
 import json
 import os
+import socket
 import statistics
 import subprocess
 import sys
@@ -25,13 +26,23 @@ MIXED_100 = ("héllo 世界 مرحبا 👋🏽 abc 123 " * 10)[:100]
 CLEAR = "input keycombination 113 29 && input keyevent 67"
 
 
+def cpu_ticks():
+    t = [int(v) for v in open("/proc/stat").readline().split()[1:9]]
+    return sum(t), t[3] + t[4]
+
+
 def ms_now():
     return time.perf_counter() * 1000
 
 
 class Pipe:
     def __init__(self, path):
-        self.f = open(path, "r+b", buffering=0)
+        if os.name == "nt":
+            self.f = open(path, "r+b", buffering=0)
+        else:
+            sock = socket.socket(socket.AF_UNIX)
+            sock.connect(path)
+            self.f = sock.makefile("rwb", buffering=0)
         self.buf = b""
         self.next = 1
         self.call("hello", {"version": VERSION[0], "client": "bench", "progress": False}, session=False)
@@ -63,7 +74,7 @@ class PU:
 
     def __init__(self, exe, home, serial):
         self.exe, self.home, self.serial = exe, home, serial
-        self.pipe = rf"\\.\pipe\phonedriver-speed-{os.getpid()}"
+        self.pipe = rf"\\.\pipe\phonedriver-speed-{os.getpid()}" if os.name == "nt" else os.path.join(home, "speed.sock")
         self.env = dict(os.environ, PHONEDRIVER_HOME=home, PHONEDRIVER_SOCKET=self.pipe)
         self.proc = self.conn = None
 
@@ -123,6 +134,16 @@ class Rig:
         raise SystemExit("uiautomator dump gave no tree: " + xml[:200].decode(errors="replace"))
 
     def load(self, label):
+        if os.name != "nt":
+            vals = []
+            for _ in range(5):
+                a = cpu_ticks()
+                time.sleep(1)
+                b = cpu_ticks()
+                vals.append(round(100 * (1 - (b[1] - a[1]) / (b[0] - a[0])), 1))
+            self.meta["load"][label] = vals
+            print(f"load {label}: {vals}", file=sys.stderr)
+            return
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
              "(Get-Counter '\\Processor(_Total)\\% Processor Time' -SampleInterval 1 -MaxSamples 5).CounterSamples | % { [math]::Round($_.CookedValue,1) }"],

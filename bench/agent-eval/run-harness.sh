@@ -3,6 +3,7 @@
 # Needs PHONEDRIVER_BIN, PHONEDRIVER_BENCH, ADB_SERVER_SOCKET, PH_BIN_DIR (phone-harness venv bin), MOBILE_MCP_VERSION; target serial in SERIAL.
 # mobile-mcp is told the emulator's AVD name, which it lists as the device id: AVD_NAME, else read from the emulator.
 # phonedriver's `shell` and `logs` tools are off unless ALLOW_ADB=1 (the mixed jobs) or CORE_SHELL=1 (how the runs of 5 December 2026 went).
+# A job is stopped after JOB_LIMIT_S seconds (default 1800).
 # Exits 1 without starting an agent when `bench reset` fails.
 # Each row carries the whole-second `wall_s` of the old harness and the monotonic nanosecond `child_ns` of the child, so
 # a job that finishes in under a second has a time. `timed-child.py` holds one clock from just before the fork to the
@@ -30,7 +31,7 @@ fi
 reset_task "$task" "$dev" "$out/$id.reset.txt" || exit 1
 home=$(mktemp -d); workdir=$(cd "$(mktemp -d)" && pwd -P); mobilecli_home=$(mktemp -d)
 sys="The target device is the Android emulator with adb serial $serial. Use only that device."
-args=(--strict-mcp-config --disable-slash-commands --setting-sources "" --no-session-persistence --model claude-sonnet-5-5 --output-format stream-json --verbose --max-turns 40)
+args=(--strict-mcp-config --disable-slash-commands --setting-sources "" --no-session-persistence --model claude-sonnet-5-6 --output-format stream-json --verbose --max-turns 40)
 case $harness in
   phonedriver)
     cat >"$out/$id.mcp.json" <<J
@@ -63,7 +64,7 @@ rm -f "$out/$id.timing"
 python3 -S "$here/timed-child.py" "$out/$id.timing" "$workdir" "$out/$id.jsonl" "$out/$id.stderr" -- \
   claude -p "$prompt" --append-system-prompt "$sys" "${args[@]}" &
 pid=$!
-( sleep 600; kill "$pid" 2>/dev/null ) &
+( sleep "${JOB_LIMIT_S:-1800}"; kill "$pid" 2>/dev/null ) &
 wd=$!
 wait "$pid" 2>/dev/null
 child_exit=$?
@@ -87,6 +88,11 @@ last = events[-1] if events else {}
 subtype = last.get("subtype") or ""
 sys.exit(0 if last.get("type") == "result" and not last.get("is_error") and not subtype.startswith("error") else 1)' "$out/$id.jsonl" && complete=true
 if bench check "$tasks" "$task" "$PHONEDRIVER_BIN" "$dev" "$out/$id.answer.txt" "$out/$id.jsonl" >"$out/$id.check.txt" 2>&1; then ok=true; else ok=false; fi
+# `more` reaches the tools that are not listed, so a UI job that ran `shell` or `logs` through it is not a pass.
+if [ "$harness" = phonedriver ] && [ "${ALLOW_ADB:-}" != 1 ] && [ "${CORE_SHELL:-}" != 1 ] &&
+  grep -qE '"name":"mcp__phonedriver__more","input":\{"tool":"(shell|logs)","args"' "$out/$id.jsonl"; then
+  ok=false; echo "ran shell or logs through more" >>"$out/$id.check.txt"
+fi
 [ "$child_exit" = 0 ] || ok=false
 [ "$complete" = true ] || ok=false
 [ "$child_ns" -gt 0 ] 2>/dev/null || ok=false

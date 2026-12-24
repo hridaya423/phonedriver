@@ -4,6 +4,23 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+### `do`: a whole job in one call
+
+- **`do` takes a job as the lines a person would write** (D1394): `Add city`, `Search = Tokyo`, `Repeat = weekdays`, `select *.pdf`, `back`. phonedriver finds each control, does the step, reads the value back and goes on. At the first step it cannot do it stops and shows that screen. MCP only; the CLI keeps `batch`.
+- **It looks for what is not in sight** (D1395, D1418, D1421): the same thing in other words, further down or up the page, in the page's search, behind its menus and tabs, and in Settings by the page's title. The reply says which way it went. Nothing that spends, sends or deletes is opened on the way, and every tap still goes through the approval guard.
+- **It gets past what comes in the way** (D1396, D1408): welcome pages, tips and notices are closed and quoted. A permission an app asks for is declined and the reply says how to allow it, except notifications that an alarm or a reminder needs.
+- **It keeps to what the job named** (D1414, D1415, D1417): in a list, a bare name means the row the job just added, `Edit in Anna Lee` is that row's own button, and a step stops where the row has none instead of taking the nearest.
+- **It reads** (D1403, D1409, D1419): `read` gives a whole page to its end, a web page with its fields and buttons, and a list shown a page at a time. `read each Fuel*` opens every row that fits and tells what is in it.
+- **It works on pages that are only drawn** (D1402, D1406, D1411): the reply carries the picture, points on it are steps, and `look around` puts a map larger than the screen together in one picture.
+- **It drags, reorders and draws** (D1408, D1409, D1416): `move X before Y`, `drag Gallery to Remove`, `draw x,y x,y …`.
+- **QR codes and barcodes in a picture are read on your computer** (D1410), and their text is in the reply.
+- `secret Password = …` marks a line of a job as secret, masked as `secret` on `type` is (D1413).
+
+### Changed
+
+- **The tool list is 10 tools instead of 21** (D1397). `launch`, `set`, `type`, `press`, `swipe`, `wait`, `batch`, `clipboard`, `network`, `checkpoint`, `replay` and `setting` are run through `more`. A call by the old name still works.
+- **`launch` by a plain name opens this phone's app of that kind** (D1407): `Photos` opens Gallery where that is the only one, and the reply says so. With two of a kind it fails and names both.
+
 ### Speed
 
 - **Android replies come as soon as the screen's content is there** (D1356), where they waited for a quarter of a second without a moving pixel. On an API 37 emulator a tap that changes the page in place went from 353 to 184 ms, and back from 831 to 439 ms. A new screen or a launch gains less, since most of that time is the app's own.
@@ -31,6 +48,11 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
+- **A tap that only put the keyboard away on a web page no longer counts as a press** (D1413): in a job the keyboard is closed first.
+- **`Location = off` no longer answers `already off` with location on** (D1401). It did so when the switch was cut by the edge of the screen.
+- **A dialog that is the only window lists all its controls at their real places** (D1399). Time pickers were missing their header.
+- **Controls without a name get one from what is drawn on or beside them** (D1398): the cells of a habit tracker, the icons of a bar.
+- **`set` turns the round clock of older Android apps** (D1400), and month, date and time fields on web pages (D1416).
 - **A tap on a row under iOS 27's floating search field opens it** (D1378). It said `tapped` and nothing opened. A row further down the list is found there too; the drags that look for it never moved the list.
 - **`back` works on an iPhone's pages without a back button** (D1390). The edge swipe was too slow for iOS and left the page where it was.
 - **`press notifications` no longer locks an iPhone session out** (D1389). An open Notification Centre was taken for a locked phone, and every call after it was refused.
