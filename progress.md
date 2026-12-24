@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24. Spelling suggestions use three rows
+
+On wh-fixsimilar (Linux, b099af112), `rustc -O measure.rs` and nine batches per case showed 4096 by 4096 exact scoring drop from 49.22 to 19.40 ms and peak RSS from 133344 to 2312 KiB. Rejecting impossible length gaps after lowercasing cut 100 comparisons of 24 by 2048 from 10.78 to 0.132 ms. Similar lengths still cost quadratic time.
+
+`rustc -O proof.rs && ./proof` compared the old matrix with exact and bounded scores at 0.1 and 0.3. All 619369 ordered pairs matched (all strings through length four over a, B, İ, Σ, 😀 plus six boundary and normalization examples). `cargo fmt --check` passed. Blaze was absent. The CLI dev dependency still builds Android with --no-default-features, so the library run used an existing agent JAR.
+
+`PHONEDRIVER_AGENT_JAR=$PWD/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. No device run.

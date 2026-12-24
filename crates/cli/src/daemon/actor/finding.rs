@@ -121,16 +121,15 @@ pub(super) fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App,
     let apps = installed;
     let mut close: Vec<(f32, &App)> = installed
         .iter()
-        .map(|a| {
+        .filter_map(|a| {
             if package_shaped {
-                let d = normalized_distance(query, &a.id.0);
-                return (if d <= PACKAGE_WITHIN { d } else { 1.0 }, a);
+                return distance_within(query, &a.id.0, PACKAGE_WITHIN).map(|d| (d, a));
             }
             let shares = words(&a.name).iter().any(|w| wanted.contains(w));
-            let d = normalized_distance(query, &a.name);
-            (if shares { d.min(SUGGEST_WITHIN) } else { d }, a)
+            distance_within(query, &a.name, SUGGEST_WITHIN)
+                .or(shares.then_some(SUGGEST_WITHIN))
+                .map(|d| (d, a))
         })
-        .filter(|(d, _)| *d <= SUGGEST_WITHIN)
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
     let installed: Vec<String> =

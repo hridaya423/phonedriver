@@ -6,7 +6,7 @@ use phonedriver_core::error::{Category, Direction, Error};
 use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
 use phonedriver_core::render::{Rendered, TextMatch, quote, shown_value};
-use phonedriver_core::similar::{SUGGEST_WITHIN, normalized_distance};
+use phonedriver_core::similar::{SUGGEST_WITHIN, distance_within};
 use phonedriver_core::text::fold;
 
 use super::verify::same_phone_number;
@@ -1063,14 +1063,13 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         .iter()
         .filter_map(|e| {
             parts(e)
-                .map(|p| {
+                .filter_map(|p| {
                     let p = normalize(p);
                     let contained = holds_as_words(&p, &q, Some(SUGGEST_EXTRA_WORDS))
                         || holds_as_words(&q, &p, Some(SUGGEST_EXTRA_WORDS));
-                    let d = normalized_distance(text, &p);
-                    if contained { d.min(SUGGEST_WITHIN) } else { d }
+                    distance_within(text, &p, SUGGEST_WITHIN)
+                        .or(contained.then_some(SUGGEST_WITHIN))
                 })
-                .filter(|d| *d <= SUGGEST_WITHIN)
                 .min_by(f32::total_cmp)
                 .map(|d| (d, e))
         })
