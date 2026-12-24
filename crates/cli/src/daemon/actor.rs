@@ -396,6 +396,7 @@ pub fn spawn(
         aimed: None,
         aimed_panels: None,
         pictures: Vec::new(),
+        whole: None,
         aimed_sent: 0,
         hold_aim: false,
         windows_heard: 0,
@@ -557,6 +558,8 @@ struct Actor {
     aimed_panels: Option<Vec<i32>>,
     /// What the `Picture` steps of the last call took, until its reply asks for them.
     pictures: Vec<(String, String)>,
+    /// What the last `look around` laid together, for taps on it.
+    whole: Option<phonedriver_video::pan::Whole>,
     /// The touches the call in hand has been cleared to send.
     aimed_sent: u32,
     /// A batch keeps one aim for all its steps, so a step cannot be aimed at an app another took the screen for (D357).
@@ -641,6 +644,7 @@ mod act;
 mod aim;
 mod approval;
 mod appsight;
+mod around;
 mod assert;
 pub(crate) use assert::WAIT as ASSERT_WAIT;
 mod calls;

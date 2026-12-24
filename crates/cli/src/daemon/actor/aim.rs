@@ -11,6 +11,8 @@ use super::*;
 use crate::daemon::verify::takes_keys_of;
 
 const SWITCH_LOOKS: u32 = 15;
+/// Android leaves a notification down over the app for 5 s.
+const BANNER_WAIT: Duration = Duration::from_secs(9);
 const SWITCH_LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// The newest tree read, and how many window events had been heard when the read began: an event heard since means
@@ -566,6 +568,38 @@ impl Actor {
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {
         self.refusal(self.took_words(kind, package))
+    }
+
+    /// The refusal of a touch because the system drew over the app: a notification that came down on its own.
+    pub(super) fn under_a_banner(&self, e: &Error) -> bool {
+        let over = self.took_words(Took::App, Some("com.android.systemui"));
+        matches!(e, Error::Refused { detail } if detail.starts_with(&over))
+    }
+
+    /// Whether a notification lies over the app on the newest tree read.
+    pub(super) fn banner_over(&self) -> bool {
+        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .and_then(|seen| taken::over_front(&seen.tree, self.screen_size()))
+            .is_some_and(|c| !c.call && c.package.as_deref() == Some("com.android.systemui"))
+    }
+
+    /// Waits for a notification that covers the app to go up again.
+    pub(super) async fn banner_gone(&mut self, s: &mut Session) -> Result<(), Error> {
+        let until = Instant::now() + BANNER_WAIT;
+        while Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let device = self.device()?;
+            let heard = self.windows_heard;
+            let tree = device.tree().await?;
+            let over = taken::over_front(&tree, self.screen_size()).is_some();
+            self.aim_read(&tree, heard);
+            if !over {
+                break;
+            }
+        }
+        self.fresh(s).await.map(|_| ())
     }
 
     pub(super) fn took_words(&self, kind: Took, package: Option<&str>) -> String {

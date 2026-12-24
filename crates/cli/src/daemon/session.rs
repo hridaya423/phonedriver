@@ -84,6 +84,8 @@ pub struct Session {
     pub tapped: String,
     /// Every one of them, the latest last.
     pub taps: Vec<String>,
+    /// What a `do` set since its last tap that adds something: the row of a list that says it is the one it added.
+    pub made: Vec<String>,
     /// What each control a `do` looked behind led to, so its next field is not looked for there again.
     pub behind: Vec<Behind>,
     /// When this session's last action began, on the actor's clock: a wait for a notification counts the ones
@@ -1191,7 +1193,15 @@ pub fn ways(now: &Rendered) -> Vec<Way> {
 /// feed is told to refresh.
 pub fn looks(now: &Rendered) -> Vec<Way> {
     let strip = |e: &Element| e.bounds.w >= STRIP * e.bounds.h;
-    let down = further(now, Actions::SCROLL_DOWN, |_| true);
+    // A scroll on a picker's wheel sets it: a look for a name on Fossify Calendar's date dialog left it 21 years back.
+    let wheel = |e: &Element| {
+        now.elements.iter().enumerate().any(|(i, w)| {
+            w.id.as_deref()
+                .is_some_and(|id| id.ends_with("numberpicker_input"))
+                && now.parents[i].is_some_and(|p| now.elements[p].r#ref == e.r#ref)
+        })
+    };
+    let down = further(now, Actions::SCROLL_DOWN, |e| !wheel(e));
     let mut ways = each_way(down, further(now, Actions::SCROLL_RIGHT, strip));
     if let Some(back) = further(now, Actions::SCROLL_LEFT, strip) {
         ways.push(Way {
@@ -1236,7 +1246,7 @@ fn find_text(
                 let hit = match pass {
                     Pass::Whole => l_norm == q,
                     Pass::Line => l_norm.split(" · ").any(|line| line == q),
-                    Pass::Words => holds_as_words(&l_norm, &q, extra_words),
+                    Pass::Words => holds_as_words(&l_norm, &q, extra_words) && !undoes(&l_norm, &q),
                 };
                 if hit && !labels.contains(&l) {
                     labels.push(l);
@@ -1306,6 +1316,34 @@ fn joins_a_word(c: char) -> bool {
 /// `label` has `query` at word boundaries and, with `extra_words`, at most that many other words. Both are normalized.
 /// A label that holds the query among this many other words is offered for it; a paragraph that mentions the word is not.
 const SUGGEST_EXTRA_WORDS: usize = 8;
+
+/// Whether a control takes away what `query` only names: a job's `Queue`, meant for the tab, tapped `Remove from queue`
+/// in a menu AntennaPod had left open.
+pub(crate) fn undoes(label: &str, query: &str) -> bool {
+    const UNDO: [&str; 12] = [
+        "remove",
+        "delete",
+        "clear",
+        "erase",
+        "discard",
+        "reset",
+        "uninstall",
+        "unsubscribe",
+        "block",
+        "leave",
+        "cancel",
+        "empty",
+    ];
+    let first = |t: &str| {
+        t.split(|c: char| !c.is_alphanumeric())
+            .find(|w| !w.is_empty())
+            .map(str::to_lowercase)
+    };
+    first(label).is_some_and(|w| UNDO.contains(&w.as_str()))
+        && !query
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| UNDO.contains(&w.to_lowercase().as_str()))
+}
 
 fn holds_as_words(label: &str, query: &str, extra_words: Option<usize>) -> bool {
     let (Some(first), Some(last)) = (query.chars().next(), query.chars().next_back()) else {

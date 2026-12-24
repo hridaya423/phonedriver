@@ -26,6 +26,12 @@ pub fn step(line: &str) -> Result<Value, String> {
     if let Some((field, value)) = line.split_once(" = ") {
         let (field, value) = (field.trim(), value.trim());
         let value = quoted(value).unwrap_or(value);
+        if let Some(field) = secret(field) {
+            return Ok(json!({
+                "tool": "set",
+                "fields": [{"field": plain(field), "value": value, "secret": true}]
+            }));
+        }
         return Ok(match field.strip_prefix("check ") {
             Some(target) => json!({"tool": "check", "target": plain(target), "equals": value}),
             None if field == "app" => json!({"tool": "launch", "app": value}),
@@ -121,6 +127,19 @@ pub fn step(line: &str) -> Result<Value, String> {
     if matches!(line, "screenshot" | "picture") {
         return Ok(json!({"tool": "picture"}));
     }
+    if line == "look around" {
+        return Ok(json!({"tool": "around"}));
+    }
+    if let Some((point, part)) = line.split_once(" on part ")
+        && let Some((x, y)) = point.trim_start_matches("tap ").split_once(',')
+        && let (Ok(x), Ok(y), Ok(part)) = (
+            x.trim().parse::<f64>(),
+            y.trim().parse::<f64>(),
+            part.trim().parse::<u32>(),
+        )
+    {
+        return Ok(json!({"tool": "on_part", "part": part, "x": x, "y": y}));
+    }
     if let Some(time) = line.strip_prefix("wait").map(str::trim)
         && !time.contains(|c: char| c.is_alphabetic() && !"secondsm".contains(c))
         && (time.is_empty() || time.starts_with(|c: char| c.is_ascii_digit()))
@@ -140,6 +159,12 @@ pub fn step(line: &str) -> Result<Value, String> {
     Ok(tap(line))
 }
 
+/// What follows `secret ` in `secret Password = …`.
+pub fn secret(line: &str) -> Option<&str> {
+    let (word, rest) = line.trim_start().split_once(' ')?;
+    word.eq_ignore_ascii_case("secret").then_some(rest)
+}
+
 /// A stroke's touches are this far apart, in points and in ms: an app reads them once a frame.
 const DRAW_STEP: f64 = 16.0;
 
@@ -155,7 +180,7 @@ type Make = fn(&str) -> Value;
 const WORDS: &[(&str, Make)] = &[
     ("tap ", tap),
     ("type ", |t| json!({"tool": "type", "text": t})),
-    ("open ", tap),
+    ("open ", |t| json!({"tool": "open", "what": t})),
     (
         "hold ",
         |t| json!({"tool": "tap", "target": t, "long": 800}),

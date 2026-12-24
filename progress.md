@@ -16151,6 +16151,16 @@ By hand on Android 14: three QR codes read out of one picture with their places;
 
 **Checks.** macOS: clippy clean, 61 and 298 passed, 0 failed. Linux: clippy clean, 515 of 515 passed.
 
+**Ten more unseen jobs (D1411 to D1414).** A third set by another agent, blind, two runs each on Android 14: 19 of 20 right, 3,321 thousand tokens as the sum of the ten medians. The miss was a wrong result: a missed call and a call made looked the same in the reply (D1412). The same jobs once more after the fixes, so seen: 10 of 10 right, 2,943 thousand, and with D1414 in, where the runs have ended: files in an archive 653 to 209 thousand, a podcast queue 149 to 69, a membership page 179 to 133, a rebooked flight 901 to 633. The book list was spoiled by a setup of mine on its phone and is not counted. The festival map, four runs: 2 right, 2 cut off at 20 minutes. One run was first counted wrong: the check had asked the phone for its blocked numbers once and got none; the phone held the right three.
+
+**The wrong alarm (D1415).** `Add alarm`, `Time`, `Repeat`, `Monday`, `Wednesday` beside another alarm that stood open, on four phones, four alarms each, read back from Clock's database: 16 of 16 new alarms repeat on the five days meant and no other alarm changed. On the build before, half or fewer were right, some with an `ok` in the reply and another alarm's days gone.
+
+**`look around` sooner, and a crash gone.** Two pictures that differ in a strip under 4 pixels made the search for what moved underflow, which ended the call in a debug build (five times in two map runs; `then_some` works out its value first). The same map: 160 s before, 100 s after. macOS: 61 and 298 passed; Linux: 515 passed.
+
+By hand, each on the build before and after: `Queue` after a menu left open tapped `Remove from queue`, now the tab; six rows of a podcast held and queued up and down the list in one job; a note's body stays; a terminal takes text with its keyboard hidden; `Time = 14:05` in Calendar's settings is refused and changes nothing; a book club's site read through ten steps with three `back`s in one call, several calls before. A picture from `look around` that has grey left on it names the parts and says they were not seen. `look around` on a map of 2,449 by 1,958 pixels took 153 s over a link of 340 ms a round trip, most of it the pictures' way.
+
+**Checks.** macOS: clippy clean, 61 and 298 passed, 0 failed. Linux: clippy clean, 515 of 515 passed, the secret and guard properties among them. Not run: iOS.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

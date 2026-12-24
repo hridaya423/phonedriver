@@ -13550,6 +13550,86 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 
 **Limits.** Shown on Android 14. A code too small in the picture is not read; `zoom in` first.
 
+## D1411. `look around`: a map or plan as one picture (2026-12-24)
+
+**Problem.** A drawn page larger than the screen has nothing to read, so an agent dragged it and asked for a picture each time: 474 to 594 thousand tokens to find one stall on a festival map.
+
+**Choice.** `look around` in a job drags the page under a finger in the middle of it, in rows, and lays the pictures together by the edges that changed. The reply has the whole in parts of at most 1,000 pixels a side. `tap X,Y on part N` drags the page to that place and taps. The keyboard is put away first. The walk goes three screens to each side of the middle and takes 48 pictures at most; the reply names the sides where the page goes on.
+
+**Limits.** Where two neighbouring pictures are blank the finger's way is taken as the page's. Shown on Android 14, on a page drawn on a canvas.
+
+## D1412. A read tells the rows' small pictures apart (2026-12-24)
+
+**Problem.** An app lists the arrow of a missed call and of a call made as the same unnamed image, or prune drops both. An agent asked to block numbers that had called three times blocked one the person had called: a wrong result nobody could see in the reply.
+
+**Choice.** While `read` goes down a list, unnamed images of at most 36 points that stand at one place of the rows are cut from a screenshot and compared. With two to five looks over three rows or more, each row says `picture 1`, `picture 2`, and one small picture shows what the numbers stand for. Two cuts are the same look when less than half of what is drawn in them differs, up to one pixel beside its place: the same arrow half a pixel lower measured 0.25, another arrow 1.1 and more.
+
+**Rows counted twice.** Where two screens of a list share only a row that an edge cuts, the way it went is told by that row's ref. What stays at its place while the list moves, such as a tab bar, is listed once.
+
+**Rejected.** Guessing what an icon means: the picture is sent and the agent reads it.
+
+## D1413. What agents wrote and a job did not take (2026-12-24)
+
+From the transcripts of ten jobs no one had seen, run twice (19 of 20 right).
+
+- `open Calendar` in the middle of a job: a control of that name on the screen, else the app. `open Settings` inside an app stays that app's own settings.
+- `Select in LK512`: the control of a name many rows have, in the row or card with that text. In an app it is the one that shares the smallest part of the screen with the text; on a web page, read as running text, the first one after it. The page is scrolled to the text.
+- `secret Password = …`: a password or a code, masked as `secret` on `type` is (D70). The refusal of a plain password names it. A job with such a line sends no picture.
+- A field with no name is found by the sentence before it (`Code` under `Enter the 6-digit code`).
+- `Time = 07:05` after the row `8:30 AM` was opened sets that row's time, and a time that is only a part of a row is tapped where it stands: the row itself opens the alarm, not the clock.
+- `read each *` opens folders too, reads what is in them and goes back.
+- The first `do` of a server lists the installed apps, 60 names at most, the person's own first. One run in three spent a call on that list.
+
+**A press that was lost.** On a web page with the keyboard up, a tap on a button only put the keyboard away: the page moved under the finger and the browser made no click (WebView 125, every time), and the reply said `tapped`. In a job the keyboard is put away before a web page's button is tapped. A second tap was rejected: a form could be sent twice.
+
+**An app opened by a link** is started with `FLAG_ACTIVITY_SINGLE_TOP`, so going back to a browser shows its page and not a blank one over it.
+
+## D1414. A job does not touch what it did not name (2026-12-24)
+
+Found by reading why ten jobs, right by then, still took 13 to 43 turns, and by running their steps again by hand on Android 14.
+
+**Wrong touches, closed.**
+
+- `Queue`, meant for a tab, tapped `Remove from queue` in a menu AntennaPod had left open. A label that begins with a word such as `Remove`, `Delete`, `Clear` or `Leave` is no match for a name that has none of them, in any tool.
+- A look for a name on a date dialog scrolled the year wheel 21 years back. A picker's wheels are not lists to look through.
+- `Time = 14:05` on a page with no time turned the switch `Use 24-hour time format`. A date or a time is not set on a control whose name is longer by three words or more and that shows none; the refusal says to name it by what it shows.
+- After `Add to queue`, a look for the next row opened the `Queue` tab, taken for the menu of an `Add …` button. Tabs, and acts that hand something on, are left out of that rule.
+- A search that found nothing left its words in the app's search field, which then went on filtering. They are erased.
+
+**Turns saved.**
+
+- An app opens where it was left. When the step is not on that page, the job goes back to the app's front, unless the page holds text that is not saved. A dialog the last tap opened is left when what comes next is on the page behind it.
+- `back` on a web page, when what comes next is on the page now and was there before the last tap, is not pressed: sections shown in place have no history, and `back` left the site.
+- A notification that comes down over the app is waited out, up to 9 s, before a tap or a `set` (every step: D1415).
+- Text for a terminal whose keyboard is hidden: its view is tapped, also where Android lists it as taking no tap, and the keyboard is waited for.
+- A field that still shows its hint after text was put in holds nothing, so the text is sent as keys.
+- A tap that opens a time or date picker, or shows the boxes of the week's days, and is the job's last say on it, names the line that sets it in one step (`10:05 AM = 14:05`).
+- When the connection drops in the middle of a job, the reply waits up to 10 s for the phone and adds its screen. Nothing is sent again.
+
+**What `do` adds after a reply reached no agent on protocol 2026-07-28.** The list of apps, the advice to send the rest in one call, and the wording of the secret refusal were added in the handler of the tool, which that protocol's calls go around. They are added where both meet.
+
+**`look around`** goes back for the parts of a row that ended early at a blank stretch, when another row went on beyond it.
+
+## D1415. In a list, a bare name means the row the job added (2026-12-24)
+
+Found by hand in Clock on Android 14, and read back from its database, because the replies said `ok`.
+
+**Problem.** A job of `Add alarm`, `Time = 15:10`, `Repeat`, `Monday` changed the days of another alarm that stood open in the list. The new row was below the screen, so the only `Repeat` in sight was the other's. `Expand alarm in 8:30 AM`, where 8:30 was open already and so had no such button, pressed the one of 9:00 and named it as 8:30's.
+
+**Decision.**
+
+- What a `do` sets after a tap that adds something says which row it added. A step that names a control with no row goes to that row: it is scrolled to, unfolded, and scrolled past the end of the screen when it is cut there. When the control is not in it, the step stops and names both rows. A name that says another row (`Repeat in 8:30 AM`), a form and a dialog are left as they were.
+- The tap checks it once more on the screen it is aimed at, since a list can come back between two reads.
+- `X in Y` takes no control that stands in another named row beside Y's. `Expand` on what is open, and `Collapse` on what is closed, is done already and says so.
+- A message Android draws over the bottom of a page (`Alarm set for 7 hours from now`) covered the button of the row under it, and the tap went to the message. A tap waits for it, up to 3.6 s.
+- A notification over the app is waited out before every later step of a job, `read` too, not only after a refused tap (amends D1414).
+- An element drawn anew between its name being found and its tap is looked up again; nothing had been sent.
+- `read each *` where nothing opens as a row reads the page, and `look around` names the parts that hold grey, which is what it did not see.
+
+- `look around` moves the page with a plain drag and asks for its two pictures 100 ms apart, not one after the other. It had used the press and hold that picks up a list row, 400 ms a move. One map of 48 pictures over a slow link: about 160 s before, 100 s after.
+
+**Tried and dropped.** The phone's agent asking for the target's place once more right before the touch, for lists that slide. Every miss it was written for had one of the causes above.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

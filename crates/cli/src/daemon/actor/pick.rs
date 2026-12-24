@@ -219,6 +219,22 @@ pub(super) fn open_picker(now: &Rendered, want: Want) -> Option<Ref> {
         .map(|e| e.r#ref)
 }
 
+/// The kind of picker that is open, and a value it takes.
+pub(super) fn open_kind(now: &Rendered) -> Option<(&'static str, &'static str)> {
+    let (time, date) = (
+        Want::Time { hour: 0, minute: 0 },
+        Want::Date {
+            year: 2027,
+            month: 1,
+            day: 1,
+        },
+    );
+    if open_picker(now, date).is_some() {
+        return Some(("Date", "2027-01-14"));
+    }
+    open_picker(now, time).map(|_| ("Time", "14:05"))
+}
+
 /// A date or a time as people write it: `2:00 PM`, `7 am`, `January 14, 2027`, `14 Jan 2027`.
 fn as_said(text: &str) -> Option<Want> {
     let text = text.trim().to_lowercase();

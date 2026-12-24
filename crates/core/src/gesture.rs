@@ -278,6 +278,11 @@ pub fn press_drag(from: Point, to: Point) -> Gesture {
     }
 }
 
+/// Moves what is under the finger from `from` to `to` and stops before it lifts, so that it does not glide on.
+pub fn pan(from: Point, to: Point) -> Gesture {
+    drag(from, to, STEPS, MOVE_MS, HOLD_MS)
+}
+
 /// Two fingers on a horizontal line through `center`. `out` spreads them from close together to `distance` (0 to 1)
 /// of the screen's shorter side apart, zooming in; otherwise they pinch from there to close together.
 pub fn pinch(center: Point, screen: Rect, out: bool, distance: f32) -> Gesture {

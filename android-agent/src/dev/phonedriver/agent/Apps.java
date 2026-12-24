@@ -73,6 +73,9 @@ final class Apps {
             // brings that task back with it on top: Settings' search (settings.intelligence) and Default apps
             // (permissioncontroller) stayed in front of every restart of Settings on API 37 (issue #51).
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        } else {
+            // A browser opened by a link is not the task a launcher starts, so a plain start put a blank page over it.
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         }
         start(intent, user);
     }

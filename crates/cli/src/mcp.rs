@@ -57,6 +57,8 @@ pub struct Mcp {
     last_shot: Arc<Mutex<Option<Shot>>>,
     /// The last picture sent with a reply, by its hash: the same one is not sent twice.
     pictured: Arc<Mutex<u64>>,
+    /// Whether a `do` has said which apps are installed.
+    apps_said: Arc<std::sync::atomic::AtomicBool>,
     /// Where `replay` reads a relative steps file and the only folder it saves one in; the working directory when
     /// it is not set.
     folder: Option<PathBuf>,
@@ -239,7 +241,8 @@ impl DoArgs {
             matches!(step.as_str().map(str::trim), Some("screenshot" | "picture"))
                 || step
                     .as_str()
-                    .is_some_and(|s| s.trim().to_lowercase().starts_with("read each "))
+                    .map(|s| s.trim().to_lowercase())
+                    .is_some_and(|s| s.split(' ').next() == Some("read") || s == "look around")
         };
         self.steps.iter().any(takes)
     }
@@ -1135,6 +1138,11 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     if tool == "picture" {
         return Ok(vec![json!({"kind": "picture"})]);
     }
+    if tool == "around" || tool == "on_part" || tool == "open" {
+        let mut step = rest.clone();
+        step["kind"] = json!(tool);
+        return Ok(vec![step]);
+    }
     if tool == "gesture" {
         return Ok(vec![json!({"kind": "gesture", "fingers": rest["fingers"]})]);
     }
@@ -1261,6 +1269,7 @@ impl Mcp {
             told: Told::default(),
             last_shot: Arc::default(),
             pictured: Arc::default(),
+            apps_said: Arc::default(),
             folder: None,
             files: None,
             exposed: Arc::default(),
@@ -1950,10 +1959,19 @@ impl Mcp {
         let secret = match &tool {
             Touch::Type(a) => a.secret == Some(true),
             Touch::Set(a) => a.fields.iter().any(|f| f.secret == Some(true)),
+            Touch::Do(a) => a.steps.iter().any(|step| match step.as_str() {
+                Some(line) => crate::job::secret(line).is_some(),
+                None => step.to_string().contains(r#""secret":true"#),
+            }),
             _ => false,
         };
         let pictures = matches!(&tool, Touch::Do(a) if a.pictures());
-        match self.touched(channel, key, tool).await {
+        let steps = match &tool {
+            Touch::Do(a) => Some(a.steps.len()),
+            _ => None,
+        };
+        let on = device.clone();
+        let outcome = match self.touched(channel, key, tool).await {
             done if secret => done,
             Outcome::Done(done) if pictures => {
                 let done = self.with_kept(done, device.clone()).await;
@@ -1961,7 +1979,109 @@ impl Mcp {
             }
             Outcome::Done(done) => Outcome::Done(self.with_picture(done, device).await),
             asked => asked,
+        };
+        match (outcome, steps) {
+            (Outcome::Done(done), Some(steps)) => {
+                Outcome::Done(self.after_a_job(done, steps, on).await)
+            }
+            (outcome, _) => outcome,
         }
+    }
+
+    /// The screen of a phone whose connection dropped in the middle of a job, once it is back.
+    async fn back_again(&self, device: Option<String>) -> Option<String> {
+        for _ in 0..BACK_LOOKS {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let look = Verb::Snapshot(SnapshotVerb {
+                diff: false,
+                interactive: false,
+                within: None,
+                max_lines: None,
+                pixels: false,
+                audit: false,
+                layout: false,
+                all: false,
+                source: false,
+                save_fixture: None,
+                fixture_dir: None,
+            });
+            let seen = self
+                .run_with(self.globals(device.clone()), look, None)
+                .await;
+            if seen.is_error != Some(true) {
+                let text = seen.content.iter().find_map(|c| c.as_text())?;
+                return Some(format!(
+                    "The phone is connected again. Its screen now:\n{}",
+                    text.text
+                ));
+            }
+        }
+        None
+    }
+
+    /// What a `do` says after its reply, on either protocol.
+    async fn after_a_job(
+        &self,
+        mut done: CallToolResult,
+        steps: usize,
+        device: Option<String>,
+    ) -> CallToolResult {
+        for said in &mut done.content {
+            if let Some(text) = said.as_text() {
+                let line = "Write that step as `secret Password = …`.";
+                *said = ContentBlock::text(text.text.replace("Use `secret: true`.", line));
+            }
+        }
+        let lost = done.is_error == Some(true)
+            && done.content.iter().filter_map(|c| c.as_text()).any(|t| {
+                ["disconnected", " dropped ", " was lost "]
+                    .iter()
+                    .any(|w| t.text.contains(w))
+            });
+        if lost && let Some(screen) = self.back_again(device.clone()).await {
+            done.content.push(ContentBlock::text(screen));
+        }
+        if steps < 2 && done.is_error != Some(true) {
+            done.content.push(ContentBlock::text(ONE_AT_A_TIME));
+        }
+        if !self
+            .apps_said
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+            && let Some(line) = self.installed(device).await
+        {
+            done.content.push(ContentBlock::text(line));
+        }
+        done
+    }
+
+    /// The apps a job can go on in, said once: agents asked for the list in a call of its own in 1 of 3 runs. The
+    /// person's own come first.
+    async fn installed(&self, device: Option<String>) -> Option<String> {
+        let globals = self.globals(device);
+        let listed = self
+            .with_client(async |client| {
+                let mut params = json!({});
+                if let Some(d) = &globals.device {
+                    params["device"] = json!(d);
+                }
+                crate::commands::put_display(&mut params, globals.display);
+                client.call("apps", params).await
+            })
+            .await
+            .ok()?;
+        let mut apps: Vec<phonedriver_core::device::App> = serde_json::from_value(listed).ok()?;
+        apps.sort_by_key(|a| (a.system, a.name.to_lowercase()));
+        let more = apps.len().saturating_sub(APPS_SAID);
+        let names: Vec<&str> = apps
+            .iter()
+            .take(APPS_SAID)
+            .map(|a| a.name.as_str())
+            .collect();
+        let rest = match more {
+            0 => String::new(),
+            n => format!(", and {n} more"),
+        };
+        (!names.is_empty()).then(|| format!("installed: {}{rest}", names.join(", ")))
     }
 
     /// The reply with the pictures the steps of a `do` took, each after what it was taken of.
@@ -2342,7 +2462,7 @@ fn hash_of(data: &str) -> u64 {
 }
 
 /// What goes before the first picture of a session.
-const DRAWN: &str = "The app lists little of what it draws, so here is the screen. Points on it are steps too, several in one `do`: `tap 120,340`, `hold 120,340`, `drag 120,340 to 120,500`, `draw 100,200 120,210 140,200 …` for one stroke through many points, `zoom in 120,340` for what is too small to read or shows only close up, `screenshot` between steps for a picture there too (photos paged through or a map crossed in one call, up to 12), `120,340 = text` to type over what a field drawn there holds.";
+const DRAWN: &str = "The app lists little of what it draws, so here is the screen. Points on it are steps too, several in one `do`: `tap 120,340`, `hold 120,340`, `drag 120,340 to 120,500`, `draw 100,200 120,210 140,200 …` for one stroke through many points, `zoom in 120,340` for what is too small to read or shows only close up, `look around` to have all of a map or plan larger than the screen as one picture and tap on that, `screenshot` between steps for a picture there too (up to 12), `120,340 = text` to type over what a field drawn there holds.";
 
 /// What `guarded_steps` runs: the rest of a batch, or an exposed run from a step.
 enum Steps<'a> {
@@ -3772,7 +3892,7 @@ impl Mcp {
 
     #[tool(
         name = "do",
-        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `type ls -la` types at the cursor (a terminal; then `enter`), `hold X`, `drag X to Y`, `move X before Y` (or after) reorders a list, `read each Order*` opens every such row or file in turn and reads it, a photo as a picture (`read each *`: every row of the list), `swipe left`, `open https://…`, `open quick settings`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. `read` gives the whole of a long page, `read Rent` every row of it with that word. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
+        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Buy in Blue mug` the button of that row or card, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `secret Password = …` a password or a code, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `type ls -la` types at the cursor (a terminal; then `enter`), `hold X`, `drag X to Y`, `move X before Y` (or after) reorders a list, `read each Order*` opens every such row or file in turn and reads it, a photo as a picture (`read each *`: every row of the list), `swipe left`, `open Calendar` goes on in another app in the same call, `open https://…`, `open quick settings`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. `read` gives the whole of a long page, `read Rent` every row of it with that word. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
         annotations(title = "Do a job")
     )]
     async fn do_job(
@@ -3780,15 +3900,9 @@ impl Mcp {
         peer: Peer<RoleServer>,
         Parameters(a): Parameters<DoArgs>,
     ) -> CallToolResult {
-        let looked = a.steps.len() < 2;
-        let mut done = self
-            .touch(Channel::Peer(&peer), String::new(), Touch::Do(a))
+        self.touch(Channel::Peer(&peer), String::new(), Touch::Do(a))
             .await
-            .complete();
-        if looked && done.is_error != Some(true) {
-            done.content.push(ContentBlock::text(ONE_AT_A_TIME));
-        }
-        done
+            .complete()
     }
 
     #[tool(
@@ -3925,6 +4039,10 @@ const LEAD: &str = "Operate an Android or iOS device.";
 /// `release`, which the server still takes.
 const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
 /// Said after a `do` of one step, which is how a model walks an app it does not know: a turn per screen.
+const APPS_SAID: usize = 60;
+/// Looks for a phone that dropped out, 2 s apart: the test phones, reached over the internet, were back by the agent's
+/// next call.
+const BACK_LOOKS: u32 = 5;
 const ONE_AT_A_TIME: &str = "If more is left, send all of it in one `do`, to the end: names are looked for on the pages to come, and a wrong guess only stops there.";
 const INSTRUCTIONS: &str = " Start with `do`: the app and every step of the job in one call, and again for what is left. Its reply is the proof: it says what each step changed. No need to list devices or apps first. The system's own switches: `do` in Settings. Notifications: `snapshot` with `notifications`. `more` runs the tools not listed here. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
 /// Sent only when `PHONEDRIVER_APP_SCOPE` is set: the refusal itself names the way out, and this says not to look for

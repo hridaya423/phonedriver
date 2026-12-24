@@ -220,6 +220,26 @@ fn bound_to(action: &Action, s: &Session) -> Option<Ref> {
 /// advertises a long press and the app's own log says whether its listener ran. Every other app keeps the touch path.
 const TRIAL_APP: &str = "dev.phonedriver.testbed";
 
+/// Android keeps a message at the bottom of a page (`Alarm set for 7 hours from now`) for up to 2.75 s, and Clock's
+/// lay over the button of the row beneath it, which got no tap.
+const MESSAGE_READS: u32 = 12;
+const MESSAGE_EVERY: Duration = Duration::from_millis(300);
+const MESSAGE_HIGH: f32 = 100.0;
+
+/// Whether a wide line of text that takes no touch is drawn over the place a tap on element `i` goes.
+fn under_a_message(now: &Rendered, i: usize, at: Point, screen: f32) -> bool {
+    let own = now.elements[i].bounds;
+    now.elements.iter().enumerate().any(|(j, e)| {
+        e.role == Role::Text
+            && !e.takes_touch()
+            && e.bounds.w * 2.0 > screen
+            && e.bounds.h < MESSAGE_HIGH
+            && e.bounds.contains_point(at)
+            && !own.contains(e.bounds)
+            && now.above(j, i) == Some(true)
+    })
+}
+
 impl Actor {
     /// The app and the node the platform is asked for, for the trial's semantic long press (decision D1328): the ref
     /// is named back to the read `ops::rendered` wrote — the tree the agent was shown, the screen the session holds
@@ -1321,6 +1341,14 @@ impl Actor {
                 if let Some(row) = bound {
                     let now = self.screen_for_guard(s).await?;
                     s.stands_up(row, &now)?;
+                }
+                if let (Target::Text { text, .. }, Some(e), Some(now)) = (&target, &found, &s.last)
+                    && let Some(i) = now.index_of(e.r#ref)
+                    && reach::another_row(now, i, text, &s.made).is_some()
+                {
+                    return Err(Error::Refused {
+                        detail: reach::ANOTHER_ROW.into(),
+                    });
                 }
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
@@ -3389,8 +3417,29 @@ impl Actor {
         hid_keyboard: bool,
     ) -> Result<Point, Error> {
         let zones = self.zones().await?;
-        let now = self.screen_for_guard(s).await?;
+        let mut now = self.screen_for_guard(s).await?;
         let device = self.device()?;
+        let mut at = at;
+        let mut waited = 0;
+        while waited < MESSAGE_READS
+            && now
+                .index_of(e.r#ref)
+                .is_some_and(|i| under_a_message(&now, i, at, self.screen_size().w))
+        {
+            waited += 1;
+            tokio::time::sleep(MESSAGE_EVERY).await;
+            now = self.fresh(s).await?;
+            if let Some(there) = now
+                .index_of(e.r#ref)
+                .map(|i| now.elements[i].bounds.center())
+            {
+                let was = e.bounds.center();
+                at = Point {
+                    x: at.x + there.x - was.x,
+                    y: at.y + there.y - was.y,
+                };
+            }
+        }
         let Some(i) = now.index_of(e.r#ref) else {
             return Ok(at);
         };

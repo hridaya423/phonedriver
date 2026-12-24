@@ -87,6 +87,7 @@ impl Actor {
         self.aim_afresh();
         self.hold_aim = true;
         let result = Box::pin(self.batch_steps(s, p)).await;
+        s.made.clear();
         self.hold_aim = false;
         result
     }
@@ -196,6 +197,7 @@ impl Actor {
         s.behind.clear();
         s.tapped.clear();
         s.taps.clear();
+        s.made.clear();
         let sets = |i: usize| p.steps.get(i).is_some_and(|step| step["kind"] == "set");
         let sent = self.inputs.load(Ordering::SeqCst);
         for (i, raw) in p.steps.iter().enumerate() {
@@ -259,6 +261,21 @@ impl Actor {
                 }),
                 None => Ok(()),
             });
+            // A first step can be for the notification itself, a later one was written before it came.
+            if p.reach
+                && ready.is_ok()
+                && (i > 0 || reads || matches!(step, Step::Each { .. }))
+                && self.banner_over()
+            {
+                self.banner_gone(s).await?;
+            }
+            let (ready, step) = match (ready, step) {
+                (Ok(()), Step::Open { what }) => match self.control_or_app(s, &what).await {
+                    Ok(action) => (Ok(()), Step::Act(action)),
+                    Err(e) => (Err(e), Step::Open { what }),
+                },
+                other => other,
+            };
             let result = match (ready, step) {
                 (Err(stopped), _) => Err(stopped),
                 (Ok(()), Step::Act(action)) => {
@@ -312,11 +329,33 @@ impl Actor {
                             });
                     let touches =
                         matches!(params.action, Action::Tap { .. } | Action::Press { .. });
+                    if p.reach {
+                        self.clear_of_the_keyboard(s, &params.action).await?;
+                    }
                     let along = match p.reach {
                         true => Box::pin(self.along_the_page(s, &params)).await?,
                         false => None,
                     };
+                    let stays = p.reach
+                        && matches!(&params.action, Action::Press { key } if key == "back")
+                        && coming.as_ref().is_some_and(|next| self.still_here(s, next));
+                    let along = match stays {
+                        true => {
+                            let mut here = self.look(s, None).await?;
+                            here.summary =
+                                "stayed: what comes next is on this page, as it was before".into();
+                            here.rows = Vec::new();
+                            Some(here)
+                        }
+                        false => along,
+                    };
+                    let mut params = params;
+                    let other_row = match p.reach {
+                        true => Box::pin(self.in_the_row_made(s, &mut params)).await.err(),
+                        false => None,
+                    };
                     let sooner = match p.reach {
+                        true if other_row.is_some() => other_row.map(Err),
                         true if along.is_some() => along.map(Ok),
                         true => Box::pin(self.reach_at_once(s, &params)).await?,
                         false => None,
@@ -326,6 +365,29 @@ impl Actor {
                         Some(done) => done,
                         None => self.act(s, params.clone()).await,
                     };
+                    if p.reach
+                        && matches!(params.action, Action::Tap { .. } | Action::Set { .. })
+                        && let Err(e) = &acted
+                        && self.under_a_banner(e)
+                    {
+                        self.banner_gone(s).await?;
+                        acted = self.act(s, params.clone()).await;
+                    }
+                    if matches!(&acted, Err(Error::Refused { detail }) if detail.contains(reach::ANOTHER_ROW))
+                    {
+                        acted = match Box::pin(self.in_the_row_made(s, &mut params)).await {
+                            Ok(()) => self.act(s, params.clone()).await,
+                            Err(e) => Err(e),
+                        };
+                    }
+                    // Found by its name and drawn anew before the touch, which was not sent.
+                    if p.reach
+                        && matches!(own, Some(Target::Text { .. }))
+                        && matches!(acted, Err(Error::StaleRef { .. }))
+                    {
+                        self.fresh(s).await?;
+                        acted = self.act(s, params.clone()).await;
+                    }
                     if let (
                         true,
                         Some(target),
@@ -408,6 +470,10 @@ impl Actor {
                     {
                         Box::pin(self.page_came(s, &params, url)).await?;
                     }
+                    if leaves && acted.is_ok() {
+                        self.aimed = None;
+                        self.aimed_panels = None;
+                    }
                     if p.reach
                         && leaves
                         && let Ok(r) = &mut acted
@@ -473,6 +539,26 @@ impl Actor {
                     {
                         r.summary.push_str(&format!(" → {did}"));
                     }
+                    if p.reach
+                        && !p.steps[i + 1..].iter().any(|raw| {
+                            matches!(Step::parse(raw), Ok(Step::Act(Action::Set { .. })))
+                        })
+                        && let Ok(r) = &mut acted
+                        && let (Some(before), Some(now)) = (&before, &s.last)
+                        && let Some(way) = reach::shortcut(
+                            before,
+                            now,
+                            match &params.action {
+                                Action::Tap {
+                                    target: Target::Text { text, .. },
+                                    ..
+                                } => text,
+                                _ => "",
+                            },
+                        )
+                    {
+                        r.summary.push_str(&format!(" · {way}"));
+                    }
                     // The step's own tap opened another app (a share, a settings page): the steps after it are for it.
                     if p.reach
                         && acted.is_ok()
@@ -483,6 +569,17 @@ impl Actor {
                     {
                         s.tapped.clone_from(text);
                         s.taps.push(text.clone());
+                        if reach::adds(text) {
+                            s.made.clear();
+                        }
+                    }
+                    if p.reach
+                        && acted.is_ok()
+                        && let Action::Set { fields, .. } = &params.action
+                        && s.taps.iter().any(|t| reach::adds(t))
+                    {
+                        let plain = fields.iter().filter(|f| !f.secret);
+                        s.made.extend(plain.map(|f| f.value.clone()));
                     }
                     if p.reach && acted.is_ok() && front(s) != was_on {
                         self.aimed = None;
@@ -536,6 +633,8 @@ impl Actor {
                     Ok(()),
                     step @ (Step::Select { .. }
                     | Step::Each { .. }
+                    | Step::Around
+                    | Step::OnPart { .. }
                     | Step::Move { .. }
                     | Step::Look { .. }),
                 ) => {
@@ -554,6 +653,10 @@ impl Actor {
                         expect: Vec::new(),
                     };
                     match step {
+                        Step::Around => Box::pin(self.look_around(s, &params, i + 1)).await,
+                        Step::OnPart { part, x, y } => {
+                            Box::pin(self.tap_on_part(s, &params, part, (x, y))).await
+                        }
                         Step::Each { matching } => {
                             Box::pin(self.read_each(s, &params, &matching)).await
                         }
@@ -592,7 +695,7 @@ impl Actor {
                     .await
                 }
                 (Ok(()), Step::Observed(_)) => Err(unreachable_state()),
-                (Ok(()), Step::LongPress(_)) => Err(unreachable_state()),
+                (Ok(()), Step::LongPress(_) | Step::Open { .. }) => Err(unreachable_state()),
             };
             asked.push((std::mem::take(&mut self.asked), step_began));
             match result {

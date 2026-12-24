@@ -939,6 +939,26 @@ impl Actor {
         } else {
             label
         };
+        // `Time = 14:05` where nothing is called Time went to Fossify Calendar's `Use 24-hour time format`, and turned it.
+        if let (Ok(want), Target::Text { text: asked, .. }) = (Want::parse(&f.value), &f.field)
+            && !element.role.is_text_entry()
+        {
+            let count = |t: &str| t.split_whitespace().count();
+            let said = [&element.label, &element.value];
+            let shows = said
+                .into_iter()
+                .flatten()
+                .flat_map(|t| t.split([',', '\n', '·']))
+                .any(|t| super::pick::is_such(want, t));
+            if !shows && count(element.label.as_deref().unwrap_or_default()) > count(asked) + 2 {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "no field here is called {}; name it by what it shows, as in `10:05 AM = 14:05`",
+                        quote(asked)
+                    ),
+                });
+            }
+        }
         let (field, acted, at, ended) = match self.way(s, &now, element, &f.value, &label)? {
             Way::Text(field) => {
                 let target = Target::Ref { r#ref: field.r#ref };
@@ -1063,7 +1083,7 @@ impl Actor {
             };
             return Ok((result, None, field.map(|e| e.r#ref), None));
         }
-        let typed = Box::pin(self.act_now(
+        let mut typed = Box::pin(self.act_now(
             s,
             sub(Action::Type {
                 text: f.value.clone(),
@@ -1075,6 +1095,33 @@ impl Actor {
             }),
         ))
         .await?;
+        // The body of a Notally note kept its hint after the text was put in: what shows its hint holds nothing, so
+        // the keys are sent to it.
+        if typed.verified == Some(false)
+            && !secure
+            && let Some(at) = s.last.as_ref().and_then(|now| {
+                let shows_hint = |e: &&Element| {
+                    e.role.is_text_entry()
+                        && e.state.contains(ElementState::FOCUSED)
+                        && e.hint.is_some()
+                        && e.value.as_deref().unwrap_or_default().is_empty()
+                };
+                now.elements.iter().find(shows_hint).map(|e| e.r#ref)
+            })
+        {
+            typed = Box::pin(self.act_now(
+                s,
+                sub(Action::Type {
+                    text: f.value.clone(),
+                    into: Some(Target::Ref { r#ref: at }),
+                    mode: Some(TypeMode::Keys),
+                    secret: false,
+                    submit: false,
+                    append: false,
+                }),
+            ))
+            .await?;
+        }
         if typed.verified == Some(false) {
             let (seen, hint) = typed
                 .unverified
@@ -1976,21 +2023,23 @@ impl Actor {
             };
             return Ok((result, None, Some(e.r#ref), None));
         }
-        let pick = |at: Ref| {
+        let at = value_inside(self.shown().as_ref(), e.bounds, want);
+        let pick = |at: Target| {
             sub(Action::Tap {
-                target: Target::Ref { r#ref: at },
+                target: at,
                 count: None,
                 long: None,
                 select: Some(f.value.clone()),
             })
         };
-        let mut picked = Box::pin(self.act_now(s, pick(e.r#ref))).await;
+        let mut picked =
+            Box::pin(self.act_now(s, pick(at.unwrap_or(Target::Ref { r#ref: e.r#ref })))).await;
         // A web page's date dialog was not read once in ten runs (WebView 125) and was a moment later.
         if picked.as_ref().is_err_and(super::pick::unread) {
             tokio::time::sleep(CLOSING_POLL).await;
             let now = self.set_read(s).await?;
             if let Some(open) = super::pick::open_picker(&now, want) {
-                picked = Box::pin(self.act_now(s, pick(open))).await;
+                picked = Box::pin(self.act_now(s, pick(Target::Ref { r#ref: open }))).await;
             }
         }
         let picked = picked?;
@@ -2017,4 +2066,21 @@ impl Actor {
         };
         Ok((result, Some(picked), Some(e.r#ref), Some(now)))
     }
+}
+
+/// The date or time that a row shows as a part of it: an alarm's row opens the alarm, and only the time in it opens the
+/// clock.
+fn value_inside(tree: Option<&RawTree>, row: Rect, want: Want) -> Option<Target> {
+    let mut values = tree?.nodes.iter().filter(|n| {
+        let mid = n.bounds.center();
+        let text = n.label.as_deref().or(n.value.as_deref());
+        row.contains_point(mid)
+            && n.bounds.w * n.bounds.h < row.w * row.h / 2.0
+            && text.is_some_and(|t| super::pick::is_such(want, t))
+    });
+    let mid = values.next().filter(|_| values.next().is_none())?;
+    let mid = mid.bounds.center();
+    Some(Target::Point {
+        point: crate::wire::PointJson { x: mid.x, y: mid.y },
+    })
 }

@@ -1314,6 +1314,18 @@ pub enum Step {
     },
     /// The screen's picture where the step stands, kept for the reply of the whole call.
     Picture,
+    /// A control of this name on the screen, else the app.
+    Open {
+        what: String,
+    },
+    /// A drawn page larger than the screen, as one picture.
+    Around,
+    /// A tap on a point of what the last `Around` showed, wherever the page stands now.
+    OnPart {
+        part: usize,
+        x: f32,
+        y: f32,
+    },
     /// Every row of a list that fits, opened, read and closed again.
     Each {
         matching: String,
@@ -1463,6 +1475,23 @@ impl Step {
         }
         if v["kind"] == "picture" {
             return Ok(Step::Picture);
+        }
+        if v["kind"] == "open" && v["what"].is_string() {
+            let what = v["what"].as_str().unwrap_or_default();
+            return Ok(Step::Open { what: what.into() });
+        }
+        if v["kind"] == "around" {
+            return Ok(Step::Around);
+        }
+        if v["kind"] == "on_part" {
+            return match (v["part"].as_u64(), v["x"].as_f64(), v["y"].as_f64()) {
+                (Some(part), Some(x), Some(y)) => Ok(Step::OnPart {
+                    part: part as usize,
+                    x: x as f32,
+                    y: y as f32,
+                }),
+                _ => Err("a tap on a part has `part`, `x` and `y`".into()),
+            };
         }
         if v["kind"] == "move" {
             let text = |v: &serde_json::Value| {

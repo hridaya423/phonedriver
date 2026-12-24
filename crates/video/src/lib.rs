@@ -4,10 +4,12 @@ pub mod codes;
 pub mod compose;
 pub mod frame_store;
 pub mod h264;
+pub mod icons;
 pub mod image;
 #[cfg(test)]
 mod ipad;
 pub mod marks;
+pub mod pan;
 pub mod receive;
 pub mod record;
 pub mod rtp;
