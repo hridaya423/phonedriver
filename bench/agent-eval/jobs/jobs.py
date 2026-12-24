@@ -5,7 +5,7 @@ Usage: jobs.py seed|check|clean <task>; jobs.py purge messages-pin-archive remov
 Env: SERIAL (adb serial), EMU_ADB (optional command that reaches the emulator console, for example `ssh win-ts /d/Android/Sdk/platform-tools/adb.exe`; the local adb client cannot reach a tunnelled emulator's console), ADB_SERVER_SOCKET (inherited), ANSWER_FILE and TRANSCRIPT_FILE (check only), JOBS_RUN_DIR (this run's own evidence directory, minted fresh for each reset and handed to the bench alone; without it a hand-run jobs.py shares one per serial) and JOBS_RUN_DIR_ID (that directory's device and inode as the minting shell made it, so a directory another run put at the same path is not read as this run's evidence nor cleaned out as if it were; a hand-run mints none and has this one thing to trust).
 A check reads device state (private app state as root, content providers, dumpsys, appops, MediaStore, the
 testbed event log) and, for the bug-report jobs, matches the agent's report against the planted-bug list in
-BUGS (a bug counts as found when one sentence, or one section that starts at a heading or a bold line, matches every regex of its list, case-insensitive; a report with one heading has no sections, only sentences). Exit 0 is a pass; each failure reason is printed on its own line and the exit code is 1; evidence the check cannot judge (a missing, damaged or stale pickup code) prints one `unresolved: ` line and exits 2, which fails the run without blaming the agent. The log-code seed records a digest of this run's `pickup_code` event in $JOBS_RUN_DIR (the seed makes the directory that its own reset minted, so it holds one run's record and nothing else; a hand-run jobs.py falls back to $TMPDIR/jobs-oracle-$SERIAL), and the check scores from that record, not from the app's files/relay_code. Neither the code nor the agent's contact number is printed, and the record never holds the code itself.
+BUGS (a bug counts as found when one sentence, or one section that starts at a heading or a bold line, or one from a heading to the next, matches every regex of its list, case-insensitive; a report with one heading has no sections, only sentences). Exit 0 is a pass; each failure reason is printed on its own line and the exit code is 1; evidence the check cannot judge (a missing, damaged or stale pickup code) prints one `unresolved: ` line and exits 2, which fails the run without blaming the agent. The log-code seed records a digest of this run's `pickup_code` event in $JOBS_RUN_DIR (the seed makes the directory that its own reset minted, so it holds one run's record and nothing else; a hand-run jobs.py falls back to $TMPDIR/jobs-oracle-$SERIAL), and the check scores from that record, not from the app's files/relay_code. Neither the code nor the agent's contact number is printed, and the record never holds the code itself.
 """
 
 import hashlib
@@ -56,7 +56,7 @@ BUGS = {
             r"create|button|submit|sign.?up|tap",
             r"nothing|no (response|effect|reaction|feedback|change)|ignor|unrespons|not (respond|register)|doesn.t (work|respond|register)|did ?n.t register|stayed|still (show|display)",
             r"\b(second|2nd|again|retry|resubmit|re-?tap|twice)\b",
-            r"\b(tick(ed|ing)?|check(ed|ing)?|fix(ed|ing)?|correct(ed|ing)?)\b",
+            r"\b(tick(ed|ing)?|check(ed|ing)?|fix(ed|ing)?|correct(ed|ing|ion)?)\b",
         ],
     },
     "qa-shop": {
@@ -164,15 +164,18 @@ def log_events():
 
 
 SECTION = re.compile(r"^\s*(?:#{1,4}\s|\*\*|\d+[.)]\s+\*\*|Bug\s*\d)", re.I | re.M)
+HEADING = re.compile(r"^#{1,4}\s", re.M)
 
 
 def chunks(report):
     sentences = [c for c in re.split(r"(?<=[.!?;])\s+|\n", report) if c.strip()]
-    starts = [m.start() for m in SECTION.finditer(report)]
     sections = []
-    if len(starts) > 1:
-        starts.append(len(report))
-        sections = [report[a:b] for a, b in zip(starts, starts[1:]) if report[a:b].strip()]
+    # `**Expected:**` on a line of its own starts a section, so a bug under a heading is also taken whole.
+    for mark in (SECTION, HEADING):
+        starts = [m.start() for m in mark.finditer(report)]
+        if len(starts) > 1:
+            starts.append(len(report))
+            sections += [report[a:b] for a, b in zip(starts, starts[1:]) if report[a:b].strip()]
     return sentences + sections
 
 
