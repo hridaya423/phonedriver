@@ -49,14 +49,28 @@ pub fn parse_preference_files(out: &str) -> BTreeMap<String, BTreeMap<String, St
     files
 }
 
-fn database_command(db: &str, tables: &[String]) -> String {
-    let mut args = vec![format!("sqlite3 -separator \"|\" {db}")];
-    args.extend(
-        table_statements(tables)
-            .iter()
-            .map(|statement| format!("\"{statement}\"")),
-    );
-    args.join(" ")
+fn database_commands(db: &str, tables: &[String], limit: usize) -> Result<Vec<String>> {
+    let prefix = format!("sqlite3 -separator \"|\" {db}");
+    let mut commands = Vec::new();
+    let mut command = prefix.clone();
+    for table in tables {
+        let mut group = String::new();
+        for statement in table_statements(std::slice::from_ref(table)) {
+            group.push_str(&format!(" \"{statement}\""));
+        }
+        if prefix.len() + group.len() > limit {
+            return Err(Error::Transport {
+                detail: "SQLite table query exceeds the adb request limit".into(),
+            });
+        }
+        if command.len() + group.len() > limit {
+            commands.push(command);
+            command = prefix.clone();
+        }
+        command.push_str(&group);
+    }
+    commands.push(command);
+    Ok(commands)
 }
 
 pub async fn read(adb: &Adb, serial: &str, package: &str) -> Result<Snapshot> {
@@ -98,8 +112,13 @@ pub async fn read(adb: &Adb, serial: &str, package: &str) -> Result<Snapshot> {
         if tables.is_empty() {
             continue;
         }
-        let out = run(database_command(&db, &tables)).await?;
-        snapshot.tables.extend(parse_tables(&db, &out));
+        // adb frames the entire shell service request with four hex digits.
+        let overhead = "shell,v2,raw:".len() + way.wrap(package, "").len();
+        let limit = (u16::MAX as usize).saturating_sub(overhead);
+        for command in database_commands(&db, &tables, limit)? {
+            let out = run(command).await?;
+            snapshot.tables.extend(parse_tables(&db, &out));
+        }
         snapshot
             .files
             .retain(|name, _| !(name == &db || name.starts_with(&format!("{db}-"))));

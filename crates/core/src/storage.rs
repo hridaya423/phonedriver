@@ -170,10 +170,11 @@ pub fn table_statements(tables: &[String]) -> Vec<String> {
             [
                 format!(".print T {t}"),
                 format!(
-                    "begin; select count(*) from {t}; select * from {t} limit \
-                     case when exists(select 1 from {t} limit 1 offset {SMALL_TABLE}) \
-                     then 0 else {SMALL_TABLE} end; commit"
+                    "begin; select count(*) from [{t}]; select * from [{t}] limit \
+                     case when exists(select 1 from [{t}] limit 1 offset {SMALL_TABLE}) \
+                     then 0 else {SMALL_TABLE} end"
                 ),
+                "commit".to_string(),
                 ".print END".to_string(),
             ]
         })
