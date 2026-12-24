@@ -1250,10 +1250,25 @@ async fn repeated_search_does_not_tap_the_focused_query() {
         let tree = json!({"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":nodes});
         RawTree::from_android_json(&tree.to_string(), Scale { density: 1.0 }).unwrap()
     }
-    for (query, first) in [
-        ("Tokyo", "Tokyo, Japan"),
-        ("tokyo", "Tokyo, Japan"),
-        ("Tokyo", "Tokyo"),
+    for (query, first, target, expected_y) in [
+        ("Tokyo", "Tokyo, Japan", json!({"text":"Tokyo"}), None),
+        ("tokyo", "Tokyo, Japan", json!({"text":"tokyo"}), None),
+        ("Tokyo", "Tokyo", json!({"text":"Tokyo"}), Some(80.0)),
+        ("Tokyo", "Tokyo, Japan", json!({"ref":"e2"}), Some(10.0)),
+        (
+            "Tokyo",
+            "Tokyo, Japan",
+            json!({"text":"Tokyo","role":"text_field"}),
+            Some(10.0),
+        ),
+        (
+            "Tokyo",
+            "Tokyo, Japan",
+            json!({"text":"Tokyo, Japan"}),
+            Some(80.0),
+        ),
+        ("ear", "Clear text", json!({"text":"ear"}), Some(10.0)),
+        ("text", "Clear text", json!({"text":"text"}), Some(10.0)),
     ] {
         let fake = Arc::new(FakeDevice::new(vec![screen("", first)]));
         fake.on_text(move |_| Some(vec![screen(query, first)]));
@@ -1267,7 +1282,7 @@ async fn repeated_search_does_not_tap_the_focused_query() {
         daemon.call("s", "snapshot", json!({})).await.unwrap();
         let steps = [
             pairs(&[("Search", query)]),
-            json!({"kind":"tap","target":{"text":query}}),
+            json!({"kind":"tap","target":target}),
         ];
         let reply = daemon
             .call("s", "batch", json!({"reach": true, "steps": steps}))
@@ -1285,9 +1300,9 @@ async fn repeated_search_does_not_tap_the_focused_query() {
                 _ => None,
             })
             .collect();
-        if first == "Tokyo" {
+        if let Some(y) = expected_y {
             assert!(reply["failed"].is_null());
-            assert!(matches!(taps.as_slice(), [p] if (80.0..130.0).contains(&p.y)));
+            assert!(matches!(taps.as_slice(), [p] if (y..y+50.0).contains(&p.y)));
             continue;
         }
         assert!(taps.is_empty());
