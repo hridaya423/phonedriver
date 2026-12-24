@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24. Wake request replies when the packet log changes
+
+`Requests::settled` subscribes before scanning and waits until the newest eligible running TCP connection reaches its own deadline or the log changes. The daemon still reads the whole window with `since`. An earlier snapshot can miss later packets that polling happened to include. They remain in the log.
+
+Linux Instabox, temporary `cargo run --locked -p phonedriver-core --example settle`, 1,200 ms lag. Median return time across 11 trials with a 2 ms timer fell from 51.375 to 3.089 ms for TLS and 51.350 to 3.090 ms for reset. A 51 ms timer took 102.525 then 52.242 ms (five trials). Empty stayed below 1 µs and silent took 1,201 ms. No live iOS measurement.
+
+Blaze was absent on the snapshot. `cargo test --locked -p phonedriver-core -p phonedriver-ios --lib` passed 40 core and 54 iOS tests. Temporary paused-clock example `checkwake` passed overlapping starts, forget, unknown end, a 5,000-update burst, late TLS and a silent deadline under unrelated updates.
