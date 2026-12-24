@@ -129,14 +129,8 @@ const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const PRUNE_EVERY: Duration = Duration::from_secs(6 * 3600);
 
-// A sweep can remove an empty device directory between mkdir and the first file open.
-static TMP: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
-
 fn prune(home: PathBuf) {
-    {
-        let _exclusive = TMP.blocking_write();
-        trace::clean_older_than(&home.join("tmp"), TMP_MAX_AGE);
-    }
+    trace::clean_older_than(&home.join("tmp"), TMP_MAX_AGE);
     trace::clean_older_than(&home.join("traces"), TRACE_MAX_AGE);
 }
 

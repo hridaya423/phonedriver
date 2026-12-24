@@ -313,9 +313,9 @@ impl Actor {
         let device = self.device()?;
         match p.action {
             RecordAction::Start => {
-                let _writing = crate::daemon::TMP.read().await;
                 let named = p.path.is_some();
                 let path = p.path.unwrap_or_else(|| self.tmp_file("mp4"));
+                let _opening = crate::daemon::trace::opening(&path);
                 if let Some(dir) = path.parent() {
                     if named {
                         std::fs::create_dir_all(dir)
@@ -1605,8 +1605,8 @@ impl Actor {
         let path = match keep {
             false => String::new(),
             true => {
-                let _writing = crate::daemon::TMP.read().await;
                 let path = self.tmp_file("png");
+                let _opening = crate::daemon::trace::opening(&path);
                 path.parent()
                     .map_or(Ok(()), crate::private::dir)
                     .and_then(|()| crate::private::write(&path, &image.bytes))
@@ -1739,8 +1739,8 @@ impl Actor {
             let path = match keep {
                 false => String::new(),
                 true => {
-                    let _writing = crate::daemon::TMP.read().await;
                     let path = self.tmp_file("png");
+                    let _opening = crate::daemon::trace::opening(&path);
                     path.parent()
                         .map_or(Ok(()), crate::private::dir)
                         .and_then(|()| crate::private::write(&path, &bytes))

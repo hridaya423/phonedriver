@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -419,20 +419,43 @@ fn redact(v: &mut Value) {
     }
 }
 
+// The recorder can spend seconds connecting between mkdir and opening its output.
+static OPENING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub(super) struct Opening(PathBuf);
+
+pub(super) fn opening(path: &Path) -> Opening {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    OPENING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.clone());
+    Opening(path)
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        let mut paths = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = paths.iter().position(|p| p == &self.0) {
+            paths.swap_remove(i);
+        }
+    }
+}
+
 /// Removes files older than `age` under `dir`, and the folders under it that this left empty or that were empty and
 /// older than `age`. A symbolic link to a folder is not followed: it may point outside phonedriver's home (a user
 /// keeping evidence), and only what is really under `dir` is ours to clean.
-pub fn clean_older_than(dir: &std::path::Path, age: Duration) {
-    sweep(dir, age);
+pub fn clean_older_than(dir: &Path, age: Duration) {
+    let root = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+    sweep(&root, age);
 }
 
-fn sweep(dir: &std::path::Path, age: Duration) -> bool {
+fn sweep(dir: &Path, age: Duration) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
-    let older = |entry: &std::fs::DirEntry| {
-        entry
-            .metadata()
+    let older = |metadata: std::io::Result<std::fs::Metadata>| {
+        metadata
             .and_then(|m| m.modified())
             .ok()
             .and_then(|m| m.elapsed().ok())
@@ -444,13 +467,18 @@ fn sweep(dir: &std::path::Path, age: Duration) -> bool {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        let emptied = kind.is_dir() && sweep(&path, age);
+        removed |= emptied;
+        if !emptied && !older(entry.metadata()) {
+            continue;
+        }
+        let paths = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+        if paths.iter().any(|p| p.starts_with(&path)) {
+            continue;
+        }
         if kind.is_dir() {
-            let emptied = sweep(&path, age);
-            if (emptied || older(&entry)) && std::fs::remove_dir(&path).is_ok() {
-                removed = true;
-            }
-            removed |= emptied;
-        } else if older(&entry) && std::fs::remove_file(path).is_ok() {
+            removed |= std::fs::remove_dir(&path).is_ok();
+        } else if older(path.symlink_metadata()) && std::fs::remove_file(path).is_ok() {
             removed = true;
         }
     }
