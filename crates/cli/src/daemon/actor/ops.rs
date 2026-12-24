@@ -1314,15 +1314,55 @@ impl Actor {
             inline_only: true,
             ..Default::default()
         };
-        let taken = self.screenshot(s, shot).await?.data_b64.unwrap_or_default();
+        let shot = self.screenshot(s, shot).await?;
+        let taken = shot.data_b64.unwrap_or_default();
         seen.summary = match self.pictures.iter().find(|(_, had)| *had == taken) {
-            Some((had, _)) => format!("the picture is as after step {had}"),
+            Some((had, _)) => format!("the picture is as after {had}"),
             None => {
-                self.pictures.push((step, taken));
+                self.pictures.push((format!("step {step}"), taken));
                 "took a picture, below".into()
             }
         };
+        for code in &shot.codes {
+            seen.summary.push_str(&format!(" · {code}"));
+        }
         Ok(seen)
+    }
+
+    /// The picture of a page a row of a list opened, where the page draws what it lists no words for: a photo, a scan,
+    /// a chart. What is drawn late is waited for. Gives what the row's line says of it.
+    pub(super) async fn picture_of(
+        &mut self,
+        s: &mut Session,
+        row: &str,
+        says: usize,
+    ) -> Result<Vec<String>, Error> {
+        for look in 1..=DRAWN_LATE {
+            let shot = ScreenshotParams {
+                inline_only: true,
+                drawn: look < DRAWN_LATE || says > 0,
+                ..Default::default()
+            };
+            let shot = self.screenshot(s, shot).await?;
+            let Some(taken) = shot.data_b64 else {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                continue;
+            };
+            let mut said = match self.pictures.iter().find(|(_, had)| *had == taken) {
+                Some((had, _)) => vec![format!("the picture is as after {had}")],
+                None if self.pictures.len() == PICTURES => {
+                    vec![format!("no picture: a call brings {PICTURES} at most")]
+                }
+                None => {
+                    self.pictures
+                        .push((phonedriver_core::render::quote(row), taken));
+                    vec!["picture below".into()]
+                }
+            };
+            said.extend(shot.codes);
+            return Ok(said);
+        }
+        Ok(Vec::new())
     }
 
     /// With `marks`, boxes every element that takes a tap, a long press or text, labelled with the ref a tap on it
@@ -1583,6 +1623,17 @@ impl Actor {
         let whole = origin.is_none() && strip_refs.is_none();
         let system_strip = Some(self.above_the_system_strip(image.height as usize) as u32)
             .filter(|&end| whole && end < image.height);
+        let codes = match inline && strip_refs.is_none() {
+            true => {
+                let png = image.bytes.clone();
+                tokio::task::spawn_blocking(move || phonedriver_video::codes::codes(&png))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default()
+            }
+            false => Vec::new(),
+        };
         Ok(ScreenshotResult {
             path,
             width: image.width,
@@ -1598,6 +1649,18 @@ impl Actor {
             unlabeled: strip_refs,
             unexplained: None,
             kept: Vec::new(),
+            codes: codes
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{} at {:.0},{:.0}: {}",
+                        c.kind,
+                        c.x,
+                        c.y,
+                        phonedriver_core::render::quote(&c.text)
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -1702,6 +1765,7 @@ impl Actor {
             origin: first.map(|p| p.origin),
             unlabeled: None,
             unexplained: Some(parts),
+            codes: Vec::new(),
         })
     }
 
@@ -1848,6 +1912,8 @@ async fn on_top(device: &dyn Device, app: &AppId) -> bool {
 
 /// How many pictures the steps of one call bring.
 const PICTURES: usize = 12;
+/// How often the page of a row is looked at for something drawn, 300 ms apart.
+const DRAWN_LATE: usize = 5;
 /// The side of the box around a point that was touched, in points.
 const TOUCHED: f32 = 16.0;
 /// The share of the screen that is drawn with no words for it before its picture is worth sending.
@@ -1883,6 +1949,7 @@ fn no_picture() -> ScreenshotResult {
         unlabeled: Some(Vec::new()),
         unexplained: None,
         kept: Vec::new(),
+        codes: Vec::new(),
     }
 }
 

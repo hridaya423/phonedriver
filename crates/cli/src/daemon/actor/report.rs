@@ -343,10 +343,15 @@ impl Actor {
             }
         }
         let empty_since = Instant::now();
-        while rendered.elements.is_empty() && empty_since.elapsed() < CONTENT_WAIT && open() {
+        let mut empty_for = CONTENT_WAIT;
+        while rendered.elements.is_empty() && empty_since.elapsed() < empty_for && open() {
             tokio::time::sleep(TREE_STEP).await;
             let tree = self.device()?.tree().await?;
+            empty_for = self.content_wait(&tree);
             rendered = self.build(s, &tree, None);
+            if rendered.elements.is_empty() {
+                self.listed_nothing(&tree, empty_since);
+            }
         }
         let arrived = s
             .last

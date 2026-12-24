@@ -9,6 +9,7 @@ license.workspace = true
 openh264 = "0.9.9"
 phonedriver-core = { version = "0.2.1", path = "../core" }
 png = "0.18.1"
+rxing = { version = "0.9.4", default-features = false, features = ["decoders", "encoding_rs", "qrcode", "oned", "datamatrix", "aztec", "pdf417", "multi_barcode_readers"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "rt", "time", "io-util", "macros"] }
 

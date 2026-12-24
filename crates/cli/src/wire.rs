@@ -600,9 +600,10 @@ pub struct ScreenshotResult {
     pub scale: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_b64: Option<String>,
-    /// The pictures the steps of the last call took: the step's place among those done, and the picture.
+    /// The pictures the steps of the last call took: what each was taken after (`step 3`, a row `read each` opened),
+    /// and the picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub kept: Vec<(usize, String)>,
+    pub kept: Vec<(String, String)>,
     /// How many elements were boxed, when the screenshot asked for marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<u32>,
@@ -630,6 +631,10 @@ pub struct ScreenshotResult {
     /// picture of `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unexplained: Option<Vec<Part>>,
+    /// The QR codes and barcodes in a picture sent with the reply, each as a line with its place and its text
+    /// (decision D1410).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codes: Vec<String>,
 }
 
 /// One part of the screen cut out of a screenshot. A pixel `px,py` of it is the screen point `origin.x + px`,

@@ -553,6 +553,22 @@ impl Actor {
         }
     }
 
+    /// How long a screen that lists nothing is waited for.
+    pub(super) fn content_wait(&self, tree: &RawTree) -> Duration {
+        match front_package(tree).is_some_and(|app| self.drawn_apps.contains(app)) {
+            true => DRAWN_WAIT,
+            false => CONTENT_WAIT,
+        }
+    }
+
+    pub(super) fn listed_nothing(&mut self, tree: &RawTree, since: Instant) {
+        if since.elapsed() >= CONTENT_WAIT
+            && let Some(app) = front_package(tree)
+        {
+            self.drawn_apps.insert(app.to_string());
+        }
+    }
+
     pub(super) async fn snapshot(
         &mut self,
         s: &mut Session,
@@ -583,16 +599,18 @@ impl Actor {
         // header with no lines. API 37 in three-button navigation reads so for about 350 ms after a navigation:
         // the agent's own retry of an empty tree does not run there, because the taskbar's nodes are in its read.
         let empty_since = Instant::now();
-        while !tree.screen_off && prune(&tree).is_empty() && empty_since.elapsed() < CONTENT_WAIT {
+        while !tree.screen_off
+            && prune(&tree).is_empty()
+            && empty_since.elapsed() < self.content_wait(&tree)
+        {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }
+        if !tree.screen_off && prune(&tree).is_empty() {
+            self.listed_nothing(&tree, empty_since);
+        }
         let lags = device.web_page_lags();
-        let app = tree
-            .windows
-            .iter()
-            .find(|w| w.kind == "application")
-            .and_then(|w| w.package.clone());
+        let app = front_package(&tree).map(String::from);
         let waited_here = app
             .as_ref()
             .is_some_and(|a| self.web_pages_waited.contains(a));
@@ -1078,6 +1096,11 @@ impl Fed<'_> {
     fn last_significant(&self) -> Option<Duration> {
         self.det.last_significant()
     }
+}
+
+fn front_package(tree: &RawTree) -> Option<&str> {
+    let app = tree.windows.iter().find(|w| w.kind == "application")?;
+    app.package.as_deref()
 }
 
 pub(super) fn keyboard_up(tree: &RawTree) -> bool {

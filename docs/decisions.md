@@ -13534,6 +13534,22 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 
 **Limits.** Shown on Android 14. A long page costs time: 60 screens of a diary took about 100 seconds. A row can be printed twice when a page moves by itself; none was lost in the pages checked by hand.
 
+## D1410. Codes and photos in a job (2026-12-24)
+
+**Found.** Two unseen jobs over pictures cost the most turns: parcel labels with QR codes (223 thousand tokens, read by pulling the codes off the phone and decoding them by hand) and receipts opened and looked at one at a time.
+
+**Codes.** A QR code, Data Matrix, Aztec, PDF417, Code 128, EAN or UPC in a picture sent to an agent is read by the daemon, and the reply gives its text and its place. Only formats with a check of their own are read, so a pattern on the page is not taken for a code. The reader is `rxing`, compiled in; nothing leaves the computer. About 4 ms a picture.
+
+**Photos.** `read each IMG*` opens every such file. A page that lists little is sent as a picture, named by its row, up to 12 a call. What is drawn late is waited for.
+
+**Which app opens it.** Android's `Open with Gallery` question, where one app is put forward, is answered with `Just once` inside a job, unless the next step answers it, and the reply says so. `Always` is never chosen.
+
+**Held rows.** With rows picked, a name that is not in sight is looked for in the bar's menu and no longer typed in the page's search, which let go of the rows and stopped the job. A search field that takes no text ends the search, not the job.
+
+**Apps that draw by themselves.** An app that listed nothing for two seconds is waited for 0.4 s from then on.
+
+**Limits.** Shown on Android 14. A code too small in the picture is not read; `zoom in` first.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

@@ -16145,6 +16145,12 @@ A plain `tap` on a name further up a page that was read to its end scrolls back 
 
 **Checks.** macOS: clippy clean, 61 and 298 passed, 0 failed. Linux: clippy clean, 515 of 515 passed. Guard break B7 failed the property test, as it should.
 
+**Codes and photos (D1410).** The two picture jobs that cost the most, run again: the parcel label went from 223 to 40 thousand tokens (two runs, both right) and the receipts to be renamed came through right in 47 thousand on the first finished run. These are seen jobs, no blind numbers. The code reader took about 4 ms a picture on 67 pictures from earlier runs, read all the codes in them and nothing where there was none.
+
+By hand on Android 14: three QR codes read out of one picture with their places; seven photos in Files read in one step, each opened past `Open with Gallery` and sent as a picture; two songs held and put in a playlist through the bar's menu in one call of 16 steps, which stopped before with "no field has input focus".
+
+**Checks.** macOS: clippy clean, 61 and 298 passed, 0 failed. Linux: clippy clean, 515 of 515 passed.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

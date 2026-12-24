@@ -367,6 +367,7 @@ pub fn spawn(
         dragged: false,
         bars_touched: false,
         web_pages_waited: HashSet::new(),
+        drawn_apps: HashSet::new(),
         moving_before: false,
         before: None,
         launched_on: None,
@@ -495,6 +496,9 @@ struct Actor {
     /// The apps in which a snapshot waited `WEB_PAGE_WAIT` for a web view's text that never came. A page that is one
     /// picture never gets text, so coming back to it would cost the wait each time: it costs it once per app (D283).
     web_pages_waited: HashSet<String>,
+    /// The apps whose screen listed nothing for all of `CONTENT_WAIT`: they draw it by themselves, and are given
+    /// `DRAWN_WAIT` from then on.
+    drawn_apps: HashSet<String>,
     /// When the screen last drew a large change while no call was running.
     moved_idle_at: Option<Duration>,
     /// Whether that came within a quiet window of this action's start (decision D260).
@@ -552,7 +556,7 @@ struct Actor {
     /// (decision D1307).
     aimed_panels: Option<Vec<i32>>,
     /// What the `Picture` steps of the last call took, until its reply asks for them.
-    pictures: Vec<(usize, String)>,
+    pictures: Vec<(String, String)>,
     /// The touches the call in hand has been cleared to send.
     aimed_sent: u32,
     /// A batch keeps one aim for all its steps, so a step cannot be aimed at an app another took the screen for (D357).

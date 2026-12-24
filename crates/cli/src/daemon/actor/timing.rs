@@ -107,6 +107,9 @@ pub(super) const LATE_PROMPT_WAIT: Duration = Duration::from_secs(1);
 /// How long a reply waits for a tree that lists elements. A read right after an app starts can list none (observed
 /// on the first launch after a daemon restart: a header and no lines), and the reply must carry the screen.
 pub(super) const CONTENT_WAIT: Duration = Duration::from_secs(2);
+/// The same in an app that listed nothing for all of it before. A read between two activities is empty for about
+/// 350 ms (API 37).
+pub(super) const DRAWN_WAIT: Duration = Duration::from_millis(400);
 /// How long the tree must hold still before a reply lists content that arrived late, and how long the reply waits for
 /// that: the app's first frames of a sheet can come, then none for longer than the settle's quiet while it builds the
 /// rest, and the title is in the tree before the button (D361).

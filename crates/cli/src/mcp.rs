@@ -237,6 +237,9 @@ impl DoArgs {
     fn pictures(&self) -> bool {
         let takes = |step: &serde_json::Value| {
             matches!(step.as_str().map(str::trim), Some("screenshot" | "picture"))
+                || step
+                    .as_str()
+                    .is_some_and(|s| s.trim().to_lowercase().starts_with("read each "))
         };
         self.steps.iter().any(takes)
     }
@@ -1961,7 +1964,7 @@ impl Mcp {
         }
     }
 
-    /// The reply with the pictures the steps of a `do` took, each after the number of its step.
+    /// The reply with the pictures the steps of a `do` took, each after what it was taken of.
     async fn with_kept(&self, mut done: CallToolResult, device: Option<String>) -> CallToolResult {
         let globals = self.globals(device);
         let kept = self
@@ -1974,13 +1977,13 @@ impl Mcp {
                 client.call("screenshot", params).await
             })
             .await;
-        let kept: Vec<(usize, String)> = kept
+        let kept: Vec<(String, String)> = kept
             .ok()
             .and_then(|mut r| serde_json::from_value(r["kept"].take()).ok())
             .unwrap_or_default();
-        for (step, data) in kept {
+        for (of, data) in kept {
             done.content
-                .push(ContentBlock::text(format!("after step {step}:")));
+                .push(ContentBlock::text(format!("after {of}:")));
             done.content.push(ContentBlock::image(data, "image/png"));
         }
         done
@@ -2024,10 +2027,12 @@ impl Mcp {
                 }
                 crate::commands::put_display(&mut params, globals.display);
                 let reply = client.call("screenshot", params).await?;
-                Ok(reply["data_b64"].as_str().map(String::from))
+                let codes: Vec<String> =
+                    serde_json::from_value(reply["codes"].clone()).unwrap_or_default();
+                Ok(reply["data_b64"].as_str().map(|d| (d.to_string(), codes)))
             })
             .await;
-        let Ok(Some(data)) = shot else {
+        let Ok(Some((data, codes))) = shot else {
             return done;
         };
         let hash = hash_of(&data);
@@ -2038,6 +2043,9 @@ impl Mcp {
             }
             if !missed.is_empty() {
                 done.content.push(ContentBlock::text(MISSED));
+            }
+            if !codes.is_empty() {
+                done.content.push(ContentBlock::text(codes.join("\n")));
             }
             done.content.push(ContentBlock::image(data, "image/png"));
         }
@@ -2259,8 +2267,10 @@ impl Mcp {
         let note = match self.shot(globals, false, None, false, false).await {
             Ok(ScreenshotResult {
                 data_b64: Some(data),
+                codes,
                 ..
             }) => {
+                let codes: String = codes.iter().map(|c| format!("\n{c}")).collect();
                 let above = self.told.trim(success_text(above.trim_end().to_string()));
                 let hash = hash_of(&data);
                 let had = std::mem::replace(&mut *self.pictured.lock().await, hash);
@@ -2268,7 +2278,7 @@ impl Mcp {
                     return text_result(format!("{above}\nthe picture is as it was"));
                 }
                 return CallToolResult::success(vec![
-                    ContentBlock::text(format!("{above}\n{UNLISTED}")),
+                    ContentBlock::text(format!("{above}{codes}\n{UNLISTED}")),
                     ContentBlock::image(data, "image/png"),
                 ]);
             }
@@ -3653,6 +3663,9 @@ impl Mcp {
                 if let Some(n) = shot.marks {
                     line.push_str(&format!(", {n} marked elements"));
                 }
+                for code in &shot.codes {
+                    line.push_str(&format!("\n{code}"));
+                }
                 line
             }),
         ])
@@ -3759,7 +3772,7 @@ impl Mcp {
 
     #[tool(
         name = "do",
-        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `type ls -la` types at the cursor (a terminal; then `enter`), `hold X`, `drag X to Y`, `move X before Y` (or after) reorders a list, `read each Order*` opens every such row in turn and reads it (`read each *`: every row of the list), `swipe left`, `open https://…`, `open quick settings`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. `read` gives the whole of a long page, `read Rent` every row of it with that word. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
+        description = "Do a whole job in one call, from words, before seeing any screen. `app` opens it; `steps` are plain lines run in order: `Add city` taps what is so named, `Search = Tokyo` types, `Snooze length = 15 minutes` sets a field, switch (on/off), slider (60%, max), list, date (2027-01-14), time (14:30) or days (Monday to Friday) and checks it, `Item += milk | eggs | tea` fills a row for each, `Call* = done` ticks every such row, `select *.pdf` selects them, `type ls -la` types at the cursor (a terminal; then `enter`), `hold X`, `drag X to Y`, `move X before Y` (or after) reorders a list, `read each Order*` opens every such row or file in turn and reads it, a photo as a picture (`read each *`: every row of the list), `swipe left`, `open https://…`, `open quick settings`, `back`, `enter`. Guess the names a form would use: near ones are found, menus, settings pages and scrolling are searched, welcome pages, popups and permission prompts are passed, and an `OK` is skipped if nothing asks: put one after a delete. In Settings name the settings alone, however deep. A wrong guess costs nothing: it stops there and shows the screen, and you send the rest. So write every step to the end, the saving too, and never send only the first ones to have a look; each reply says what every step changed and shows the last screen, so do not add steps or calls to look or to check again. `read` gives the whole of a long page, `read Rent` every row of it with that word. Example: {\"app\":\"Clock\",\"steps\":[\"Alarm\",\"Add alarm\",\"Time = 07:15\",\"OK\",\"Repeat = weekdays\",\"Label = Run\"]}",
         annotations(title = "Do a job")
     )]
     async fn do_job(

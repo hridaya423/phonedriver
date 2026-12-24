@@ -142,6 +142,8 @@ const TIME: Duration = Duration::from_secs(25);
 const EACH: usize = 60;
 const EACH_TIME: Duration = Duration::from_secs(240);
 const EACH_TEXT: usize = 700;
+/// A page that says no more than this may be a drawing.
+const FEW: usize = 12;
 /// How many screens of a list `select` goes down.
 const PAGES: usize = 12;
 /// How many lines from further down a page a `read` adds.
@@ -223,6 +225,17 @@ fn tip(now: &Rendered, ask: &[Category]) -> Option<(Element, String)> {
     let ok = &now.elements[at];
     let asks = said.is_empty() || said.iter().any(|t| t.trim_end().ends_with('?'));
     (!asks && guard::category(ok, ask).is_none()).then(|| (ok.clone(), said.join(" ")))
+}
+
+/// Android's question which app opens a file, with one app put forward: `Open with Gallery`, `Just once`.
+fn offered(now: &Rendered) -> Option<(Element, String)> {
+    let once = now.elements.iter().find(|e| {
+        e.id.as_deref()
+            .is_some_and(|id| id.ends_with("button_once"))
+            && e.state.contains(ElementState::ENABLED)
+    })?;
+    let mut said = now.elements.iter().filter(|e| !answers(e));
+    Some((once.clone(), said.find_map(|e| e.label.clone())?))
 }
 
 struct Hunt {
@@ -1213,7 +1226,9 @@ fn counted(now: &Rendered) -> bool {
             let mut said = label.split(' ');
             e.bounds.y < TITLES
                 && said.next().is_some_and(|n| n.parse::<u32>().is_ok())
-                && said.next().is_none_or(|w| w == "selected")
+                && said
+                    .next()
+                    .is_none_or(|w| matches!(w, "selected" | "/" | "of"))
         })
 }
 
@@ -1845,7 +1860,7 @@ impl Actor {
                 && words(&folded(e)).first().is_some_and(|w| w == "search")
         });
         let long = own || passed.len() >= LONG && !of_settings(&now);
-        if !field && long && !editing(&now) {
+        if !field && long && !editing(&now) && !counted(&now) {
             if let Some(row) = Box::pin(self.search(s, params, now.clone(), want)).await? {
                 self.passed.clear();
                 let mut found = params.clone();
@@ -2091,7 +2106,12 @@ impl Actor {
             && let Some((ok, said)) = only_informs(&now, &params.ask)
                 .filter(|_| dialogs)
                 .or_else(|| tip(&now, &params.ask))
+                .or_else(|| offered(&now))
         {
+            if offered(&now).is_some() {
+                self.aimed = None;
+                self.aimed_panels = None;
+            }
             let label = ok.label.clone().unwrap_or_default();
             let tap = Action::Tap {
                 target: Target::Ref { r#ref: ok.r#ref },
@@ -2936,7 +2956,10 @@ impl Actor {
             submit: false,
             append: false,
         };
-        let mut found = self.press_for(s, params, typing).await?;
+        let mut found = match self.press_for(s, params, typing).await {
+            Err(Error::Refused { .. }) => return Ok(None),
+            typed => typed?,
+        };
         let of = phonedriver_core::text::fold(asked.trim());
         let result = |now: &Rendered| {
             let rows = || {
@@ -3810,7 +3833,11 @@ impl Actor {
             let (at, name) = (*at, name.clone());
             last = next.map(|(_, _, at)| (at.x, at.y));
             self.press_for(s, params, tap(at)).await?;
-            let opened = self.at_rest(s).await?;
+            let mut opened = self.at_rest(s).await?;
+            if offered(&opened).is_some() {
+                self.acknowledge(s, params, None, false).await?;
+                opened = self.at_rest(s).await?;
+            }
             // The page is still there when most of what it said beside its rows is.
             let beside: HashSet<String> = list
                 .elements
@@ -3889,6 +3916,9 @@ impl Actor {
                             said.push(t);
                         }
                     }
+                }
+                if said.len() <= FEW {
+                    said.extend(self.picture_of(s, &name, said.len()).await?);
                 }
                 read.push((name.clone(), said));
                 for _ in 0..2 {
