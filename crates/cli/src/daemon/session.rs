@@ -1252,7 +1252,7 @@ fn find_text(
                 let hit = match pass {
                     Pass::Whole => l_norm == q,
                     Pass::Line => l_norm.split(" · ").any(|line| line == q),
-                    Pass::Words => matches_words(&l_norm, &q, extra_words),
+                    Pass::Words => holds_as_words(&l_norm, &q, extra_words) && !undoes(&l_norm, &q),
                 };
                 if hit && !labels.contains(&l) {
                     labels.push(l);
@@ -1353,11 +1353,10 @@ pub(crate) fn undoes(label: &str, query: &str) -> bool {
 
 pub(super) fn search_result(query: &str) -> impl Fn(&str) -> bool {
     let query = normalize(query);
-    move |label| matches_words(&normalize(label), &query, None)
-}
-
-fn matches_words(label: &str, query: &str, extra_words: Option<usize>) -> bool {
-    holds_as_words(label, query, extra_words) && !undoes(label, query)
+    move |label| {
+        let label = normalize(label);
+        holds_as_words(&label, &query, None) && !undoes(&label, &query)
+    }
 }
 
 fn holds_as_words(label: &str, query: &str, extra_words: Option<usize>) -> bool {
