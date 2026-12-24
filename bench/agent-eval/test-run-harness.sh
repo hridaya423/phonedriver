@@ -5,7 +5,7 @@
 # no timer startup, that a transcript which does not end in a successful result and a run whose timing was never
 # written are not successes, that a watchdog kill reaches the agent it timed even when it catches the signal and exits
 # 0 or ignores it, and what summarize.py and compare.py make of both clocks, of an incomplete run and of a missing one.
-# The `sleep 600` stand-in waits for two real seconds so the watchdog does not race the child, and a run records the child's own exit.
+# The `sleep 1800` stand-in waits for two real seconds so the watchdog does not race the child, and a run records the child's own exit.
 # Also checks which resets mint an evidence directory (log-code alone), that the agent under evaluation never inherits
 # it, and that cleanup deletes that run's record and leaves anything else in the directory standing — including every
 # file of a directory that was replaced by a link or by another 0700 directory the same account made, and that the
@@ -30,7 +30,7 @@ fi
 [ -n "${IGNORE_CHILD:-}" ] && { trap : TERM; for i in $(seq 200); do /bin/sleep 0.05; done; echo child-survived >>"$STUBLOG"; }
 [ -n "${FAIL_CHILD:-}" ] && exit 3
 exit 0'
-stub sleep 'echo "sleep $*" >>"$STUBLOG"; [ -n "${FAST_WATCHDOG:-}" ] && { /bin/sleep 1; exit 0; }; [ "${1:-}" = 600 ] && /bin/sleep 2'
+stub sleep 'echo "sleep $*" >>"$STUBLOG"; [ -n "${FAST_WATCHDOG:-}" ] && { /bin/sleep 1; exit 0; }; [ "${1:-}" = 1800 ] && /bin/sleep 2'
 stub lsof 'echo "lsof $*" >>"$STUBLOG"'
 stub pkill 'echo "host-pkill $*" >>"$STUBLOG"'
 stub adb 'echo "adb $*" >>"$STUBLOG"; case "$*" in *avd_name*) [ -n "${NO_AVD:-}" ] || echo Pixel_Stub_API_9;; esac'
