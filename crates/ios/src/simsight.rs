@@ -65,6 +65,7 @@ pub async fn storage(udid: &str, bundle: &str, data: PathBuf) -> Result<Snapshot
 
 async fn sqlite(db: &Path, statements: &[String]) -> Result<String, Error> {
     let out = tokio::process::Command::new("/usr/bin/sqlite3")
+        .kill_on_drop(true)
         .args(["-readonly", "-separator", "|"])
         .arg(db)
         .args(statements)
