@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### 10WH list movement
+
+`moved` sorts matching offsets and counts distinct before rows in a sliding window. Original pair order decides equal scores and distances. Temporary space grows with matching pairs.
+
+On wh-fixrows, ran `bash ~/honey/wh-evidence/rows/run.sh` via stdin with the 200-row case omitted, before and after. Seven-sample medians for 32, 64 and 128 visible rows sharing one label fell from 2.0773, 32.3373 and 493.3312 ms to 0.0144, 0.0611 and 0.2649 ms. At 128 unique labels, 3.3678 ms fell to 0.0209 ms. These measure one call without a device.
+
+`rustc -O --edition 2024 /tmp/d.rs -o /tmp/d && /tmp/d` reported 50003 bitwise matches against b099af112. Blaze was absent. `cargo fmt --check` passed. The reach filter selected zero tests, so ran `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` with the snapshot target directory. All 62 passed.

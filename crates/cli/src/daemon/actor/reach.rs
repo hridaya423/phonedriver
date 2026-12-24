@@ -350,27 +350,45 @@ pub(super) fn told(e: &Element) -> String {
 /// How far the rows of a list went between two reads of it: the way that brings most of them onto a row of the same
 /// words and, where rows alike leave a choice, the one nearest to how far they were meant to go.
 fn moved(before: &[(Ref, String, Rect)], after: &[(Ref, String, Rect)], meant: f32) -> Option<f32> {
-    let ways = before.iter().flat_map(|(_, name, at)| {
-        after
-            .iter()
-            .filter(move |(_, n, _)| n == name)
-            .map(move |(_, _, to)| to.y - at.y)
-    });
-    let agree = |by: f32| {
-        before
-            .iter()
-            .filter(|(_, name, at)| {
-                after
-                    .iter()
-                    .any(|(_, n, to)| n == name && (to.y - at.y - by).abs() < 2.0)
-            })
-            .count()
-    };
-    ways.max_by(|a, b| {
-        agree(*a)
-            .cmp(&agree(*b))
-            .then((b - meant).abs().total_cmp(&(a - meant).abs()))
-    })
+    let mut ways = Vec::new();
+    for (row, (_, name, at)) in before.iter().enumerate() {
+        for (_, n, to) in after {
+            if n == name {
+                ways.push((to.y - at.y, row, ways.len()));
+            }
+        }
+    }
+    let nearest = |a: f32, b: f32| (b - meant).abs().total_cmp(&(a - meant).abs());
+    if !ways.iter().any(|w| w.0.is_finite()) {
+        return ways.into_iter().map(|w| w.0).max_by(|a, b| nearest(*a, *b));
+    }
+    ways.retain(|w| w.0.is_finite());
+    ways.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut hits = vec![0usize; before.len()];
+    let (mut left, mut right, mut agree) = (0, 0, 0usize);
+    ways.iter()
+        .map(|&(by, _, order)| {
+            while right < ways.len() && ways[right].0 - by < 2.0 {
+                let row = ways[right].1;
+                agree += usize::from(hits[row] == 0);
+                hits[row] += 1;
+                right += 1;
+            }
+            while by - ways[left].0 >= 2.0 {
+                let row = ways[left].1;
+                hits[row] -= 1;
+                agree -= usize::from(hits[row] == 0);
+                left += 1;
+            }
+            (agree, by, order)
+        })
+        .max_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| nearest(a.1, b.1))
+                .then(a.2.cmp(&b.2))
+        })
+        .map(|(_, by, _)| by)
 }
 
 /// How far a page went between two reads of it, told by the edges of the rows that each read has once: a row whole in
