@@ -24,6 +24,10 @@ final class Video {
     private static final long DISPLAY_POLL_NS = 100_000_000L;
     private static final int FLAG_BARRIER = 4;
     private static final int OUTPUT_WAIT_US = 10_000;
+    // Each wait on the encoder is a round trip to the codec's threads, and 100 a second kept 4% of a core busy on a
+    // still screen (D1470). An output still ends the wait at once.
+    private static final int QUIET_OUTPUT_WAIT_US = 50_000;
+    private static final long QUIET_AFTER_US = 1_000_000L;
 
     private static final int BIT_RATE = 8_000_000;
     static final int FPS = 30;
@@ -455,7 +459,8 @@ final class Video {
                     writing.unlock();
                 }
             }
-            int id = codec.dequeueOutputBuffer(info, OUTPUT_WAIT_US);
+            boolean quiet = lane.barriers.isEmpty() && System.nanoTime() / 1000 - wroteAtUs > QUIET_AFTER_US;
+            int id = codec.dequeueOutputBuffer(info, quiet ? QUIET_OUTPUT_WAIT_US : OUTPUT_WAIT_US);
             if (capped && lane.fullSize != cappedFull || lane.askedFps != setFps) {
                 if (id >= 0) {
                     codec.releaseOutputBuffer(id, false);

@@ -13753,3 +13753,13 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1470. The agent waits 50 ms on a quiet encoder, not 10 ms (2026-12-24)
+
+**Problem.** The frame writer asked the encoder for output every 10 ms for as long as a daemon was attached. Each ask is a round trip to the codec's threads, and on a still screen, where nothing comes out, the agent used 2.0% of a core.
+
+**Choice.** Once nothing has been written for 1 s and no barrier is held, the wait is 50 ms. An output still ends the wait at once, so no frame is later for it. A keyframe request, a size change or a newer connection is seen up to 40 ms later than before.
+
+**Evidence.** Android 14 in a Linux container, software encoder, testbed on a still tab, release build, old and new in turn, 4 runs of 90 s each: the agent 1.6, 1.7, 2.3, 2.3% of a core before and 1.1, 1.1, 1.2, 1.1% after. `record start`, median of 8, 138 to 178 ms before and 146 to 185 ms after; `screenshot` 10 to 15 ms and 10 to 12 ms.
+
+**Rejected.** 100 ms: `record start` answered about 90 ms later (283, 136, 141 ms before; 249, 213, 239 ms after).
