@@ -13753,3 +13753,13 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1432. The Intel Mac release archive is cross-compiled on Apple Silicon (2026-12-24)
+
+**What.** `release.yml` runs the `macos-15-intel` entry of dist's matrix on `macos-15`; dist adds the Rust target and passes `--target`.
+
+**Measured** (2026-12-24): the build step took 980 s on `macos-15-intel` (v0.2.1) and `dist build` took 10 min 10 s of compile on `macos-15`; the binary is x86_64 and answered `--version` under Rosetta. Neither runner has `nasm`, so openh264 is built without assembly on both, as before.
+
+**Limit.** The archive is no longer run on Intel hardware while it is built (it never was tested there). `install-check` runs the published one on `macos-15-intel`.
+
+**Reopen if** a released Intel binary fails where the Apple Silicon one works.
