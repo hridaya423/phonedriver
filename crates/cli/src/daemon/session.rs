@@ -285,13 +285,16 @@ impl Session {
         self.whole = self.whole && whole;
     }
 
+    pub(super) fn covered_by(&self, now: &Rendered) -> Option<&Rendered> {
+        self.below
+            .as_ref()
+            .filter(|b| b.covering == refs_of(now))
+            .map(|b| &b.screen)
+    }
+
     fn reply_diff(&mut self, now: &Rendered, deep: bool) -> Option<DiffOrFull> {
         let prev = self.last.as_ref()?;
-        let below = self
-            .below
-            .as_ref()
-            .filter(|b| b.covering == refs_of(prev))
-            .map(|b| &b.screen);
+        let below = self.covered_by(prev);
         let had_below = below.is_some();
         // A turn or a fold. A diff names no size, and a screen that turned with its elements alike was told as
         // unchanged (decision D847).

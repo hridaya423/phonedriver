@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### API 26 spinner confirmation
+
+The menu row of ~/honey/wh-evidence/main4/phase26 had 1126.9, 1017.9 and 1039.8 ms in confirm for Pro, Free, Pro. The per-tap capture in probes showed what the summary omitted. After the 1741.767 ms Pro tap, @e19 Pro became the only child of @e13 Plan. The CheckedTextView still said off, so the driver suggested tapping again. The testbed logged Pro once.
+
+Pruning marks the only CheckedTextView child of a native Spinner. For a tap, the previous form must have a single menu whose selected row became the checked popup option. The same app and menu must return with the tapped ref and label as its selected child. Ambiguous taps keep the original confirmation behavior. For set, the original spinner must show the requested value after selection. Settle, fresh reads and timers are unchanged.
+
+On Linux instabox with the existing Android agent JAR, cargo test --locked -p phonedriver --test all a_spinner_confirms reproduced a false confirmation on the first implementation. Account inherited the tapped Pro ref from Plan. After the change cargo test --locked -p phonedriver --test all set:: passed all 10 tests, including the wrong owner and wrong value cases. Windows emulator timing and event validation remain with the parent agent.

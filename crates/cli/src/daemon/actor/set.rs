@@ -1843,7 +1843,11 @@ impl Actor {
         seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
-        let held = read_back_on(s, f, &e, seen)?;
+        let spinner = super::press::spinner_row(seen, &e);
+        let held = match spinner {
+            Some(row) => row.label.clone(),
+            None => read_back_on(s, f, &e, seen)?,
+        };
         let same = |shown: &str| {
             check::Reading {
                 name: String::new(),
@@ -2003,6 +2007,14 @@ impl Actor {
             }
             tokio::time::sleep(CLOSING_POLL).await;
             (held, now) = self.read_back(s, f, &e).await?;
+        }
+        if spinner.is_some() {
+            held = super::press::spinner_row(&now, &e).and_then(|row| row.label.clone());
+            if seen.header.app != now.header.app || !held.as_deref().is_some_and(same) {
+                return Err(Error::NotSet {
+                    detail: format!("could not confirm {} on {label}", quote(&f.value)),
+                });
+            }
         }
         // A web page that moved back when the keyboard went has the control as a new one.
         if now.index_of(e.r#ref).is_none() && !now.dialog_in_front() {

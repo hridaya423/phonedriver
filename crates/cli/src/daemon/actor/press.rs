@@ -10,12 +10,63 @@ pub(super) struct Press {
     flag: ElementState,
     want: bool,
     dialog_before: bool,
+    spinner: Option<(String, Element)>,
+}
+
+pub(super) fn spinner_row<'a>(screen: &'a Rendered, owner: &Element) -> Option<&'a Element> {
+    let field = &screen.elements[screen.index_of(owner.r#ref)?];
+    let [child] = field.children.as_slice() else {
+        return None;
+    };
+    let row = &screen.elements[*child];
+    (field.role == Role::Menu
+        && field.label == owner.label
+        && field.id == owner.id
+        && field.bounds == owner.bounds
+        && field.value.is_none()
+        && row.state.contains(ElementState::SPINNER_SELECTION)
+        && !row
+            .state
+            .intersects(ElementState::CUT | ElementState::PASSWORD)
+        && row.label.is_some()
+        && !screen.dialog_in_front())
+    .then_some(row)
+}
+
+fn spinner_owner(
+    session: &Session,
+    popup: &Rendered,
+    target: &Element,
+) -> Option<(String, Element)> {
+    let form = session.covered_by(popup)?;
+    if form.header.app != popup.header.app || target.state.contains(ElementState::SPINNER_SELECTION)
+    {
+        return None;
+    }
+    let siblings = popup.siblings_of(target.r#ref);
+    let mut checked = siblings
+        .iter()
+        .filter(|e| e.role == Role::Checkbox && e.state.contains(ElementState::CHECKED));
+    let old = checked.next()?;
+    if checked.next().is_some() {
+        return None;
+    }
+    let app = &form.header.app.as_ref()?.id;
+    let mut menus = form.elements.iter().filter(|e| e.role == Role::Menu);
+    let owner = menus.next()?;
+    if menus.next().is_some() {
+        return None;
+    }
+    let row = spinner_row(form, owner)?;
+    (row.r#ref == old.r#ref && row.label == old.label && popup.index_of(owner.r#ref).is_none())
+        .then(|| (app.clone(), owner.clone()))
 }
 
 impl Press {
     /// A tap on an unselected tab or segment of a group that shows one selected, on a switch or a checkbox
     /// (when it reports its state), or on an unchecked radio. A web view's controls are read from pixels elsewhere.
     pub(super) fn of(
+        session: &Session,
         before: Option<&Rendered>,
         target: Option<&Element>,
         count: u32,
@@ -56,6 +107,11 @@ impl Press {
             flag,
             want,
             dialog_before: has_dialog(before),
+            spinner: if e.role == Role::Checkbox && want {
+                spinner_owner(session, before, e)
+            } else {
+                None
+            },
         })
     }
 
@@ -67,6 +123,19 @@ impl Press {
             return None;
         }
         let e = &after.elements[after.index_of(self.r#ref)?];
+        if let Some((app, owner)) = &self.spinner
+            && after.header.app.as_ref().is_some_and(|a| &a.id == app)
+            && after
+                .elements
+                .iter()
+                .filter(|e| e.role == Role::Menu)
+                .count()
+                == 1
+            && e.label.as_deref() == Some(self.name.as_str())
+            && spinner_row(after, owner).is_some_and(|row| row.r#ref == self.r#ref)
+        {
+            return Some(true);
+        }
         Some(e.state.contains(self.flag) == self.want)
     }
 

@@ -313,6 +313,12 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
                 state_of(node.flags) | ElementState::DETERMINATE
             } else if role == Role::Slider && node.range.is_some_and(|r| r.cur < r.max) {
                 state_of(node.flags) | ElementState::BELOW_MAX
+            } else if node.class == "android.widget.CheckedTextView"
+                && let Some(p) = node.parent
+                && tree.nodes[p].class == "android.widget.Spinner"
+                && children[p].as_slice() == [i]
+            {
+                state_of(node.flags) | ElementState::SPINNER_SELECTION
             } else {
                 state_of(node.flags)
             },
