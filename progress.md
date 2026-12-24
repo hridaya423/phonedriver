@@ -16194,3 +16194,9 @@ Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred
 Unnamed logs skip the keyboard waits while keeping the fresh tree, slide checks, keyboard history and rendered app selection. Targeting still waits.
 
 On Linux, `cargo test --locked --offline -p phonedriver --test all -- set::keybench logs:: app_scope:: guard:: readiness:: settle:: --nocapture` passed 44 tests including temporary daemon probes in the exported checkout. With scripted Android trees and a focused field after dismissal, logs took 1,522 ms across 16 reads before and 0.265 ms in one read after. A delayed keyboard still blocked the tap after three reads. A 150 ms read returned the new app. Scope refusal, disconnection and missing package kept codes -32025, -32003 and -32011. No live device or iOS timing check.
+
+### Point taps after foreground logs
+
+At df6a4378f, a point tap reused the view from logs for up to a second. With no window event, Next became Pay €250.00 as the keyboard returned. Both successful and failed logs let the tap through at (180, 420). Foreground lookup now clears the guard view before returning its result.
+
+Linux `cargo test --locked --offline -p phonedriver --test all -- guard:: set::keybench logs:: app_scope:: readiness:: settle:: keyboard` passed 45 tests including temporary probes. Both Pay cases returned -32019 with zero gestures. Next received one gesture. Rerunning set::keybench with --nocapture measured 0.251 ms and one read after dismissal. The delayed keyboard still blocked a named tap after three reads. Scripted trees only.

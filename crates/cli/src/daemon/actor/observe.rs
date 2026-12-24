@@ -735,7 +735,13 @@ impl Actor {
         self.fresh_screen(s, true).await
     }
 
-    pub(super) async fn fresh_screen(
+    pub(super) async fn fresh_for_logs(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        let screen = self.fresh_screen(s, false).await;
+        self.guard_view = None;
+        screen
+    }
+
+    async fn fresh_screen(
         &mut self,
         s: &mut Session,
         wait_for_keyboard: bool,
