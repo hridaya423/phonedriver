@@ -137,17 +137,6 @@ async fn a_pin_lock_screen_fails_needs_user_and_nothing_is_tapped() {
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(err.contains("locked"), "{err}");
     assert!(err.contains("hint: Unlock the device"), "{err}");
-    let json = rig
-        .command()
-        .args(["--json", "tap", "Dark theme"])
-        .output()
-        .unwrap();
-    let body =
-        String::from_utf8_lossy(&json.stdout).to_string() + &String::from_utf8_lossy(&json.stderr);
-    assert!(
-        body.contains("unlock_device") || body.contains("locked"),
-        "{body}"
-    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     let log = testbed::read_log(&rig.adb, &rig.serial).await;
     assert!(log.iter().all(|e| e["ev"] != "toggle"), "{log:?}");

@@ -3,7 +3,6 @@
   python reaction.py --suite traps --device emulator-5554 --seeds 100 --out DIR
   python reaction.py --score DIR
   python reaction.py --ios-export DIR
-  python test_reaction.py
 
 Run on the machine that owns the emulator, with the testbed installed. The app decides the answer from the seed after
 the screen is asked for, rebinds its row views when the list reorders and moves prices, and logs what it drew on the

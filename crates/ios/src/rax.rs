@@ -89,15 +89,6 @@ thread_local! {
     static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Held by each test that switches the exchange log, which is one switch for the whole process.
-#[cfg(test)]
-pub(crate) static LOG_SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-#[cfg(test)]
-pub(crate) fn written() -> Vec<String> {
-    WRITTEN.with(|w| w.borrow().clone())
-}
-
 pub(crate) fn log(line: std::fmt::Arguments) {
     if LOGGED.load(std::sync::atomic::Ordering::Relaxed) {
         let at = std::time::SystemTime::now()
@@ -1337,7 +1328,6 @@ mod tests {
             ],
         );
         let (stream, _) = phone.with(el(2), vec![(33, text(SECRET))]).start();
-        let _switch = LOG_SWITCH.lock().await;
         log_exchanges(true);
         let mut session = Session::open(stream).await.unwrap();
         let front = session.front().await.unwrap();

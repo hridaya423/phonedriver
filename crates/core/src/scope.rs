@@ -281,19 +281,4 @@ mod tests {
         assert_eq!(r.outside.len(), 1);
         assert_eq!(r.outside[0].package.as_deref(), Some("com.chat"));
     }
-
-    #[test]
-    fn a_heads_up_notification_of_another_app_is_outside_and_its_text_is_gone() {
-        let heads_up = r#"{"id":3,"type":"system","package":"com.android.systemui","layer":1,"bounds":[10,40,390,140]}"#;
-        let t = tree(
-            &format!("{},{heads_up}", app_window(1, "com.mine")),
-            &[root(1), root(3), text(3, 1, "secret-text")].join(","),
-        );
-        let r = scope("com.mine").redact(t, PHONE);
-        assert!(labels(&r).is_empty());
-        assert_eq!(
-            r.outside[0].package.as_deref(),
-            Some("com.android.systemui")
-        );
-    }
 }

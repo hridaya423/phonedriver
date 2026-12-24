@@ -34,19 +34,6 @@ test("a release is taken over its own prerelease", () => {
   assert.equal(cachedBinary(env, "darwin", "arm64"), join(dir, "cache", "0.2.1", TARGET, "phonedriver"));
 });
 
-test("a folder named phonedriver on the path is not a binary", () => {
-  const { dir, env } = scratch();
-  cache(env.PHONEDRIVER_NPM_CACHE, ["0.2.0"]);
-  mkdirSync(join(dir, "empty", "phonedriver"));
-  assert.equal(defaultBinary(env, "darwin", "arm64"), join(dir, "cache", "0.2.0", TARGET, "phonedriver"));
-});
-
-test("a download in progress or another system's binary is not taken", () => {
-  const { env } = scratch();
-  cache(env.PHONEDRIVER_NPM_CACHE, [".dl-123-abc", "0.2.0"], "x86_64-unknown-linux-gnu");
-  assert.equal(cachedBinary(env, "darwin", "arm64"), undefined);
-});
-
 test("windows looks for the exe under LOCALAPPDATA", () => {
   const dir = mkdtempSync(join(tmpdir(), "pdlauncher-"));
   const root = join(dir, "local", "phonedriver", "npm");

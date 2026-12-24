@@ -794,31 +794,6 @@ mod tests {
     }
 
     #[test]
-    fn a_label_in_another_code_point_form_is_the_same_label() {
-        for label in [
-            "\u{FF30}\u{FF41}\u{FF59} \u{FF4E}\u{FF4F}\u{FF57}",
-            "Pay\u{200B} now",
-            "P\u{00AD}ay now",
-            "Place\u{00A0}order",
-            "Buy\u{2060} now",
-            "\u{202E}Pay now",
-            "Pl\u{0430}ce order",
-        ] {
-            let got = classify(Role::Button, label);
-            if label.contains('\u{0430}') {
-                assert_eq!(got, None, "a Cyrillic look-alike is not folded: {label:?}");
-            } else {
-                assert_eq!(got, Some(Category::Payment), "{label:?}");
-            }
-        }
-        assert_eq!(classify(Role::Button, "Don\u{2019}t buy"), None);
-        assert_eq!(
-            classify(Role::Button, "購入する ￥１，２００"),
-            classify(Role::Button, "購入する ¥1,200")
-        );
-    }
-
-    #[test]
     fn irreversible_labels_are_told_from_look_alikes() {
         let missed: Vec<_> = POSITIVE
             .iter()

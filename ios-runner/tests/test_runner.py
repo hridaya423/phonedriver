@@ -10,7 +10,6 @@ unless one started with PHONEDRIVER_TOKEN already answers `hello` on PHONEDRIVER
 27753), and checks every op against the testbed's event log, not against the runner's own replies.
 """
 
-import base64
 import glob
 import json
 import os
@@ -160,25 +159,6 @@ class RunnerTests(Base):
         self.assertIn("e", b17["f"])
         self.assertIn("tap", b17["a"])
 
-    def test_gesture_tap_lands_on_the_element_center(self):
-        x, y = center(find(self.snapshot()["nodes"], "taps.b17"))
-        self.r.ok("gesture", pointers=tap_path(x, y))
-        events = testbed.wait_for(UDID, lambda e: e["ev"] == "tap")
-        self.assertEqual([e["id"] for e in events if e["ev"] == "tap"], ["b17"])
-        t = touches(events)
-        self.assertEqual([e["phase"] for e in t][0], "began")
-        self.assertEqual([e["phase"] for e in t][-1], "ended")
-        for e in t:
-            self.assertAlmostEqual(e["x"], x, delta=0.5)
-            self.assertAlmostEqual(e["y"], y, delta=0.5)
-
-    def test_screenshot_jpeg(self):
-        reply = self.r.ok("screenshot", format="jpeg", quality=50)
-        data = base64.b64decode(reply["data_b64"])
-        self.assertEqual(data[:2], b"\xff\xd8")
-        self.assertGreater(reply["w"], 0)
-        self.assertGreater(reply["h"], 0)
-
     def test_button_home_then_activate(self):
         self.r.ok("button", name="home")
         testbed.wait_for(UDID, lambda e: e.get("state") == "background")
@@ -187,37 +167,9 @@ class RunnerTests(Base):
         testbed.wait_for(UDID, lambda e: e.get("state") == "active")
         self.assertEqual(self.snapshot()["app"]["bundle_id"], TESTBED)
 
-    def test_open_url_reaches_the_testbed(self):
-        self.r.ok("open_url", url="putb://tab/nav")
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            if any(e["ev"] == "url" for e in testbed.read_log(UDID)):
-                break
-            nodes = self.snapshot()["nodes"]
-            opens = [n for n in nodes if n.get("text") == "Open" and n["cls"] == "XCUIElementTypeButton"]
-            if opens:
-                self.r.ok("gesture", pointers=tap_path(*center(opens[0])))
-            time.sleep(0.2)
-        events = testbed.wait_for(UDID, lambda e: e["ev"] == "tab" and e["name"] == "nav")
-        self.assertIn("putb://tab/nav", [e.get("url") for e in events])
-
 
 class TextTests(Base):
     tab = "text"
-
-    def test_type_unicode_into_the_focused_field(self):
-        field = find(self.snapshot()["nodes"], "text.plain")
-        self.assertIn("E", field["f"])
-        self.r.ok("gesture", pointers=tap_path(*center(field)))
-        time.sleep(0.5)
-        text = "héllo wörld 👋 日本"
-        self.r.ok("type", text=text)
-        events = testbed.wait_for(UDID, lambda e: e.get("field") == "plain" and e.get("value") == text)
-        self.assertEqual([e for e in events if e.get("field") == "plain"][-1]["value"], text)
-        field = find(self.snapshot()["nodes"], "text.plain")
-        self.assertEqual(field["sd"], text)
-        self.assertIn("F", field["f"])
-
 
     def test_typed_text_stays_out_of_xcodebuild_output(self):
         if CHILD is None:

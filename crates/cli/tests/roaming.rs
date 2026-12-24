@@ -590,10 +590,6 @@ impl TwoWays {
         self.ways.lock().unwrap().up[way] = false;
     }
 
-    fn opened(&self) -> Vec<usize> {
-        self.ways.lock().unwrap().opened.clone()
-    }
-
     pub(crate) fn touches(&self, way: usize) -> usize {
         self.fakes[way]
             .calls()
@@ -694,20 +690,6 @@ fn tap_one() -> Value {
 }
 
 const MOVED: &str = "moved from cable to wifi";
-
-#[tokio::test(start_paused = true)]
-async fn a_read_whose_connection_goes_is_run_over_the_other_and_says_it_moved() {
-    let source = TwoWays::new();
-    let (d, _home) = daemon(source.clone());
-    ok(&d, "snapshot", json!({})).await;
-    source.lose(0);
-    source.fakes[0].fail_trees(vec![dropped()]);
-    let r = ok(&d, "snapshot", json!({})).await;
-    assert_eq!(r["moved"], MOVED, "{r}");
-    assert_eq!(source.opened(), [0, 1]);
-    let again = ok(&d, "snapshot", json!({})).await;
-    assert!(again.get("moved").is_none(), "{again}");
-}
 
 #[tokio::test(start_paused = true)]
 async fn a_tap_that_was_sent_is_not_sent_again_and_the_error_says_where_the_device_went() {

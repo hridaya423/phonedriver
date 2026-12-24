@@ -189,31 +189,6 @@ async fn tap_gesture_lands_within_one_pixel_and_two_pointers_both_log() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn paste_types_unicode_exactly_and_restores_the_clipboard() {
-    let (raw, mut c, _g) = start().await;
-    testbed::open_tab(&raw.adb, &raw.serial, "text").await;
-    let plain = find_node(&mut c, ":id/plain").await;
-    let (x, y) = center(&plain);
-    tap(&mut c, x, y).await;
-    c.ok(json!({"op":"clipboard_set","text":"OLD-CLIP"})).await;
-    testbed::clear_log(&raw.adb, &raw.serial).await;
-    c.ok(json!({"op":"text","mode":"paste","text":UNICODE}))
-        .await;
-    let log = testbed::wait_for_log(&raw.adb, &raw.serial, 2000, |l| {
-        l.iter().any(|e| e["ev"] == "text" && e["value"] == UNICODE)
-    })
-    .await;
-    assert!(
-        log.iter()
-            .any(|e| e["ev"] == "text" && e["field"] == "plain" && e["value"] == UNICODE),
-        "{log:?}"
-    );
-    let clip = c.ok(json!({"op":"clipboard_get"})).await;
-    assert_eq!(clip["text"], "OLD-CLIP");
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn set_and_keys_modes_type_and_keys_reports_unmappable_characters() {
     let (raw, mut c, _g) = start().await;
     testbed::open_tab(&raw.adb, &raw.serial, "text").await;

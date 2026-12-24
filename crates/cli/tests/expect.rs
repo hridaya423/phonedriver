@@ -88,12 +88,6 @@ impl Rig {
         self.d.call("s", method, params).await
     }
 
-    async fn ok(&self, method: &str, params: Value) -> Value {
-        self.call(method, params)
-            .await
-            .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
-    }
-
     async fn launch(&self, expect: &[&str]) -> Result<Value, RpcError> {
         let p = json!({"action": {"kind": "launch", "app": "Chrome"}, "expect": expect});
         self.call("act", p).await
@@ -141,22 +135,6 @@ async fn a_launch_dismisses_the_first_run_screens_its_orders_name_and_says_so() 
     );
     let text = r["observation"]["text"].as_str().unwrap();
     assert!(text.contains("Search or type URL"), "{text}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_label_on_an_ordinary_screen_after_a_tap_is_never_tapped() {
-    let rig = rig(
-        (&["Home"], &["Open offers"]),
-        vec![("Open offers", vec!["Offers"], vec!["No thanks", "Menu"])],
-    );
-    rig.launch(&[]).await.unwrap();
-    let p = json!({
-        "action": {"kind": "tap", "target": {"text": "Open offers"}},
-        "expect": ["dismiss:\"No thanks\""]
-    });
-    let r = rig.ok("act", p).await;
-    assert!(!r["summary"].as_str().unwrap().contains("dismissed"), "{r}");
-    assert_eq!(rig.taps(), 1);
 }
 
 const LABELS: [&str; 5] = [

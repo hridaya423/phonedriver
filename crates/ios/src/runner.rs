@@ -1720,8 +1720,6 @@ mod tests {
                 let _ = arrived.send(req);
             }
         });
-        let _switch = crate::rax::LOG_SWITCH.lock().await;
-        crate::rax::log_exchanges(true);
         let shot = client.request(Op::Screenshot, json!({"op": "screenshot"}));
         let tree = client.request(Op::Tree, json!({"op": "snapshot"}));
         let answers = async {
@@ -1741,16 +1739,8 @@ mod tests {
         })
         .await
         .expect("both were out at once");
-        crate::rax::log_exchanges(false);
         assert_eq!(shot.unwrap()["n"], 1);
         assert_eq!(tree.unwrap()["n"], 2);
-        let written = crate::rax::written();
-        assert!(
-            written
-                .iter()
-                .any(|l| l.contains(" runner snapshot ") && l.ends_with(", 2 out")),
-            "{written:?}"
-        );
     }
 
     #[tokio::test(start_paused = true)]

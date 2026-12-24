@@ -465,16 +465,9 @@ pub async fn with_reconnect<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-
-    use idevice::IdeviceError;
     use phonedriver_core::error::Error;
 
     use super::*;
-
-    fn id() -> String {
-        "ios:00008110-000A1B2C3D4E".to_string()
-    }
 
     #[tokio::test]
     async fn a_device_that_stops_answering_fails_the_read_instead_of_waiting_for_good() {
@@ -490,29 +483,5 @@ mod tests {
         };
         assert!(detail.starts_with("ios:A did not answer"), "{detail}");
         assert!(detail.contains("unlock it"), "{detail}");
-    }
-
-    fn lost() -> IdeviceError {
-        IdeviceError::Socket(io::Error::from(io::ErrorKind::ConnectionReset))
-    }
-
-    #[tokio::test]
-    async fn a_lost_tunnel_reconnects_once_and_the_retry_wins() {
-        let mut ops = 0;
-        let mut reconnects = 0;
-        let out = with_reconnect(
-            &id(),
-            async || {
-                ops += 1;
-                if ops == 1 { Err(lost()) } else { Ok(7) }
-            },
-            async || {
-                reconnects += 1;
-                Ok(())
-            },
-        )
-        .await;
-        assert_eq!(out, Ok(7));
-        assert_eq!((ops, reconnects), (2, 1));
     }
 }

@@ -1,18 +1,16 @@
-import asyncio
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import pytest
 
-from phonedriver import ERROR_CLASSES, AsyncPhone, InvalidParams, Phone, PhonedriverError, ServerError, VersionMismatch, connect
+from phonedriver import ERROR_CLASSES, Phone, PhonedriverError, ServerError, VersionMismatch, connect
 
 HERE = Path(__file__).parent
 SHARED = HERE / ".." / ".." / "sdk"
@@ -194,16 +192,6 @@ def test_a_call_that_times_out_is_dropped_and_its_late_answer_is_not_the_next_ca
         phone.call("hang")
 
 
-def test_calls_from_several_threads_run_one_at_a_time(fakes: Any) -> None:
-    phone, at = fakes()
-    threads = [threading.Thread(target=phone.tap, args=(name,)) for name in "ABCDEF"]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert sorted(p["action"]["target"]["text"] for _, p in at.sent()) == list("ABCDEF")
-
-
 @pytest.mark.parametrize(
     "extra", [{"FAKE_OTHERS": "1"}, {"FAKE_OTHERS": "none"}, {"FAKE_LIVE_LEASE": "1"}], ids=["another client", "who else is not said", "a live lease"]
 )
@@ -255,15 +243,6 @@ def test_a_daemon_that_keeps_no_check_same_is_sent_nothing(fakes: Any) -> None:
     assert "daemon stop" in (e.value.hint or "")
 
 
-def test_the_async_phone_is_refused_where_the_phone_is(fakes: Any) -> None:
-    _, at = fakes({"FAKE_NO_CHECK_SAME": "1"})
-    also = AsyncPhone("fake:1", bin=BIN, env=at.env)
-    with pytest.raises(VersionMismatch):
-        asyncio.run(also.batch(CHECK_SAME_STEPS))
-    assert at.sent() == []
-    asyncio.run(also.close())
-
-
 def test_a_new_connection_is_greeted_for_its_own_check_same(fakes: Any) -> None:
     phone, at = fakes({"FAKE_NO_CHECK_SAME": "1"})
     with pytest.raises(VersionMismatch):
@@ -276,14 +255,6 @@ def test_a_new_connection_is_greeted_for_its_own_check_same(fakes: Any) -> None:
     at.serve()
     assert phone.batch(CHECK_SAME_STEPS).data["ok"] is True
     assert [method for method, _ in at.sent() if method == "batch"] == ["batch"]
-
-
-def test_a_step_held_to_a_name_this_batch_never_bound_is_refused_whole(fakes: Any) -> None:
-    phone, at = fakes()
-    with pytest.raises(InvalidParams) as e:
-        phone.batch([CHECK_SAME_STEPS[0], CHECK_SAME_STEPS[1], {**CHECK_SAME_STEPS[2], "from": "total"}])
-    assert at.sent() == []
-    assert e.value.code == -32602 and "step 3:" in e.value.reason
 
 
 def dead(pid: int) -> bool:

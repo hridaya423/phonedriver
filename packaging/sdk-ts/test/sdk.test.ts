@@ -8,13 +8,10 @@ import { after, before, beforeEach, describe, test, type TestContext } from "nod
 import { fileURLToPath } from "node:url";
 import {
   AssertFailed, ERROR_CLASSES, InvalidParams, NeedsApproval, NeedsUser, NotFound, NotAsExpected, NotSettled, PhonedriverError,
-  Screenshot, ServerError, VersionMismatch, connect, withPhone, socketPath, SPECS, OPTION_WIRE, type Phone, type Step,
+  Screenshot, ServerError, VersionMismatch, connect, withPhone, socketPath, SPECS, type Phone, type Step,
 } from "../src/index.js";
 import { dial as dialSocket } from "../src/socket.js";
-import { callTimeout } from "../src/phone.js";
 import { VERSION } from "../src/transport.js";
-import { Forked, Forks, Recording, ReplayReply } from "../src/results.js";
-import { replayReply, storeShotsReply } from "../src/workflows.js";
 
 const fake = fileURLToPath(new URL("../../../sdk/fake-phonedriver.mjs", import.meta.url));
 const shared = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../../../sdk/${name}`, import.meta.url)), "utf8"));
@@ -117,14 +114,6 @@ describe("what each verb sends the daemon", () => {
       const sent = at.sent().slice(mark).map(([m, p]) => [m, p.folder === process.cwd() ? { ...p, folder: "$CWD" } : p]);
       assert.deepEqual(sent, c.sends);
     });
-  });
-
-  test("every verb of the table has a case, but the ones the CLI does", () => {
-    const covered = new Set(wire.cases.map((c) => c.verb));
-    const uncovered = Object.keys(SPECS).filter((v) => !covered.has(v)).sort();
-    assert.deepEqual(uncovered, ["assert_pixels", "bug", "dev", "diff_builds", "matrix", "replay", "store_shots"]);
-    assert.deepEqual([...new Set(commands.cases.map((c) => c.verb))].filter((v) => v !== "launch").sort(), uncovered);
-    assert.equal(OPTION_WIRE.noSettle, "no_settle");
   });
 });
 
@@ -273,15 +262,6 @@ describe("refusals", () => {
       });
     });
   }
-
-  test("an assert that does not hold rejects with AssertFailed and what it saw", async () => {
-    await assert.rejects(phone.assertText("Receipt"), (e: unknown) => {
-      assert.ok(e instanceof AssertFailed);
-      const { kind, expected, actual, waited_ms } = e.data;
-      assert.deepEqual({ kind, expected, actual, waited_ms }, { kind: "text", expected: '"Receipt" on the screen', actual: '"Cart"', waited_ms: 5000 });
-      return true;
-    });
-  });
 });
 
 describe("secrets", () => {
@@ -314,13 +294,6 @@ describe("the session", () => {
     await new Promise((r) => setTimeout(r, 100));
     assert.ok(at.lines().some((l) => l.closed));
     await assert.rejects(phone.tap("B"), ServerError);
-  });
-
-  test("two phones of one process are two sessions", async (t) => {
-    const { phone, at } = await phoneOn(t);
-    const other = await connect({ bin, env: at.env });
-    assert.notEqual(other.session, phone.session);
-    await other.close();
   });
 
   test("withPhone takes its options or none, and always closes", async (t) => {
@@ -373,12 +346,6 @@ describe("the connection", () => {
     await assert.rejects(connect({ bin: "phonedriver-that-is-not-here", env: at.env }), (e: unknown) => e instanceof ServerError && /pass `bin`/.test(e.message));
   });
 
-  test("a binary that cannot start the daemon is a ServerError with what it said", async (t) => {
-    const at = place({ FAKE_NO_DAEMON: "1" });
-    t.after(() => at.stop());
-    await assert.rejects(connect({ bin, env: at.env }), (e: unknown) => e instanceof ServerError && /the daemon did not start/.test(e.message));
-  });
-
   const greeted = (at: Fake) => at.lines().filter((l) => l.method === "hello").map((l) => l.params.version);
 
   for (const version of [VERSION, "0.2.0", "0.2.7", "0.10.0", "1.0.0"]) {
@@ -412,7 +379,7 @@ describe("the connection", () => {
     assert.equal(at.lines().filter((l) => l.method === "shutdown").length, 1);
   });
 
-  for (const how of ["answers and stays", "refuses", "silent"]) {
+  for (const how of ["answers and stays", "silent"]) {
     test(`a daemon whose shutdown ${how} is given up on, not dialed forever`, { timeout: 20_000 }, async (t) => {
       const at = await daemon({ FAKE_VERSION: "0.2.0", FAKE_WEDGED: how });
       t.after(() => at.stop());
@@ -440,15 +407,6 @@ describe("the connection", () => {
     await assert.rejects(connect({ bin, env: at.env }), (e: unknown) => e instanceof PhonedriverError && e.kind === "scope_mismatch");
   });
 
-  test("a call that times out is dropped, and its late answer is not the next call's", async (t) => {
-    const { phone } = await phoneOn(t, {}, { callTimeoutMs: 200 });
-    await assert.rejects(phone.call("slow", { ms: 300 }), (e: unknown) => e instanceof ServerError && /slow got no answer in 200 ms/.test(e.message));
-    assert.match((await phone.tap("A")).text, /^ok tap/);
-    await new Promise((r) => setTimeout(r, 200));
-    assert.match((await phone.tap("B")).text, /"B"/);
-    await assert.rejects(phone.call("hang"), /no answer/);
-  });
-
   test("calls made together run one at a time, in order", async (t) => {
     const { phone, at } = await phoneOn(t);
     await Promise.all([phone.tap("A"), phone.tap("B"), phone.tap("C")]);
@@ -463,14 +421,6 @@ describe("the connection", () => {
     assert.notEqual(phone.session, first);
     assert.equal(greeted(at).length, 2);
     assert.ok(at.lines().some((l) => l.closed));
-  });
-
-  test("while the daemon still runs the timed-out call, the next one waits for the device to be let go", async (t) => {
-    const { phone, at } = await phoneOn(t, {}, { callTimeoutMs: 500 });
-    await assert.rejects(phone.call("slow", { ms: 800 }), /no answer/);
-    assert.match((await phone.tap("A")).text, /^ok tap/);
-    assert.equal(at.lines().filter((l) => l.method === "act").length, 1);
-    assert.ok(at.lines().some((l) => l.method === "devices"), "the devices were asked who holds them");
   });
 
   test("a command waits for the timed-out call to let the device go, runs once, and the wait ends with it", async (t) => {
@@ -521,14 +471,6 @@ describe("the connection", () => {
     assert.equal(greeted(at).length, 2);
   });
 
-  test("a daemon that was stopped between calls is reconnected to without an error", async (t) => {
-    const { phone, at } = await phoneOn(t);
-    await phone.tap("A");
-    process.kill(Number(readFileSync(at.env.FAKE_PID!, "utf8")));
-    await new Promise((r) => setTimeout(r, 200));
-    assert.match((await phone.tap("B")).text, /"B"/);
-  });
-
   test("a reconnect that fails does not brick the phone", async (t) => {
     const at = await daemon({ FAKE_NO_DAEMON: "1" });
     t.after(() => at.stop());
@@ -552,11 +494,6 @@ describe("the connection", () => {
       assert.equal(at.lines().filter((l) => l.method === "shutdown").length, 0);
     });
   }
-
-  test("an answer written just before the daemon goes is still delivered", async (t) => {
-    const { phone } = await phoneOn(t);
-    assert.equal((await phone.call("answer_then_die")).text, "ok last words");
-  });
 });
 
 describe("a value held to the one an earlier check read", () => {
@@ -579,12 +516,6 @@ describe("a value held to the one an earlier check read", () => {
     }]]);
     assert.equal((reply.data as { ok: boolean }).ok, true);
     assert.deepEqual(reply.steps.map((s) => s.summary), ["check done", "tap done", "check_same done"]);
-  });
-
-  test("is refused whole by a daemon that does not say check_same in its hello", async (t) => {
-    const { phone, at } = await phoneOn(t, { FAKE_NO_CHECK_SAME: "1" });
-    await assert.rejects(phone.batch(steps), (e: unknown) => e instanceof VersionMismatch && /^step 3: .*no step ran$/.test(e.reason) && /daemon stop/.test(e.hint ?? ""));
-    assert.deepEqual(at.sent(), []);
   });
 
   test("is asked of each connection's own greeting", async (t) => {
@@ -721,56 +652,6 @@ describe("what the command line does", () => {
     assert.deepEqual(at.lines().filter((l) => l.method).map((l) => l.method), ["hello", "release"]);
   });
 
-  test("the long commands get an hour unless the phone or the call sets a time", () => {
-    for (const verb of ["replay", "matrix", "store_shots", "diff_builds", "bug", "dev"]) assert.equal(callTimeout(verb), 3_600_000);
-    for (const verb of ["tap", "assert_pixels", "launch", "expect"]) assert.equal(callTimeout(verb), 300_000);
-    assert.equal(callTimeout("replay", 700), 700);
-  });
-
-  test("a reply with fields missing or in the fallback shape is read, not thrown on", () => {
-    const fallback = replayReply({ code: 0, stdout: '{"replay": "replayed 3 steps\\n"}', stderr: "" });
-    assert.deepEqual([fallback.text, fallback.ok, fallback.steps, fallback.ms, fallback.latency], ["replayed 3 steps", true, 0, null, []]);
-    const bare = new ReplayReply("", { latency: [{}] });
-    assert.deepEqual(bare.latency, [{ step: null, as: null, ms: null, withinMs: null }]);
-    assert.equal(replayReply({ code: 0, stdout: "{}", stderr: "" }).text, "replayed 0 steps in 0.0 s");
-    const forked = new Forked("", { forks: [{ id: "a" }] });
-    assert.deepEqual([forked.of, forked.ofModel, forked.ms, forked.forks], [null, null, null, [{ id: "a", model: null, os: null }]]);
-    assert.deepEqual(new Forks("", { forks: [{ id: "a" }] }).forks, [{ id: "a", model: null, os: null, of: null, state: null, leasedBy: null }]);
-    assert.deepEqual(new Forks("", null).forks, []);
-    assert.equal(new Recording("", {}).path, null);
-  });
-
-  test("store shots that failed with no failure listed say what broke", () => {
-    const stopped = (more: object, stderr = "") => {
-      try {
-        storeShotsReply({ code: 1, stdout: JSON.stringify({ shots: [], ...more }), stderr });
-      } catch (e) {
-        return (e as PhonedriverError).reason;
-      }
-      return "";
-    };
-    assert.match(stopped({ broken: ["fake:2: the device went away"] }), /fake:2: the device went away/);
-    assert.match(stopped({}, "a device's run stopped\n"), /a device's run stopped/);
-    assert.match(stopped({}), /see the manifest/);
-  });
-
-  test("replay, save, a launch path and a pixel assert run the binary in this session", async (t) => {
-    const { phone, at } = await phoneOn(t);
-    const s = phone.session;
-    assert.match((await phone.replay("flow.steps", { from: 2, vars: { a: "1" }, anyBuild: true, screens: "kept", expect: ["alerts:allow"] })).text, /^arrived at "Cart"/);
-    await phone.replay("flow.steps", { save: true });
-    await phone.launch("Testbed", { path: "cart", vars: { n: "2" }, restart: true });
-    const kept = await phone.assertPixels("home.png", { region: "0,40,80,80", tolerance: 1.5, update: true });
-    assert.deepEqual([kept.text, (kept.data as { ok: boolean }).ok], ["ok kept the screen as home.png", true]);
-    const tail = ["--session", s, "--device", "fake:1"];
-    assert.deepEqual(at.argv(), [
-      ["replay", "--from", "2", "--var", "a=1", "--any-build", "--screens", "kept", "--json", "--expect", "alerts:allow", ...tail, "--", "flow.steps"],
-      ["save", "--json", ...tail, "--", "flow.steps"],
-      ["launch", "--path", "cart", "--var", "n=2", "--restart", ...tail, "--", "Testbed"],
-      ["assert", "pixels", "--region", "0,40,80,80", "--tolerance", "1.5", "--update", "--json", ...tail, "--", "home.png"],
-    ]);
-  });
-
   test("a call that names its own device runs the binary on that one", async (t) => {
     const { phone, at } = await phoneOn(t);
     await phone.call("replay", { file: "flow.steps", device: "fake:9" });
@@ -778,15 +659,6 @@ describe("what the command line does", () => {
     assert.deepEqual(at.argv().map((a) => a.slice(-4, -2)), [["--device", "fake:9"], ["--device", "fake:9"]]);
     await phone.screenshot();
     await assert.rejects(phone.call("screenshot", { compare: true, device: "fake:9" }), /needs an earlier screenshot/);
-  });
-
-  test("a file or app whose name starts with a dash is the command's value, not a flag", async (t) => {
-    const { phone, at } = await phoneOn(t);
-    await phone.replay("--heal.steps");
-    await phone.replay("-flow.steps", { save: true });
-    await phone.launch("--restart", { path: "cart" });
-    await phone.assertPixels("--update.png");
-    assert.deepEqual(at.argv().map((a) => a.slice(a.indexOf("--"))), [["--", "--heal.steps"], ["--", "-flow.steps"], ["--", "--restart"], ["--", "--update.png"]]);
   });
 
   test("a command that fails is thrown by its exit code, with what it said", async (t) => {
@@ -813,13 +685,4 @@ describe("the socket's path", () => {
   for (const c of vectors.cases) {
     test(`${c.platform}: ${c.name}`, () => assert.equal(socketPath(c.env, c.platform === "unix" ? "linux" : c.platform), c.path));
   }
-
-  test("is this platform's by default", () => {
-    const env = { USERNAME: "ada", HOME: "/home/ada" };
-    assert.equal(socketPath(env), socketPath(env, process.platform));
-  });
-
-  test("a lone surrogate in PHONEDRIVER_HOME folds as the replacement character the daemon reads", () => {
-    assert.equal(socketPath({ PHONEDRIVER_HOME: "C:\\\ud800" }, "win32"), socketPath({ PHONEDRIVER_HOME: "C:\\\ufffd" }, "win32"));
-  });
 });

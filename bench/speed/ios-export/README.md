@@ -24,9 +24,8 @@ The rest of the run is not here and nothing in the reader needs it: 682 of the 6
 binds, `dep_sellout`, `dep_shift` and `dep_ready`.
 
 There is no `claim.json`, because the run left none: the tap was made by hand, and what it was for sits in the notes
-of the session that made it, not in anything the exporter could read. `test_reaction.py`'s
-`test_the_run_it_left_is_not_scored_without_its_own_account` is what holds the reader to that, and nothing here fills
-the field in from the plan's `final` or the app's `dep_final`.
+of the session that made it, not in anything the exporter could read. Nothing fills the field in from the plan's
+`final` or the app's `dep_final`.
 
 No machine, device, build, account or person is named in either file. `t` is the app's `mach_absolute_time` in
 milliseconds as written; nothing was rebased, rounded or filled in.

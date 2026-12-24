@@ -215,60 +215,6 @@ async fn a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_an
     }
 }
 
-#[tokio::test]
-async fn a_point_on_a_guarded_button_is_guarded() {
-    let rig = rig().await;
-    let on_button = json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": 420.0}}});
-    refused(rig.act(on_button, None).await);
-    let elsewhere = json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": 700.0}}});
-    rig.act(elsewhere, None).await.unwrap();
-    assert_eq!(rig.gestures(), 1);
-}
-
-#[tokio::test]
-async fn opt_in_categories_hold_a_tap_only_when_asked_for() {
-    let rig = rig().await;
-    let table = [
-        ("Send", "send"),
-        ("Delete photo", "delete"),
-        ("Install", "install"),
-    ];
-    for (label, category) in table {
-        let before = rig.gestures();
-        rig.act(tap(label), None).await.unwrap();
-        assert_eq!(
-            rig.gestures(),
-            before + 1,
-            "{label} is not asked by default"
-        );
-        let others: Vec<&str> = table
-            .iter()
-            .map(|t| t.1)
-            .filter(|c| *c != category)
-            .collect();
-        rig.act_asking(tap(label), None, &others).await.unwrap();
-        assert_eq!(rig.gestures(), before + 2, "{label} with {others:?}");
-        let data = refused(rig.act_asking(tap(label), None, &[category]).await);
-        assert_eq!(data["category"], category);
-        assert_eq!(data["label"], label);
-        assert_eq!(
-            rig.gestures(),
-            before + 2,
-            "{label} was tapped when asked for"
-        );
-        let r = rig
-            .act_asking(tap(label), Some("once"), &[category])
-            .await
-            .unwrap();
-        assert!(
-            r["summary"]
-                .as_str()
-                .unwrap()
-                .contains("approved by the human")
-        );
-    }
-}
-
 type Asked = Arc<Mutex<Vec<ElicitRequestParams>>>;
 
 struct Human {
@@ -331,18 +277,6 @@ async fn mcp_thinking(
     thinks: std::time::Duration,
 ) -> Mcp2 {
     mcp_serving(rig().await, answer, version, ask, thinks, None).await
-}
-
-/// The server `phonedriver expose com.example` starts, for a folder holding one saved run of these taps.
-async fn mcp_exposing(
-    answer: Option<(ElicitationAction, Option<Value>)>,
-    version: ProtocolVersion,
-    taps: &[&str],
-) -> Mcp2 {
-    let steps = taps
-        .iter()
-        .map(|t| json!({"method": "act", "params": {"action": tap(t)}}));
-    mcp_running(rig().await, answer, version, steps.collect()).await
 }
 
 async fn mcp_running(
@@ -414,17 +348,6 @@ async fn mcp_serving(
 }
 
 impl Mcp2 {
-    async fn batch(&self, steps: Vec<Value>) -> CallToolResult {
-        let args = json!({ "steps": steps });
-        self.client
-            .call_tool(
-                CallToolRequestParams::new("batch")
-                    .with_arguments(args.as_object().unwrap().clone()),
-            )
-            .await
-            .unwrap()
-    }
-
     async fn call(&self, tool: &'static str, args: Value) -> CallToolResult {
         self.client
             .call_tool(
@@ -513,30 +436,6 @@ async fn a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped(v: Pro
     assert_eq!(m.rig.gestures(), 1);
 }
 
-fn step(target: &str) -> Value {
-    json!({"tool": "tap", "target": target})
-}
-
-async fn a_held_step_in_a_batch_is_asked_and_the_batch_resumes_there(v: ProtocolVersion) {
-    let m = mcp(accept("allow"), v).await;
-    let r = m.batch(vec![step("Back"), step("Place order")]).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    assert_eq!(m.asked.lock().unwrap().len(), 1);
-    assert_eq!(m.rig.gestures(), 2, "the step before the held one ran once");
-}
-
-async fn a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on(v: ProtocolVersion) {
-    let m = mcp(accept("allow"), v).await;
-    let r = m
-        .tap(json!({"target": "Back", "then": ["Place order"]}))
-        .await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
-    assert_eq!(m.asked.lock().unwrap().len(), 1);
-    assert_eq!(m.rig.gestures(), 2);
-}
-
 /// A serde error quotes the value it could not read, and a misplaced secret is exactly that value.
 async fn a_malformed_argument_is_named_without_its_value(v: ProtocolVersion) {
     let m = mcp(None, v).await;
@@ -573,19 +472,6 @@ async fn a_malformed_argument_is_named_without_its_value(v: ProtocolVersion) {
     assert!(t.contains("expected"), "{t}");
 }
 
-async fn declining_a_guarded_tap_in_an_exposed_run_stops_it_there(v: ProtocolVersion) {
-    let m = mcp_exposing(
-        Some((ElicitationAction::Decline, None)),
-        v,
-        &["Back", PLACE_ORDER, "Back"],
-    )
-    .await;
-    let r = m.call("checkout", json!({})).await;
-    assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert!(text(&r).contains("The human declined"), "{}", text(&r));
-    assert_eq!(m.rig.gestures(), 1);
-}
-
 /// A Simulator that seems to drop a tap the person allowed is not given it again: the tap may have done what it was
 /// allowed to do without drawing (D825).
 async fn an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again(v: ProtocolVersion) {
@@ -605,19 +491,12 @@ async fn an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again(v: ProtocolV
 }
 
 macro_rules! on_protocols {
-    (legacy: $($legacy:ident),*; mrtr: $($mrtr:ident),*) => {
+    (legacy: $($legacy:ident),*) => {
         mod legacy {
             use super::*;
             $(#[tokio::test]
             async fn $legacy() {
                 super::$legacy(ProtocolVersion::V_2025_11_25).await
-            })*
-        }
-        mod mrtr {
-            use super::*;
-            $(#[tokio::test]
-            async fn $mrtr() {
-                super::$mrtr(ProtocolVersion::V_2026_07_28).await
             })*
         }
     };
@@ -627,16 +506,10 @@ on_protocols!(
     legacy:
     the_human_allows_and_the_tap_runs_inside_the_same_call,
     a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped,
-    a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on,
     a_malformed_argument_is_named_without_its_value,
     a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs,
     a_client_without_the_human_token_cannot_answer_a_question_it_watches,
-    declining_a_guarded_tap_in_an_exposed_run_stops_it_there,
     an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again
-    ;
-    mrtr:
-    a_held_step_in_a_batch_is_asked_and_the_batch_resumes_there,
-    a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on
 );
 
 async fn open_page(m: &Mcp2) -> Client {

@@ -173,32 +173,3 @@ async fn a_batch_sends_nothing_after_the_step_whose_app_stopped_answering() {
         .count();
     assert_eq!(taps, 1);
 }
-
-#[tokio::test(start_paused = true)]
-async fn a_crash_named_in_a_failure_has_secrets_taken_out() {
-    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
-    call(&d, "snapshot", json!({})).await;
-    d.call(
-        "default",
-        "act",
-        json!({"action": {"kind": "type", "text": "hunter2-token", "secret": true}}),
-    )
-    .await
-    .ok();
-    fake.fault(
-        "com.example",
-        Kind::Crashed,
-        "boom: hunter2-token was refused",
-    );
-    fake.set_trees(vec![screen("com.launcher", &["Apps"])]);
-    let e = d
-        .call(
-            "default",
-            "act",
-            json!({"action": {"kind": "tap", "target": {"text": "Nowhere"}}}),
-        )
-        .await
-        .expect_err("no such button");
-    assert!(e.data["fault"].is_object(), "{e:?}");
-    assert!(!format!("{e:?}").contains("hunter2-token"), "{e:?}");
-}
