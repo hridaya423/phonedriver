@@ -97,3 +97,5 @@ One paragraph per run, oldest first, moved out of `SKILL.md` unchanged. Add a ne
 2026-12-24, D1409, macOS and Linux: a job may tap a web page at the place its browser gives, when the page's list is behind; never for a name `guard::classify` knows. `_property::` passed in the full run, and break B7 failed it as it should. The generators open no web page. Sync commit not moved.
 
 2026-12-24, D1416 to D1418, macOS and Linux: a drag whose end shows only while the thing is held is judged by the guard on the screen that shows it, and a button may be named with its row. `_property::` passed in the full run, and break B7 failed it as it should. The generators send no drag. Sync commit not moved.
+
+2026-12-24, D1420, macOS and Linux: a batch that opens an app of notes, photos, files or music can run again in the next app of that kind, only when its second step touched nothing because its name was not found. An answer still covers the first step alone. `_property::` passed in the full run, and break B7 failed it as it should. Sync commit not moved.

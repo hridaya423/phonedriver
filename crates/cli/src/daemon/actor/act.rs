@@ -1382,7 +1382,7 @@ impl Actor {
                 }
                 if let (Target::Text { text, .. }, Some(e), Some(now)) = (&target, &found, &s.last)
                     && let Some(i) = now.index_of(e.r#ref)
-                    && reach::another_row(now, i, text, &s.made).is_some()
+                    && reach::another_row(now, i, text, &s.made, s.added_on.as_ref()).is_some()
                 {
                     return Err(Error::Refused {
                         detail: reach::ANOTHER_ROW.into(),

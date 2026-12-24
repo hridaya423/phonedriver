@@ -363,7 +363,12 @@ impl Adb {
     /// The phone's own serial number, the same over every connection to it. An empty answer or a failed `getprop` is
     /// an error: a device list must not read "no serial" as "not this phone".
     pub async fn hardware_serial(&self, serial: &str) -> Result<String> {
-        let out = self.shell(serial, "getprop ro.serialno").await?;
+        let ask = || self.shell(serial, "getprop ro.serialno");
+        let mut out = ask().await?;
+        // A phone reached over the internet answered with nothing six times in 65 runs, and rightly when asked again.
+        if out.exit_code == 0 && out.stdout.trim_ascii().is_empty() {
+            out = ask().await?;
+        }
         let read = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if out.exit_code != 0 || read.is_empty() {
             return Err(transport(format!(

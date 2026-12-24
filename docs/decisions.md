@@ -13683,6 +13683,32 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 - `read each *` finds files shown as tiles, and a list that stands beside a strip of filters.
 - Buttons that share one long name and stand side by side with nothing between them (`Add volunteer, Overnight, Thu 31 Dec` twice, for two free places) are the same thing, so the first is pressed. Not for names that take something away.
 
+## D1419. A read of a web page shows its controls (2026-12-24, amends D71)
+
+**Problem.** A read of a web page gave `document.body.innerText`. That text has no fields, no values, no choices of a list and no names of buttons drawn as icons, and it runs `Return` and `Nudge` together into `ReturnNudge`. In one job the text said `+ Add`, the button's name was `Add volunteer, Evening, Thu 31 Dec`, and the agent looked four more times before it could act.
+
+**Decision.** The page is walked by a script that changes nothing and writes each control where it stands: `[Send]`, `[Size = Small; choices: Small | Medium | Large]`, `[Volume = 17; 0 to 100]`, `[Gift wrap = off]`, `[Rules] (selected)`. The names are those the steps of a job match. An agent can then fill in a form it has read once.
+
+- What a password field holds is never given, only that it is filled in.
+- Links stay plain text. A link or a picture is written only by the name it has when it shows no words.
+- A list of more than 12 choices gives the first three, the last and how many there are.
+- Shadow trees and frames of the same site are read too. A frame of another site is named as such.
+- A step may be written as the read writes it, in brackets.
+
+**Cost.** On six public pages the text grew by 0 to 65 percent (GitHub's list of issues the most). The cut at 8,000 characters is unchanged. The form of 20 controls went from 575 to 638 characters.
+
+## D1420. A note is looked for in every notes app, and what stops a job for no reason (2026-12-24)
+
+**Counted.** In 65 runs of seen jobs, 64 of 519 turns answered an error. These were ours to prevent.
+
+- **The wrong app of the right kind.** Every job about a note began with `Keep Notes`, then `Notes`, then the app that had it: three or four turns. A job that opens an app of notes, photos, files or music and then names a thing in it now looks through the installed apps of that kind, up to four, and says where the thing was not. An app the phone has by that very name is left only by a job that does nothing but look. Mail, messages and calls are not searched this way: the wrong app there can write to somebody.
+- **The form of a new entry is not a list.** The rule of D1415 (`Repeat` after `Add alarm` is the new alarm's) refused `Edit Weight` on the page `New Measurement`, whose fields are drawn as rows. The rule now stands only on the list where the entry was added: not on a page with a title of its own and without the button that adds.
+- **An error on the way to a step is that step's.** Such an error used to end the call with one line, and nothing said which steps had run.
+- **A calendar cut by a small screen.** On a phone 569 points high the last weeks of a date picker are listed where `Cancel` and `OK` are drawn. The day is now scrolled to before it is tapped. A row whose end is cut by the list is scrolled into sight before its picker is opened.
+- **A switch that closes its own page** (`Allow from this source`) is reported as tapped and not read back, and a `back` after it is skipped.
+- A web page's list says what it holds after a choice, from the read of D1419. When that is something else the step fails.
+- `getprop ro.serialno` that answers with nothing is asked once more.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

@@ -88,6 +88,10 @@ pub struct Session {
     pub taps: Vec<String>,
     /// What a `do` set since its last tap that adds something: the row of a list that says it is the one it added.
     pub made: Vec<String>,
+    /// The switch set last closed its own page, so a `back` after it is done already.
+    pub closed: bool,
+    /// The screen that tap was made on: the list the new row comes to stand in.
+    pub added_on: Option<Rendered>,
     /// What each control a `do` looked behind led to, so its next field is not looked for there again.
     pub behind: Vec<Behind>,
     /// When this session's last action began, on the actor's clock: a wait for a notification counts the ones

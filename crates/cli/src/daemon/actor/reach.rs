@@ -1428,7 +1428,13 @@ pub(super) const ANOTHER_ROW: &str = "that is in another row than the one this j
 
 /// The row an element is in when that is another than the one the job added, and the name it was asked by does not
 /// say that row.
-pub(super) fn another_row(now: &Rendered, i: usize, want: &str, made: &[String]) -> Option<usize> {
+pub(super) fn another_row(
+    now: &Rendered,
+    i: usize,
+    want: &str,
+    made: &[String],
+    added_on: Option<&Rendered>,
+) -> Option<usize> {
     if made.is_empty() || in_what(want).is_some() || now.dialog_in_front() || editing(now) {
         return None;
     }
@@ -1436,7 +1442,25 @@ pub(super) fn another_row(now: &Rendered, i: usize, want: &str, made: &[String])
     let name = folded(&now.elements[row]);
     let named = words(want);
     let asked = words(&name).iter().any(|w| named.contains(w));
-    (!asked && !made.iter().any(|value| says_so(&name, value))).then_some(row)
+    // The form of a new thing can be rows too (`Date`, `Time` in openScale): only the list it is added to has others.
+    // A page is that form when it has a title of its own and not the button that adds.
+    let has = |r: &Rendered, label: &str| {
+        let mut all = r.elements.iter().filter_map(|e| e.label.as_deref());
+        all.any(|l| l == label)
+    };
+    let in_the_list = added_on.is_none_or(|list| {
+        let title = now.elements.iter().find(|e| {
+            e.bounds.center().y < TITLES
+                && !e.actions.contains(Actions::TAP)
+                && matches!(e.role, Role::Text | Role::Heading)
+        });
+        let own_title = title
+            .and_then(|e| e.label.as_deref())
+            .is_some_and(|title| !has(list, title));
+        let mut buttons = list.elements.iter().filter_map(|e| e.label.as_deref());
+        !own_title || buttons.any(|l| adds(l) && has(now, l))
+    });
+    (in_the_list && !asked && !made.iter().any(|value| says_so(&name, value))).then_some(row)
 }
 
 /// The row that says the most of what the job set in the thing it added, when one alone does.
@@ -3190,7 +3214,7 @@ impl Actor {
                 let row = found
                     .element
                     .and_then(|e| now.index_of(e.r#ref))
-                    .and_then(|i| another_row(&now, i, want, &s.made));
+                    .and_then(|i| another_row(&now, i, want, &s.made, s.added_on.as_ref()));
                 let Some(row) = row else {
                     return Ok(());
                 };

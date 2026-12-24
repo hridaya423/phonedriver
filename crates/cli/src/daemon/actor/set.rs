@@ -438,6 +438,28 @@ fn says(shown: &str, option: &str) -> bool {
     words(shown).contains(&words(option))
 }
 
+/// Whether the end of the list `e` stands in cuts it: it is lower than the one of its kind above it. Its name is in
+/// sight then and what opens its picker is not (openScale's `Date`, Android 14).
+fn cut_short(now: &Rendered, e: &Element) -> bool {
+    let end = |b: Rect| b.y + b.h;
+    let Some(i) = now.index_of(e.r#ref) else {
+        return false;
+    };
+    let at_the_end = now.ancestors(i).any(|a| {
+        let list = &now.elements[a];
+        list.actions.contains(Actions::SCROLL_DOWN) && end(e.bounds) >= end(list.bounds) - 1.0
+    });
+    at_the_end
+        && now.elements[..i]
+            .iter()
+            .rev()
+            .find(|o| {
+                o.role == e.role
+                    && now.parents[now.index_of(o.r#ref).unwrap_or(i)] == now.parents[i]
+            })
+            .is_some_and(|o| e.bounds.h < 0.8 * o.bounds.h)
+}
+
 /// Whether a list to choose from is in front, as a page's `<select>` opens: a small phone has it over the whole screen.
 fn chosen_from(now: &Rendered) -> bool {
     now.dialog_in_front() || now.elements.first().is_some_and(|e| e.role == Role::List)
@@ -950,7 +972,8 @@ impl Actor {
         {
             return Box::pin(self.set_picker(s, f, &label, ok, want, &now, sub)).await;
         }
-        if bare && scroll_container(&now, Direction::Down).is_some() {
+        if (bare || cut_short(&now, &element)) && scroll_container(&now, Direction::Down).is_some()
+        {
             Box::pin(self.act_now(
                 s,
                 sub(Action::Scroll {
@@ -1312,6 +1335,20 @@ impl Actor {
                 now = self.set_read(s).await?;
                 on = Some(is_chosen(&now, &row));
             }
+        }
+        // `Allow from this source` closes its own page once it is on (Android 14).
+        if on.is_none() && !now.dialog_in_front() && now.index_of(e.r#ref).is_none() {
+            s.closed = true;
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: format!(
+                    "{} (tapped; its page closed with that, so it is not read back)",
+                    on_off(want)
+                ),
+                already: false,
+                dismissed: Vec::new(),
+            };
+            return Ok((result, Some(tapped), Some(e.r#ref), Some(now)));
         }
         if on != Some(want) {
             let detail = match on {
@@ -1767,6 +1804,17 @@ impl Actor {
         Ok((held, now))
     }
 
+    /// What the browser says the one list of `e`'s name holds, on a web page.
+    async fn page_holds(&self, e: &Element) -> Option<String> {
+        let name = format!("[{} = ", e.label.as_deref()?.trim());
+        let text = self.device().ok()?.page(None).await.ok()?.text;
+        let mut holds = text.lines().filter_map(|l| {
+            let (_, held) = l.split_once(&name)?;
+            Some(held.split_once("; choices: ")?.0.to_string())
+        });
+        holds.next().filter(|_| holds.next().is_none())
+    }
+
     async fn set_dropdown(
         &mut self,
         s: &mut Session,
@@ -2011,7 +2059,21 @@ impl Actor {
             {
                 let result = FieldResult {
                     field: label.to_string(),
-                    shows: format!("{} (chosen; the app does not list what it shows)", f.value),
+                    shows: match self.page_holds(&e).await {
+                        Some(held) if f.value.split(", ").all(|v| says(&held, v)) => shows(&held),
+                        Some(held) => {
+                            return Err(Error::NotSet {
+                                detail: format!(
+                                    "{label} holds {} after {} was chosen",
+                                    quote(&held),
+                                    quote(&f.value)
+                                ),
+                            });
+                        }
+                        None => {
+                            format!("{} (chosen; the app does not list what it shows)", f.value)
+                        }
+                    },
                     already: false,
                     dismissed: Vec::new(),
                 };
@@ -2032,7 +2094,21 @@ impl Actor {
             {
                 let result = FieldResult {
                     field: label.to_string(),
-                    shows: format!("{} (chosen; the app does not list what it shows)", f.value),
+                    shows: match self.page_holds(&e).await {
+                        Some(held) if f.value.split(", ").all(|v| says(&held, v)) => shows(&held),
+                        Some(held) => {
+                            return Err(Error::NotSet {
+                                detail: format!(
+                                    "{label} holds {} after {} was chosen",
+                                    quote(&held),
+                                    quote(&f.value)
+                                ),
+                            });
+                        }
+                        None => {
+                            format!("{} (chosen; the app does not list what it shows)", f.value)
+                        }
+                    },
                     already: false,
                     dismissed: Vec::new(),
                 };
@@ -2215,7 +2291,7 @@ impl Actor {
         let result = FieldResult {
             field: label.to_string(),
             shows: match after {
-                Some(after) if !after.is_empty() => after,
+                Some(after) if picker_shows(want, &after, names.as_ref()).is_some() => after,
                 _ => format!("{want} (as the picker read before it closed)"),
             },
             already: false,

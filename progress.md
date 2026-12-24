@@ -16167,6 +16167,12 @@ By hand on Android 14: a form of 16 controls filled in one call and checked agai
 
 **Checks.** macOS: clippy clean, 62 and 298 passed, 0 failed. Linux: clippy clean, 516 of 516 passed. Break B10 (secrets) and break B7 (guard) failed their property tests, as they should. Not run: iOS.
 
+**Web pages read with their controls, and fewer turns lost to errors (D1419, D1420).** Seven of the seen jobs of the fourth set, two runs each: 14 of 14 right, 1,138 thousand tokens as the sum of the medians. One run each a build earlier gave 1,607 thousand. A sentence in the tool's description that asks for all reading in the first call was tried in the same way and taken out: 13 of 14 right, 1,289 thousand. All 28 earlier jobs on the build of D1418: 28 of 28 right, 999 thousand.
+
+By hand on Android 14, after D1420: a note asked for in `Keep Notes` found in the third app that keeps notes, in one call; two dated weights entered in openScale in one call of 16 steps on a phone 569 points high, where an agent took ten turns and more; five controls of a web form set and each read back; four alarms added beside another one that stood open, all four right in Clock's database.
+
+**Checks.** macOS: 62 and 298 passed, 0 failed. Linux: clippy clean, 516 of 516 passed. Breaks B1 (secrets) and B7 (guard) failed their property tests, as they should. Not run: iOS.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

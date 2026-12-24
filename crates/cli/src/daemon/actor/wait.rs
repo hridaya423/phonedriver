@@ -68,6 +68,9 @@ fn no_reading(step: usize) -> Error {
 
 /// `Error::NotFound` as a reply numbers it.
 const MISSING: i32 = -32007;
+const NO_MATCH: &str = "no match on this screen";
+/// The most apps of one kind a job looks through.
+const KIN: usize = 4;
 /// How many screens of a job a `do` can go back over.
 const PAGES_KEPT: usize = 8;
 
@@ -86,10 +89,118 @@ impl Actor {
         self.pictures.clear();
         self.aim_afresh();
         self.hold_aim = true;
-        let result = Box::pin(self.batch_steps(s, p)).await;
+        let result = match Box::pin(self.kin(s, &p)).await {
+            Ok(apps) if apps.len() > 1 => Box::pin(self.in_one_of(s, p, apps)).await,
+            Ok(_) => Box::pin(self.batch_steps(s, p)).await,
+            Err(e) => Err(e),
+        };
         s.made.clear();
         self.hold_aim = false;
         result
+    }
+
+    /// The apps a job can mean that begins with an app of notes, photos, files or music and then names something in it:
+    /// the one it says first, when that is there. A phone often has several, and the person said "my note".
+    async fn kin(&mut self, s: &mut Session, p: &BatchParams) -> Result<Vec<App>, Error> {
+        let named = |step: &Step| match step {
+            Step::Act(Action::Launch {
+                app,
+                restart: false,
+                jump: None,
+                ..
+            }) => Some(app.clone()),
+            Step::Open { what } => Some(what.clone()),
+            _ => None,
+        };
+        let mut steps = p.steps.iter().map(Step::parse);
+        let (Some(Ok(first)), Some(Ok(second))) = (steps.next(), steps.next()) else {
+            return Ok(Vec::new());
+        };
+        let looks = |step: &Step| matches!(step, Step::Look { .. } | Step::Picture);
+        let seeks = match &second {
+            Step::Act(Action::Tap {
+                target: Target::Text { .. },
+                ..
+            }) => true,
+            Step::Look { find: Some(_) } => p.steps.len() == 2,
+            _ => false,
+        };
+        let Some(app) = named(&first).filter(|_| p.reach && seeks) else {
+            return Ok(Vec::new());
+        };
+        let device = self.device()?;
+        let exact = match self.app_named(&*device, &app).await {
+            Ok(found) => Some(found),
+            Err(e) if crate::daemon::dropped(&e) => return Err(e),
+            Err(_) => None,
+        };
+        // An app the job names and the phone has is left only by a job that looks at things.
+        let only_looks = steps.all(|step| step.is_ok_and(|step| looks(&step)));
+        if finding::sought_in(&app).is_none() || exact.is_some() && !only_looks {
+            return Ok(Vec::new());
+        }
+        if matches!(first, Step::Open { .. }) && exact.is_none() {
+            let target = Target::Text {
+                text: app.clone(),
+                role: None,
+            };
+            let now = self.fresh(s).await?;
+            if !matches!(s.resolve(&target, &now), Err(Error::NotFound { .. })) {
+                return Ok(Vec::new());
+            }
+        }
+        let listed = device.apps().await?;
+        let mut kin: Vec<App> = exact.into_iter().collect();
+        for app in finding::same_kind(&listed, &app) {
+            if !kin.iter().any(|k| k.id == app.id) {
+                kin.push(app.clone());
+            }
+        }
+        kin.truncate(KIN);
+        Ok(kin)
+    }
+
+    /// The batch in the first of `apps` that has what its second step names.
+    async fn in_one_of(
+        &mut self,
+        s: &mut Session,
+        p: BatchParams,
+        apps: Vec<App>,
+    ) -> Result<BatchResult, Error> {
+        let mut without = Vec::new();
+        let seen = s.last.clone();
+        let mut result = None;
+        for app in &apps {
+            let mut p = p.clone();
+            p.steps[0] = json!({"kind": "launch", "app": app.id.0});
+            s.last.clone_from(&seen);
+            self.aim_afresh();
+            let mut r = Box::pin(self.batch_steps(s, p)).await?;
+            let missing = match &r.failed {
+                Some(f) => f.step == 2 && f.error["code"] == MISSING,
+                None => r.steps.get(1).is_some_and(|step| {
+                    step.summary.starts_with(crate::wire::READ) && step.summary.contains(NO_MATCH)
+                }),
+            };
+            if !missing && let Some(first) = r.steps.first_mut().filter(|_| !without.is_empty()) {
+                first.summary.push_str(&format!(
+                    " · what comes next is not in {}",
+                    without.join(" or ")
+                ));
+            }
+            result = Some(r);
+            if !missing {
+                break;
+            }
+            without.push(app.name.clone());
+        }
+        if without.len() == apps.len()
+            && let Some(f) = result.as_mut().and_then(|r| r.failed.as_mut())
+            && let Some(said) = f.error["message"].as_str()
+        {
+            f.error["message"] = json!(format!("{said}; looked in {}", without.join(", ")));
+        }
+        result.ok_or_else(unreachable_state)
     }
 
     /// The error of a batch whose connection went. With nothing sent the batch may simply run again; otherwise it
@@ -198,6 +309,8 @@ impl Actor {
         s.tapped.clear();
         s.taps.clear();
         s.made.clear();
+        s.added_on = None;
+        s.closed = false;
         let sets = |i: usize| p.steps.get(i).is_some_and(|step| step["kind"] == "set");
         let sent = self.inputs.load(Ordering::SeqCst);
         for (i, raw) in p.steps.iter().enumerate() {
@@ -282,7 +395,8 @@ impl Actor {
             };
             let result = match (ready, step) {
                 (Err(stopped), _) => Err(stopped),
-                (Ok(()), Step::Act(action)) => {
+                // An error on the way to a step is that step's, so the reply still says what the ones before it did.
+                (Ok(()), Step::Act(action)) => Box::pin(async {
                     let next = p
                         .steps
                         .get(i + 1)
@@ -343,11 +457,15 @@ impl Actor {
                     let stays = p.reach
                         && matches!(&params.action, Action::Press { key } if key == "back")
                         && coming.as_ref().is_some_and(|next| self.still_here(s, next));
-                    let along = match stays {
+                    let closed = std::mem::take(&mut s.closed)
+                        && matches!(&params.action, Action::Press { key } if key == "back");
+                    let along = match stays || closed {
                         true => {
                             let mut here = self.look(s, None).await?;
-                            here.summary =
-                                "stayed: what comes next is on this page, as it was before".into();
+                            here.summary = match closed {
+                                true => "stayed: the page had closed already".into(),
+                                false => "stayed: what comes next is on this page, as it was before".into(),
+                            };
                             here.rows = Vec::new();
                             Some(here)
                         }
@@ -585,6 +703,7 @@ impl Actor {
                         s.taps.push(text.clone());
                         if reach::adds(text) {
                             s.made.clear();
+                            s.added_on.clone_from(&before);
                         }
                     }
                     if p.reach
@@ -623,7 +742,7 @@ impl Actor {
                         cold = false;
                     }
                     acted
-                }
+                }).await,
                 (Ok(()), Step::Check(check)) => {
                     let keep = asked_for.contains(&i);
                     self.check_reading(s, check).await.map(|checked| {
@@ -1173,7 +1292,7 @@ impl Actor {
             Some(text) => {
                 let found = s.find(&now, text, None);
                 let summary = match found.is_empty() {
-                    true => format!("{READ}{text:?}: no match on this screen"),
+                    true => format!("{READ}{text:?}: {NO_MATCH}"),
                     false => format!("{READ}{text:?}"),
                 };
                 (summary, found)

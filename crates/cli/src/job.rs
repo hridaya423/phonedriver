@@ -6,6 +6,12 @@ use serde_json::{Value, json};
 /// whose own label starts with one (`Read more`) is still tapped by its label, and a label in quotes is only a label.
 pub fn step(line: &str) -> Result<Value, String> {
     let line = line.trim();
+    // As a read of a web page writes a control: `[Save]`, `[Size = Large]`.
+    let line = line
+        .strip_prefix('[')
+        .and_then(|l| l.strip_suffix(']'))
+        .filter(|l| !l.contains(['[', ']']))
+        .map_or(line, str::trim);
     if line.is_empty() {
         return Err("a line is empty".into());
     }

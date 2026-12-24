@@ -14,27 +14,56 @@ const APP_KINDS: [&[&str]; 13] = [
     &["contacts", "people"],
     &["mail", "email"],
     &["maps"],
-    &["music"],
+    &["music", "spotify", "vlc"],
     &["calculator"],
     &["calendar"],
     &["clock"],
-    &["notes", "notepad"],
+    &[
+        "notes",
+        "note",
+        "notepad",
+        "memo",
+        "keep",
+        "evernote",
+        "onenote",
+        "notion",
+        "obsidian",
+        "joplin",
+        "simplenote",
+        "notesnook",
+        "quillpad",
+        "notally",
+        "markor",
+    ],
 ];
+
+fn plain(name: &str) -> String {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !["google", "samsung", "app", "my"].contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn kind_of(query: &str) -> Option<&'static [&'static str]> {
+    let asked = plain(query);
+    let is = |k: &&[&str]| {
+        k.iter()
+            .any(|n| asked == *n || asked.strip_suffix(" player") == Some(n))
+            || !asked.is_empty() && asked.split(' ').all(|w| k.contains(&w))
+    };
+    APP_KINDS.iter().find(|k| is(k)).copied()
+}
+
+/// The kind `query` names when it is one whose things a person keeps in any app of it, and looking for one there sends
+/// nothing to anybody.
+pub(super) fn sought_in(query: &str) -> Option<&'static [&'static str]> {
+    kind_of(query).filter(|k| ["notes", "photos", "files", "music"].contains(&k[0]))
+}
 
 /// The installed apps that do what the app `query` names does on another phone.
 pub(super) fn same_kind<'a>(installed: &'a [App], query: &str) -> Vec<&'a App> {
-    let plain = |s: &str| {
-        s.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty() && !["google", "samsung", "app", "my"].contains(w))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let asked = plain(query);
-    let Some(kind) = APP_KINDS.iter().find(|k| {
-        k.iter()
-            .any(|n| asked == *n || asked.strip_suffix(" player") == Some(n))
-    }) else {
+    let Some(kind) = kind_of(query) else {
         return Vec::new();
     };
     installed

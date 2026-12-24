@@ -21,7 +21,7 @@ const LIMIT: Duration = Duration::from_secs(8);
 const TABS_ASKED: usize = 12;
 const ANSWER_WAIT: Duration = Duration::from_millis(1500);
 const LARGEST_ANSWER: u64 = 32 * 1024 * 1024;
-const READ_PAGE: &str = "JSON.stringify({title: document.title, url: location.href, text: document.body ? document.body.innerText : ''})";
+const READ_PAGE: &str = include_str!("read_page.js");
 const SCROLL_TO: &str = r#"name => {
   const plain = t => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const want = plain(name);

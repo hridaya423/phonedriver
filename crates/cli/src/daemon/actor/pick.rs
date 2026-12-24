@@ -1132,6 +1132,18 @@ fn slot_number(now: &Rendered, slot: &Element) -> Option<u32> {
     })
 }
 
+/// What scrolls down to `e` when its middle is past the end of that.
+fn below_the_fold(now: &Rendered, e: &Element) -> Option<Ref> {
+    let holders = now.ancestors(now.index_of(e.r#ref)?);
+    let mut holders = holders.map(|a| &now.elements[a]);
+    holders
+        .find(|h| {
+            h.actions.contains(Actions::SCROLL_DOWN)
+                && e.bounds.center().y > h.bounds.y + h.bounds.h - 1.0
+        })
+        .map(|h| h.r#ref)
+}
+
 impl Actor {
     /// The tap that opens the picker, then the picker. `sub` makes the parameters of each tap and text this sends,
     /// with the caller's approval and time limit, so every one of them is guarded and settled as its own action is.
@@ -1412,6 +1424,18 @@ impl Actor {
                     ));
                 }
                 tapped += 1;
+                // On a phone 569 points high the last weeks are listed where the buttons under the calendar are.
+                if let Some(holder) = below_the_fold(&now, cell) {
+                    let on = Action::Scroll {
+                        direction: Direction::Down,
+                        within: Some(Target::Ref { r#ref: holder }),
+                        until: None,
+                        max: None,
+                        collect: None,
+                    };
+                    Box::pin(self.act_now(s, sub(on))).await?;
+                    continue;
+                }
                 Box::pin(self.act_now(s, sub(tap(cell.r#ref)))).await?;
                 continue;
             }
