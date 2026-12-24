@@ -279,6 +279,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `launch` | `package`, `fresh?` | `{}`; `fresh` starts the app's launcher activity with its task cleared (`FLAG_ACTIVITY_CLEAR_TASK`), which `launch` with `restart` sends (decision D112) |
 | `shortcuts` | `package` | `{shortcuts:[{id, name, long?, enabled, message?, manifest, rank}]}`: the app's manifest and dynamic launcher shortcuts (`LauncherApps` as `com.android.shell`, D572) |
 | `start_shortcut` | `package`, `shortcut` (its id; `id` is the channel's) | `{}`; starts it |
+| `open_page` | `package`, `title` | `{opened}`: starts the one exported activity of the app whose title is `title` and which names a settings page (`com.android.settings.FRAGMENT_CLASS` in its meta-data); false, and nothing started, when none or more than one has that title (D1418) |
 | `open_url` | `url` | `{package}` that handled it |
 | `notifications` | none | `{}` (expands the shade) |
 | `active_notifications` | none | `{device_ms, posted:[{key, package, title?, text?, big_text?, posted_ms, ongoing, group_summary}]}`: the notification service's own objects, read by registering a listener for the call, `posted_ms` the service's post time and not the sender's `when` (D996); `{refused: true, device_ms}` where the shell may not, as on Android 8 and 9, which the daemon then reads from `dumpsys` (D788, D856) |

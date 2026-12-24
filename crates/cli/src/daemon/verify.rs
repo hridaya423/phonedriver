@@ -325,10 +325,12 @@ impl Verify {
     }
 }
 
-/// Keys meant for `want` are right in `front`: the same app, or Spotlight, which the Home Screen's own search field
-/// opens.
+/// Keys and touches meant for `want` are right in `front`: the same app, or the search its own search field opens: Spotlight from
+/// the Home Screen, a package of its own from Android's Settings.
 pub fn takes_keys_of(want: &str, front: &str) -> bool {
-    want == front || (want == "com.apple.springboard" && front == "com.apple.Spotlight")
+    want == front
+        || (want == "com.apple.springboard" && front == "com.apple.Spotlight")
+        || (want == "com.android.settings" && front.ends_with("android.settings.intelligence"))
 }
 
 /// `shown` is the number `typed` as an app formats it: a phone field rewrites `3710658` as `+1 371-065-8`, so the

@@ -3,8 +3,10 @@ package dev.phonedriver.agent;
 import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.LauncherApps;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ShortcutInfo;
@@ -118,6 +120,35 @@ final class Apps {
 
     static void startShortcut(String pkg, String id) throws ReflectiveOperationException {
         launcherApps().startShortcut(pkg, id, null, onOurDisplay(), Process.myUserHandle());
+    }
+
+    /**
+     * Opens the page of `pkg` that has this title of its own, as Settings declares its pages, and says whether it did.
+     * Not when two pages have it: one of them is often an app's own and takes the app's name.
+     */
+    static boolean openPage(String pkg, String title) throws Exception {
+        PackageManager pm = packages();
+        PackageInfo found = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES | PackageManager.GET_META_DATA);
+        ActivityInfo page = null;
+        for (ActivityInfo a : found.activities) {
+            String shows = a.metaData == null ? null : a.metaData.getString("com.android.settings.FRAGMENT_CLASS");
+            boolean opens = shows != null && a.exported && a.enabled && a.permission == null && a.labelRes != 0;
+            if (!opens || !plain(a.loadLabel(pm)).equals(plain(title))) {
+                continue;
+            }
+            if (page != null) {
+                return false;
+            }
+            page = a;
+        }
+        if (page != null) {
+            start(new Intent(Intent.ACTION_MAIN).setClassName(pkg, page.name), null);
+        }
+        return page != null;
+    }
+
+    private static String plain(CharSequence text) {
+        return text.toString().replace('\u2011', '-').trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     static String openUrl(String url, String pkg, Integer user)

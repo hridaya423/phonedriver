@@ -252,9 +252,12 @@ pub fn tap(at: Point, count: u32, long_ms: Option<u32>) -> Gesture {
     Gesture { fingers }
 }
 
-const PICK_UP_MS: u32 = 400;
+const PICK_UP_MS: u32 = 600;
 const DRAG_MS: u32 = 400;
-const DROP_MS: u32 = 100;
+const DROP_MS: u32 = 300;
+/// How long what was picked up is kept in the hand by `held_up`, and how far it is moved for that.
+const HELD_UP_MS: u32 = 1500;
+const HELD_UP_BY: f32 = 40.0;
 const PINCH_MS: u32 = 400;
 const PINCH_STEPS: u32 = 10;
 const PINCH_NEAR: f32 = 0.04;
@@ -272,6 +275,29 @@ pub fn press_drag(from: Point, to: Point) -> Gesture {
     path.extend(moved.fingers[0].iter().map(|p| TimedPoint {
         at: p.at,
         t_ms: p.t_ms + PICK_UP_MS,
+    }));
+    Gesture {
+        fingers: vec![path],
+    }
+}
+
+/// Picks up what is at `at`, keeps it a little beside its place for a while, and puts it back: a screen shows some of
+/// the places a thing can be dropped on only while it is held.
+pub fn held_up(at: Point) -> Gesture {
+    let beside = Point {
+        x: at.x,
+        y: at.y - HELD_UP_BY,
+    };
+    let mut path = press_drag(at, beside).fingers.remove(0);
+    let from = path.last().map_or(0, |p| p.t_ms);
+    path.extend((1..=HELD_UP_MS / HOLD_SAMPLE_MS).map(|i| TimedPoint {
+        at: beside,
+        t_ms: from + i * HOLD_SAMPLE_MS,
+    }));
+    let back = drag(beside, at, STEPS, MOVE_MS, HOLD_MS);
+    path.extend(back.fingers[0].iter().map(|p| TimedPoint {
+        at: p.at,
+        t_ms: p.t_ms + from + HELD_UP_MS + HOLD_SAMPLE_MS,
     }));
     Gesture {
         fingers: vec![path],

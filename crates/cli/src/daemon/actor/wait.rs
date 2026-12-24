@@ -269,6 +269,10 @@ impl Actor {
             {
                 self.banner_gone(s).await?;
             }
+            let opens = match &step {
+                Step::Open { what } => Some(what.clone()),
+                _ => None,
+            };
             let (ready, step) = match (ready, step) {
                 (Ok(()), Step::Open { what }) => match self.control_or_app(s, &what).await {
                     Ok(action) => (Ok(()), Step::Act(action)),
@@ -444,6 +448,16 @@ impl Actor {
                         && let Some(r) = Box::pin(self.reach(s, &params)).await?
                     {
                         acted = Ok(r);
+                    }
+                    // An app with no settings of its own in sight: the phone's are meant.
+                    if opens
+                        .as_ref()
+                        .is_some_and(|what| what.eq_ignore_ascii_case("settings"))
+                        && matches!(params.action, Action::Tap { .. })
+                        && matches!(acted, Err(Error::NotFound { .. }))
+                    {
+                        let settings = reach::relaunch("Settings", true);
+                        acted = self.act(s, reach::unasked(&params, settings)).await;
                     }
                     if p.reach
                         && let Err(Error::OffScreen {

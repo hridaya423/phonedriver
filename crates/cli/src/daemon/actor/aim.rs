@@ -268,8 +268,10 @@ impl Actor {
             });
             let front = taken::front(&seen.tree, screen);
             let names_a_control = tap && start.is_some() && want.call;
-            let other_app =
-                front.package.is_some() && want.package.is_some() && front.package != want.package;
+            let other_app = match (&want.package, &front.package) {
+                (Some(want), Some(front)) => !takes_keys_of(want, front),
+                _ => false,
+            };
             let refused = if front.call && !names_a_control {
                 Some((true, front.package.clone()))
             } else if let Some(cover) =

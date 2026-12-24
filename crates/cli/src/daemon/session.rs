@@ -80,6 +80,8 @@ pub struct Session {
     pub job_app: Option<String>,
     /// Every screen of the page on which a `do` last looked for a field and did not find it.
     pub form: Vec<Rendered>,
+    /// The addresses of the lists shown a page at a time whose every page a `read` has given.
+    pub paged: Vec<String>,
     /// The words of the last tap a `do` made by name.
     pub tapped: String,
     /// Every one of them, the latest last.

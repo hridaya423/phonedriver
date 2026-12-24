@@ -48,6 +48,13 @@ pub fn step(line: &str) -> Result<Value, String> {
     {
         return Ok(json!({"tool": "swipe", "direction": way}));
     }
+    if let Some((way, until)) = line
+        .strip_prefix("scroll ")
+        .and_then(|rest| rest.split_once(" to "))
+        && matches!(way, "left" | "right" | "up" | "down")
+    {
+        return Ok(json!({"tool": "scroll", "direction": way, "until": plain(until)}));
+    }
     if let Some(way) = line.strip_prefix("scroll ")
         && matches!(way, "left" | "right" | "up" | "down")
     {

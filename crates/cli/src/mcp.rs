@@ -51,6 +51,7 @@ pub struct Mcp {
     device: Arc<std::sync::Mutex<Option<String>>>,
     client: Arc<Mutex<Option<Client>>>,
     ask: Vec<Category>,
+    unread: std::time::Duration,
     held: Arc<Mutex<Vec<Held>>>,
     told: Told,
     /// The last screenshot this server returned, for `compare`.
@@ -108,10 +109,6 @@ struct Held {
 /// Claude Code 2.1 run with `-p` declares elicitation and dismisses every prompt at once. A dismissal this quick was
 /// read by nobody, so the question goes to the page `phonedriver live` serves, if one is open (decision D211).
 const UNREAD: std::time::Duration = std::time::Duration::from_secs(1);
-
-fn unread(reply: &serde_json::Value, asked_at: std::time::Instant) -> bool {
-    matches!(decision(reply), Decision::Dismissed) && asked_at.elapsed() < UNREAD
-}
 
 /// What this server's replies have already said. The model keeps every reply in its context, so the device line
 /// (`device <id> · <model> · <os> · <size> · <orientation>`) is sent again only when it changes, and the hints a
@@ -265,6 +262,21 @@ impl DoArgs {
             }))
             .collect()
     }
+}
+
+/// A `do` takes the row a control is in by what the row says, which one call can say for many rows; the refs of the hint
+/// were good for one press, and an agent then read the screen again for each row (45 calls for a list of 14).
+fn whose(mut done: CallToolResult) -> CallToolResult {
+    for part in &mut done.content {
+        if let ContentBlock::Text(t) = part {
+            t.text = t.text.replacen(
+                "\nhint: Use a ref instead: ",
+                "\nhint: Say whose, as `Edit in Anna Lee` does for the `Edit` in her row, or use a ref: ",
+                1,
+            );
+        }
+    }
+    done
 }
 
 /// What a call asks besides its verb: to skip the guard, and its standing orders (decision D150).
@@ -1265,6 +1277,7 @@ impl Mcp {
             device: Arc::default(),
             client: Arc::default(),
             ask: Vec::new(),
+            unread: UNREAD,
             held: Arc::default(),
             told: Told::default(),
             last_shot: Arc::default(),
@@ -1340,6 +1353,12 @@ impl Mcp {
     /// Also asks the human before the taps of these opt-in categories (decision D31).
     pub fn asking(mut self, ask: Vec<Category>) -> Mcp {
         self.ask = ask;
+        self
+    }
+
+    /// How soon a dismissal must come back to count as read by nobody (decision D211).
+    pub fn unread_under(mut self, unread: std::time::Duration) -> Mcp {
+        self.unread = unread;
         self
     }
 
@@ -1823,7 +1842,8 @@ impl Mcp {
         globals: &Globals,
         page: serde_json::Value,
     ) -> (serde_json::Value, bool) {
-        if !unread(&reply, asked_at) {
+        let dismissed = matches!(decision(&reply), Decision::Dismissed);
+        if !dismissed || asked_at.elapsed() >= self.unread {
             return (reply, false);
         }
         match self.on_the_page(globals, page).await {
@@ -2221,7 +2241,10 @@ impl Mcp {
                     ..extras(a.autonomous)
                 };
                 match a.steps() {
-                    Ok(steps) => self.chain(channel, a.device, steps, None, extras).await,
+                    Ok(steps) => match self.chain(channel, a.device, steps, None, extras).await {
+                        Outcome::Done(done) => Outcome::Done(whose(done)),
+                        asked => asked,
+                    },
                     Err(why) => Outcome::Done(bad(&why)),
                 }
             }

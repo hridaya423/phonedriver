@@ -220,6 +220,10 @@ fn bound_to(action: &Action, s: &Session) -> Option<Ref> {
 /// advertises a long press and the app's own log says whether its listener ran. Every other app keeps the touch path.
 const TRIAL_APP: &str = "dev.phonedriver.testbed";
 
+/// How long after the finger went down a held thing shows where it can be dropped.
+const HELD: Duration = Duration::from_millis(1300);
+/// The launcher of Android 14 showed `Item removed · Undo`, and none of its icons, for about 9 s.
+const UNDO_WAIT: Duration = Duration::from_secs(16);
 /// Android keeps a message at the bottom of a page (`Alarm set for 7 hours from now`) for up to 2.75 s, and Clock's
 /// lay over the button of the row beneath it, which got no tap.
 const MESSAGE_READS: u32 = 12;
@@ -238,6 +242,18 @@ fn under_a_message(now: &Rendered, i: usize, at: Point, screen: f32) -> bool {
             && !own.contains(e.bounds)
             && now.above(j, i) == Some(true)
     })
+}
+
+/// Whether a message with a button is all a screen lists: a launcher that says `Item removed · Undo` leaves out its
+/// icons until that is gone.
+fn only_a_message(now: &Rendered) -> bool {
+    let all = now.elements.iter();
+    let named: Vec<&Element> = all.filter(|e| now.listed(e)).collect();
+    named.len() == 2
+        && named
+            .iter()
+            .all(|e| matches!(e.role, Role::Text | Role::Button))
+        && named.iter().any(|e| e.actions.contains(Actions::TAP))
 }
 
 impl Actor {
@@ -281,6 +297,19 @@ impl Actor {
         target: &Target,
     ) -> Result<Resolved, Error> {
         self.resolve_target_as(s, target, false).await
+    }
+
+    /// The screen while what is at `at` is held up: a launcher shows Remove and Uninstall only then.
+    async fn while_held(&mut self, s: &mut Session, at: Point) -> Result<Rendered, Error> {
+        let device = self.device()?;
+        let holding = tokio::spawn(async move { device.drag(gesture::held_up(at)).await });
+        tokio::time::sleep(HELD).await;
+        let now = self.fresh(s).await;
+        s.unsure = true;
+        holding.await.map_err(|e| Error::Transport {
+            detail: format!("the hold failed: {e}"),
+        })??;
+        now
     }
 
     async fn resolve_target_as(
@@ -451,8 +480,17 @@ impl Actor {
                 .as_ref()
                 .is_some_and(|f| f.r#ref != target && had_focus == Some(f.r#ref))
         {
-            if let AfterTap::Kept(kept) = self.await_focus(s, target, had_focus, None).await? {
-                let is_field = field.is_some_and(is_a_field);
+            let is_field = field.is_some_and(is_a_field);
+            let mut after = self.await_focus(s, target, had_focus, None).await?;
+            if let AfterTap::Kept(_) = after
+                && is_field
+                && device.info().id.starts_with("android:")
+            {
+                // A list of suggestions open over a page takes the tap that closes it (WebView 125, a `datalist`).
+                device.gesture(gesture::tap(at, 1, None)).await?;
+                after = self.await_focus(s, target, had_focus, None).await?;
+            }
+            if let AfterTap::Kept(kept) = after {
                 return Err(focus_not_taken(target, is_field, kept, clearing));
             }
             followed = self.follow_focus(s, field).await?;
@@ -1507,11 +1545,45 @@ impl Actor {
                     Op::Gesture,
                     "this device cannot inject touches",
                 )?;
-                let a = self.resolve_target(s, &from).await?;
-                let b = self.resolve_target(s, &to).await?;
+                let began = Instant::now();
+                let a = loop {
+                    let a = self.resolve_target(s, &from).await;
+                    let message = matches!(a, Err(Error::NotFound { .. }))
+                        && only_a_message(&self.fresh(s).await?);
+                    if !message || began.elapsed() > UNDO_WAIT {
+                        break a?;
+                    }
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                };
+                let mut held = None;
+                let b = match self.resolve_target(s, &to).await {
+                    Err(missing @ Error::NotFound { .. })
+                        if device.info().os.starts_with("Android") =>
+                    {
+                        self.guard_touch(
+                            s,
+                            &consent,
+                            &gesture::held_up(a.at),
+                            true,
+                            None,
+                            a.element.as_ref(),
+                        )
+                        .await?;
+                        let now = self.while_held(s, a.at).await?;
+                        let Ok(b) = s.resolve(&to, &now) else {
+                            return Err(missing);
+                        };
+                        held = Some(now);
+                        // The launcher of Android 14 took the next finger for a swipe while the icon went back.
+                        tokio::time::sleep(HELD / 2).await;
+                        self.at_rest(s).await?;
+                        b
+                    }
+                    b => b?,
+                };
                 let g = gesture::press_drag(a.at, b.at);
                 let approved = self
-                    .guard_touch(s, &consent, &g, true, None, a.element.as_ref())
+                    .guard_touch(s, &consent, &g, true, held.as_ref(), a.element.as_ref())
                     .await?;
                 let started = self.begin_action();
                 let t = Instant::now();

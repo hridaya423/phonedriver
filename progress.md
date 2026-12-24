@@ -16161,6 +16161,12 @@ By hand, each on the build before and after: `Queue` after a menu left open tapp
 
 **Checks.** macOS: clippy clean, 61 and 298 passed, 0 failed. Linux: clippy clean, 515 of 515 passed, the secret and guard properties among them. Not run: iOS.
 
+**Ten more unseen jobs, and what they led to (D1416 to D1418).** A fourth set, blind, two runs each on Android 14: 20 of 20 right, 2,667 thousand tokens as the sum of the ten medians. After most of the fixes, one run each, so seen: 9 of 10 right, 1,777 thousand. The miss was a counter app: the agent left the counter the app comes with in the list. The personal dictionary, 16 turns for an agent before, now goes through in one call by hand.
+
+By hand on Android 14: a form of 16 controls filled in one call and checked against what the page's own script holds; two icons dragged to `Remove` in one call; the right person's button on a list of 14 people over three pages, drawn as cards, as a table and as plain text, and a refusal where that person has none; a ringtone 59 rows down, one near the top from the end of the list, and a notification sound, four steps in one call, read back with `settings get system ringtone`. A slider that gives no number anywhere is still not set by value.
+
+**Checks.** macOS: clippy clean, 62 and 298 passed, 0 failed. Linux: clippy clean, 516 of 516 passed. Break B10 (secrets) and break B7 (guard) failed their property tests, as they should. Not run: iOS.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

@@ -17,6 +17,8 @@ const CLOSING: usize = 4;
 const CLOSING_POLL: Duration = Duration::from_millis(200);
 
 const LEFT_SHOWN: usize = 5;
+/// The most screens of a list of choices a `set` goes through.
+const LONG_LIST: u32 = 40;
 
 pub fn refusal(fields: &[SetField], persona: Option<&str>) -> Option<String> {
     if let Some(name) = persona.filter(|name| personas::get(name).is_none()) {
@@ -193,6 +195,27 @@ fn reading(e: &Element) -> Option<(f32, bool)> {
         None => (text, false),
     };
     number.parse().ok().map(|v| (v, percent))
+}
+
+/// What the slider at `i` is at. A web page's says nothing itself (WebView 125): the page shows its number in the text
+/// before it (`Volume 17 %`), whose own number is kept up to date where the slider's label is not.
+fn slider_at(now: &Rendered, i: usize) -> Option<(f32, bool)> {
+    const NEAR: usize = 6;
+    let slider = &now.elements[i];
+    let one_number = |e: &Element| {
+        let words = e.label.as_deref()?.split_whitespace();
+        let mut numbers = words.filter_map(|w| w.trim_end_matches('%').parse::<f32>().ok());
+        numbers.next().filter(|_| numbers.next().is_none())
+    };
+    reading(slider).or_else(|| {
+        (i.saturating_sub(NEAR)..i)
+            .rev()
+            .map(|j| &now.elements[j])
+            .take_while(|e| e.role == Role::Text)
+            .find_map(one_number)
+            .or_else(|| one_number(slider))
+            .map(|v| (v, false))
+    })
 }
 
 /// The one button inside a row that only names it: an iOS form's `cell "Date"` around `button "Date Picker"`.
@@ -413,6 +436,16 @@ pub(super) fn only_mentions(e: &Element, name: &str) -> bool {
 fn says(shown: &str, option: &str) -> bool {
     let words = |t: &str| format!(" {} ", phonedriver_core::text::fold(t.trim()));
     words(shown).contains(&words(option))
+}
+
+/// Whether a list to choose from is in front, as a page's `<select>` opens: a small phone has it over the whole screen.
+fn chosen_from(now: &Rendered) -> bool {
+    now.dialog_in_front() || now.elements.first().is_some_and(|e| e.role == Role::List)
+}
+
+fn in_web_page(now: &Rendered, at: Ref) -> bool {
+    let up = now.index_of(at);
+    std::iter::successors(up, |&i| now.parents[i]).any(|i| now.elements[i].role == Role::WebView)
 }
 
 /// The button that takes the choice made in the dialog in front.
@@ -981,11 +1014,43 @@ impl Actor {
                 }
             }
             Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
-            Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, sub)).await,
+            Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, &now, sub)).await,
             Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, &now, sub)).await,
             Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, &now, sub)).await,
             Way::Picker(e, want) => {
-                Box::pin(self.set_picker(s, f, &label, e, want, &now, sub)).await
+                let done =
+                    Box::pin(self.set_picker(s, f, &label, e.clone(), want, &now, &sub)).await;
+                // A web page's `<select>` of times opens a list of them.
+                match done {
+                    Err(Error::NotPicked { .. }) => {
+                        let mut open = self.set_read(s).await?;
+                        for _ in 0..CLOSING {
+                            if chosen_from(&open) {
+                                break;
+                            }
+                            tokio::time::sleep(CLOSING_POLL).await;
+                            open = self.set_read(s).await?;
+                        }
+                        let list = chosen_from(&open)
+                            && open.index_of(e.r#ref).is_none()
+                            && super::pick::open_picker(&open, want).is_none();
+                        if !list {
+                            done
+                        } else {
+                            Box::pin(self.act_now(s, sub(Action::Press { key: "back".into() })))
+                                .await?;
+                            let now = self.set_read(s).await?;
+                            let e = now.index_of(e.r#ref).map(|i| now.elements[i].clone());
+                            match e {
+                                Some(e) => {
+                                    Box::pin(self.set_dropdown(s, f, &label, e, &now, &sub)).await
+                                }
+                                None => done,
+                            }
+                        }
+                    }
+                    done => done,
+                }
             }
         }?;
         let ended = match acted.is_none() {
@@ -1114,7 +1179,10 @@ impl Actor {
                 sub(Action::Type {
                     text: f.value.clone(),
                     into: Some(Target::Ref { r#ref: at }),
-                    mode: Some(TypeMode::Keys),
+                    mode: Some(match f.value.is_ascii() {
+                        true => TypeMode::Keys,
+                        false => TypeMode::Paste,
+                    }),
                     secret: false,
                     submit: false,
                     append: false,
@@ -1267,6 +1335,7 @@ impl Actor {
         f: &SetField,
         label: &str,
         e: Element,
+        seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
         let Some(goal) = goal(&f.value) else {
@@ -1277,12 +1346,17 @@ impl Actor {
                 ),
             });
         };
-        let Some((shown, percent)) = reading(&e) else {
+        let at = seen.index_of(e.r#ref);
+        let Some((shown, percent)) = at.and_then(|i| slider_at(seen, i)) else {
             return Err(Error::NotSet {
                 detail: format!(
                     "{label} is a slider that shows no value, so it cannot be read back"
                 ),
             });
+        };
+        let goal = match goal {
+            Goal::Share(p) if e.value.is_none() => Goal::Number(p),
+            goal => goal,
         };
         let met = |got: f32, percent: bool| match goal {
             Goal::Most | Goal::Least => false,
@@ -1398,11 +1472,12 @@ impl Actor {
             let now = this.past_tip(s, e.r#ref, &sub).await?;
             let read = now
                 .index_of(e.r#ref)
-                .and_then(|i| reading(&now.elements[i]))
+                .and_then(|i| slider_at(&now, i))
                 .or_else(|| {
                     // The text size builds its page again, with a new slider (Android 14).
                     let found = s.resolve_field(&f.field, &now).ok()?.element?;
-                    (found.role == Role::Slider).then(|| reading(&found))?
+                    let i = now.index_of(found.r#ref)?;
+                    (found.role == Role::Slider).then(|| slider_at(&now, i))?
                 });
             match read {
                 Some(read) => {
@@ -1513,9 +1588,7 @@ impl Actor {
             if close(got) && (met(got.0, got.1) || tries >= 3) {
                 tokio::time::sleep(WHEEL_STOP_WAIT).await;
                 let now = self.set_read(s).await?;
-                let again = now
-                    .index_of(e.r#ref)
-                    .and_then(|i| reading(&now.elements[i]));
+                let again = now.index_of(e.r#ref).and_then(|i| slider_at(&now, i));
                 end = Some(now);
                 match again {
                     Some(again) if !close(again) => {
@@ -1737,6 +1810,17 @@ impl Actor {
             text: f.value.clone(),
             role: None,
         };
+        // Android asks which app has the list, with one put forward: `Complete action using Sounds`, `Just once`.
+        if let Some((once, _)) = super::reach::offered(&now) {
+            for step in [Some(tap(once.r#ref)), None] {
+                self.aimed = None;
+                self.aimed_panels = None;
+                if let Some(tap) = step {
+                    Box::pin(self.act_now(s, tap)).await?;
+                }
+            }
+            now = self.set_read(s).await?;
+        }
         let mut option = s.resolve(&target, &now);
         if matches!(option, Err(Error::NotFound { .. }))
             && let Ok(want) = Want::parse(&f.value)
@@ -1745,6 +1829,19 @@ impl Actor {
                 .map(|i| now.elements[i].clone())
         {
             return Box::pin(self.set_picker(s, f, label, ok, want, &now, sub)).await;
+        }
+        if matches!(option, Err(Error::NotFound { .. }))
+            && let Some(want) = super::pick::Moment::parse(&f.value)
+            && let Some(picked) = Box::pin(self.pick_moment(s, want, &sub)).await?
+        {
+            let (held, now) = self.read_back(s, f, &e).await?;
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: held.unwrap_or_else(|| format!("{} (as the picker read)", f.value)),
+                already: false,
+                dismissed: Vec::new(),
+            };
+            return Ok((result, Some(picked), Some(e.r#ref), Some(now)));
         }
         if matches!(option, Err(Error::NotFound { .. }))
             && super::reach::sentence(&now, &f.value).is_none()
@@ -1797,8 +1894,8 @@ impl Actor {
             };
             return Ok((result, chosen, Some(e.r#ref), Some(now)));
         }
-        if let Err(Error::NotFound { scrolls, .. }) = &option
-            && !scrolls.is_empty()
+        if let Err(Error::NotFound { scrolls, above, .. }) = &option
+            && (*above || !scrolls.is_empty())
         {
             let p = tap(e.r#ref);
             let consent = Consent {
@@ -1809,6 +1906,26 @@ impl Actor {
             option = Box::pin(self.look_for(s, &consent, Config::action(), &target))
                 .await
                 .map(|(found, _)| found);
+            // The look goes six screens; a phone's ringtones are 59 rows (Android 14).
+            for direction in [Direction::Down, Direction::Up] {
+                let listed = self.set_read(s).await?.index_of(e.r#ref).is_none();
+                if !matches!(option, Err(Error::NotFound { .. })) || !listed {
+                    break;
+                }
+                let on = sub(Action::Scroll {
+                    direction,
+                    within: None,
+                    until: Some(target.clone()),
+                    max: Some(LONG_LIST),
+                    collect: None,
+                });
+                match Box::pin(self.act_now(s, on)).await {
+                    Err(e) if crate::daemon::dropped(&e) => return Err(e),
+                    _ => {}
+                }
+                let there = self.set_read(s).await?;
+                option = s.resolve(&target, &there);
+            }
         }
         let option = option?.element.ok_or_else(unreachable_state)?;
         let mut chosen = Box::pin(self.act_now(s, tap(option.r#ref))).await?;
@@ -1836,7 +1953,9 @@ impl Actor {
             held = None;
         }
         if held.is_none() {
-            let done = match agree(&now).filter(|_| now.dialog_in_front()) {
+            let app = |r: &Rendered| r.header.app.as_ref().map(|a| a.id.clone());
+            let asks = now.dialog_in_front() || left_open && app(&now) != app(seen);
+            let done = match agree(&now).filter(|_| asks) {
                 Some(ok) => Some(tap(ok)),
                 None => now
                     .index_of(option.r#ref)
@@ -1846,6 +1965,29 @@ impl Actor {
             if let Some(done) = done {
                 chosen = Box::pin(self.act_now(s, done)).await?;
                 (held, now) = self.read_back(s, f, &e).await?;
+                // Back from the list of another app, the steps after this one are meant for the app it was opened from.
+                self.aimed = None;
+                self.aimed_panels = None;
+            }
+            // Android's Settings comes back from a list at another place of the page (Sound & vibration, Android 14).
+            if !now.dialog_in_front() && now.index_of(e.r#ref).is_none() && app(&now) == app(seen) {
+                let p = tap(e.r#ref);
+                let consent = Consent {
+                    approval: p.approval,
+                    ask: p.ask,
+                    approved: p.approved,
+                };
+                match Box::pin(self.look_for(s, &consent, Config::action(), &f.field)).await {
+                    Ok(_) => {
+                        now = self.set_read(s).await?;
+                        if let Ok(Some(found)) = s.resolve(&f.field, &now).map(|r| r.element) {
+                            held = read_back_on(s, f, &found, &now)?;
+                            e = found;
+                        }
+                    }
+                    Err(e) if crate::daemon::dropped(&e) => return Err(e),
+                    Err(_) => {}
+                }
             }
         }
         match held {
@@ -1855,6 +1997,21 @@ impl Actor {
                 let result = FieldResult {
                     field: label.to_string(),
                     shows: shows(&shown),
+                    already: false,
+                    dismissed: Vec::new(),
+                };
+                Ok((result, Some(chosen), Some(e.r#ref), Some(now)))
+            }
+            // What was read is a text beside it: a web page's `<select>` with a name of its own does not say what is
+            // chosen (WebView 125).
+            Some(_)
+                if e.value.is_none()
+                    && e.state.contains(ElementState::COLLAPSED)
+                    && in_web_page(&now, e.r#ref) =>
+            {
+                let result = FieldResult {
+                    field: label.to_string(),
+                    shows: format!("{} (chosen; the app does not list what it shows)", f.value),
                     already: false,
                     dismissed: Vec::new(),
                 };

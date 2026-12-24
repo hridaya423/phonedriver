@@ -356,7 +356,11 @@ async fn world_with_page(
 ) -> World {
     let rig = rig().await;
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
-    let mut server = rig.mcp().asking(ask.to_vec());
+    // On a loaded macOS runner a script's instant dismissal took over the second a person is given (CI, 2026-12-24).
+    let mut server = rig
+        .mcp()
+        .asking(ask.to_vec())
+        .unread_under(std::time::Duration::from_secs(60));
     if let Some(folder) = &runs {
         rig.fake.install(&[("com.example", "Example")]);
         let exposed = phonedriver::expose::read(folder.path(), "com.example").unwrap();

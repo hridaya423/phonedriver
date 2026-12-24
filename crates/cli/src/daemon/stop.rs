@@ -556,6 +556,10 @@ impl DeviceApps for Stoppable {
         self.gate()?;
         self.inner.start_shortcut(app, id).await
     }
+    async fn open_page(&self, app: &AppId, title: &str) -> Result<bool> {
+        self.gate()?;
+        self.inner.open_page(app, title).await
+    }
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()
     }

@@ -672,6 +672,7 @@ mod profile;
 mod reach;
 mod reads;
 mod report;
+mod rows;
 mod sensor;
 pub mod set;
 mod sight;

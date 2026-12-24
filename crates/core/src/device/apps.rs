@@ -31,6 +31,11 @@ pub trait DeviceApps: DeviceCore {
             reason: "this device gives no way to start an app's shortcuts",
         })
     }
+    /// Opens the page of `app` that declares `title` as its own, as Android's Settings does with its pages, and says
+    /// whether one page did (decision D1418).
+    async fn open_page(&self, _app: &AppId, _title: &str) -> Result<bool> {
+        Ok(false)
+    }
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
         false

@@ -1478,6 +1478,11 @@ impl DeviceApps for AndroidDevice {
         .await?;
         Ok(())
     }
+    async fn open_page(&self, app: &AppId, title: &str) -> Result<bool> {
+        let request = json!({"op": "open_page", "package": app.0, "title": title});
+        let reply = self.simple(Op::Launch, request).await?;
+        Ok(reply["opened"].as_bool().unwrap_or(false))
+    }
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         package_name(app)?;
         if let Some(p) = self.profile() {

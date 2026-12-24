@@ -596,6 +596,7 @@ impl RawTree {
                 nodes[i].role = Role::Cell;
             }
         }
+        name_web_fields(&mut nodes);
         Ok(RawTree {
             windows,
             nodes,
@@ -798,6 +799,41 @@ fn node(
         source_id: non_empty(n.n),
         drawing: (platform == Platform::Android).then_some(n.z),
     })
+}
+
+/// A web page's number field reads as its name when it is empty and as `4, Guests` when it holds 4 (WebView 125): what
+/// it holds and what it is called are told apart by the text in front of it.
+fn name_web_fields(nodes: &mut [RawNode]) {
+    for i in 1..nodes.len() {
+        let field = &nodes[i];
+        let (Some(value), None, true) = (
+            &field.value,
+            &field.hint,
+            field.flags.contains(NodeFlags::EDITABLE),
+        ) else {
+            continue;
+        };
+        let name = (0..i)
+            .rev()
+            .take_while(|&j| Some(j) != field.parent)
+            .find(|&j| nodes[j].parent == field.parent)
+            .filter(|&j| nodes[j].role == Role::Text)
+            .and_then(|j| nodes[j].label.clone());
+        let in_page = std::iter::successors(field.parent, |&p| nodes[p].parent)
+            .any(|p| nodes[p].role == Role::WebView);
+        let Some((name, held)) = name.filter(|_| in_page).and_then(|name| {
+            let held = value.strip_suffix(name.as_str())?;
+            let held = match held {
+                "" => None,
+                held => Some(held.strip_suffix(", ")?.to_string()),
+            };
+            Some((name, held))
+        }) else {
+            continue;
+        };
+        nodes[i].value = held;
+        nodes[i].hint = Some(name);
+    }
 }
 
 /// The UTF-16 units iOS gives of an element's value. Seen on the iOS 26.5 Simulator, through the accessibility

@@ -232,6 +232,15 @@ pub(super) fn open_kind(now: &Rendered) -> Option<(&'static str, &'static str)> 
     if open_picker(now, date).is_some() {
         return Some(("Date", "2027-01-14"));
     }
+    let year = |e: &&Element| {
+        e.value
+            .as_deref()
+            .is_some_and(|v| matches!(numbers(v).as_slice(), [(_, 4)]))
+    };
+    let wheels = wheels(now, None);
+    if wheels.len() == 2 && wheels.iter().any(year) {
+        return confirm(now, None).map(|_| ("Month", "May 2027"));
+    }
     open_picker(now, time).map(|_| ("Time", "14:05"))
 }
 
@@ -265,6 +274,51 @@ fn as_said(text: &str) -> Option<Want> {
     let day: u32 = day.trim_end_matches(char::is_alphabetic).parse().ok()?;
     let year: u32 = year.parse().ok().filter(|y| (1900..2200).contains(y))?;
     Want::parse(&format!("{year:04}-{month:02}-{day:02}")).ok()
+}
+
+/// A month and its year, or a day with a time, as a web page's `month` and `datetime-local` fields take them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Moment {
+    date: (i32, u32, Option<u32>),
+    time: Option<(u32, u32)>,
+}
+
+impl Moment {
+    /// `28 Dec 2026 16:30`, `2026-12-28T16:30`, `May 2027`, `2027-05`.
+    pub(super) fn parse(text: &str) -> Option<Moment> {
+        let text = text.trim();
+        let whole = text.split([' ', 'T', ',']).enumerate();
+        let cuts = whole.scan(0, |at, (_, part)| {
+            let cut = *at;
+            *at += part.len() + 1;
+            Some(cut)
+        });
+        for cut in cuts.skip(1) {
+            let sides = (text[..cut - 1].trim(), text[cut..].trim());
+            for (date, time) in [sides, (sides.1, sides.0)] {
+                let date = date.trim_end_matches([',', ' ']).trim_end_matches(" at");
+                if let (Ok(Want::Date { year, month, day }), Ok(Want::Time { hour, minute })) =
+                    (Want::parse(date), Want::parse(time))
+                {
+                    return Some(Moment {
+                        date: (year, month, Some(day)),
+                        time: Some((hour, minute)),
+                    });
+                }
+            }
+        }
+        let first = match text.split_once('-') {
+            Some(_) => Want::parse(&format!("{text}-01")),
+            None => Want::parse(&format!("1 {text}")),
+        };
+        match first {
+            Ok(Want::Date { year, month, .. }) => Some(Moment {
+                date: (year, month, None),
+                time: None,
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for Want {
@@ -424,6 +478,10 @@ fn taps(e: &Element) -> bool {
 
 fn inside(outer: &Rect, at: Point) -> bool {
     (outer.x..outer.x + outer.w).contains(&at.x) && (outer.y..outer.y + outer.h).contains(&at.y)
+}
+
+fn inside_height(outer: &Rect, at: Point) -> bool {
+    (outer.y - outer.h..=outer.y + 2.0 * outer.h).contains(&at.y)
 }
 
 fn at(now: &Rendered, place: Point) -> Option<&Element> {
@@ -588,9 +646,17 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
                     && !up(wi).any(|b| b == a)
             })
         };
+        // A `NumberPicker` draws its `Decrease` and `Increase` right against its number, a point or two over it.
+        let own_button = |e: &Element| {
+            let over =
+                (e.bounds.y + e.bounds.h).min(w.bounds.y + w.bounds.h) - e.bounds.y.max(w.bounds.y);
+            let in_its_column = (e.bounds.center().x - c.x).abs() < 2.0;
+            w.role == Role::TextField && e.role == Role::Button && in_its_column && over < 4.0
+        };
         for (j, e) in now.elements.iter().enumerate() {
             let on_top = e.actions.contains(Actions::TAP)
                 && j != holder
+                && !own_button(e)
                 && !e.bounds.contains(w.bounds)
                 && !behind(j)
                 && !up(j).any(|a| a == holder)
@@ -1704,6 +1770,50 @@ impl Actor {
         }
     }
 
+    /// Sets the wheels of a dialog that holds more than a date or a time, and confirms it. `None` when it has none.
+    pub(super) async fn pick_moment(
+        &mut self,
+        s: &mut Session,
+        want: Moment,
+        sub: &impl Fn(Action) -> ActParams,
+    ) -> Result<Option<ActionResult>, Error> {
+        let now = self.fresh(s).await?;
+        let names = self.device()?.calendar_names(None).await.ok().flatten();
+        let (Some(names), Some(_)) = (names, confirm(&now, None)) else {
+            return Ok(None);
+        };
+        let holds = |now: &Rendered, test: &dyn Fn(&Element) -> bool| -> Option<Rect> {
+            wheels(now, None)
+                .into_iter()
+                .filter(|w| test(w))
+                .map(|w| w.bounds)
+                .reduce(|a, b| a.union(b))
+        };
+        let number_of = |e: &Element| numbers(e.value.as_deref().unwrap_or_default());
+        let year = holds(&now, &|w| matches!(number_of(w).as_slice(), [(_, 4)]));
+        let Some(year) = year else {
+            return Ok(None);
+        };
+        let level = |w: &Element| (w.bounds.center().y - year.center().y).abs() < year.h;
+        let (Some(dates), times) = (holds(&now, &level), holds(&now, &|w| !level(w))) else {
+            return Ok(None);
+        };
+        if times.is_some() != want.time.is_some() {
+            return Ok(None);
+        }
+        self.wheel_date(s, want.date, &names, Some(dates), sub)
+            .await?;
+        if let (Some((hour, minute)), Some(times)) = (want.time, times) {
+            self.wheel_time(s, hour, minute, Some(&names), Some(times), sub)
+                .await?;
+        }
+        let now = self.fresh(s).await?;
+        let Some(ok) = confirm(&now, None).map(|e| e.r#ref) else {
+            return Err(not_picked("the button that confirms the picker left"));
+        };
+        Box::pin(self.act_now(s, sub(tap(ok)))).await.map(Some)
+    }
+
     async fn wheel_date(
         &mut self,
         s: &mut Session,
@@ -1884,6 +1994,26 @@ impl Actor {
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
         Box::pin(self.keyboard_off_wheels(s, scope, sub)).await?;
+        let now = self.fresh(s).await?;
+        // A time picker of older Android, as a web page opens, has its half of the day on a button beside the wheels.
+        let button = wheels(&now, scope).first().and_then(|wheel| {
+            let mut found = now
+                .elements
+                .iter()
+                .filter(|e| e.role == Role::Button)
+                .filter(|e| inside_height(&wheel.bounds, e.bounds.center()))
+                .filter_map(|e| Some((e.r#ref, half(e, names)?)));
+            found.next().filter(|_| found.next().is_none())
+        });
+        let hour = match button {
+            Some((at, pm)) => {
+                if pm != (hour >= 12) {
+                    Box::pin(self.act_now(s, sub(tap(at)))).await?;
+                }
+                (hour + 11) % 12 + 1
+            }
+            None => hour,
+        };
         let mut shows: String;
         let (mut round, mut left) = (0, None);
         let mut last: Option<(Column, String, bool)> = None;

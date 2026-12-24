@@ -123,7 +123,7 @@ fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
         std::fs::write(
             &program,
             format!(
-                "@echo %* >> \"{}\"\r\n:wait\r\n@if exist \"{}\" exit /b 0\r\n@if not exist \"{}\" exit /b 0\r\n@ping -n 2 127.0.0.1 > nul\r\n@goto wait\r\n",
+                ":say\r\n@(echo %*)>>\"{}\" || goto say\r\n:wait\r\n@if exist \"{}\" exit /b 0\r\n@if not exist \"{}\" exit /b 0\r\n@ping -n 2 127.0.0.1 > nul\r\n@goto wait\r\n",
                 args.display(),
                 stop.display(),
                 dir.display()

@@ -13630,6 +13630,59 @@ Found by hand in Clock on Android 14, and read back from its database, because t
 
 **Tried and dropped.** The phone's agent asking for the target's place once more right before the touch, for lists that slide. Every miss it was written for had one of the causes above.
 
+## D1416. Drags to a place shown only while held, and the form controls of a web page (2026-12-24)
+
+Found by reading a blind set of ten jobs (twenty runs, all right) and by filling in a form page whose own script logs what it holds, on Android 14 with WebView 125.
+
+**Drags.**
+
+- `drag Gallery to Remove` found no `Remove`: a launcher shows it only while an icon is held. When the end of a drag is not on the screen, the thing is picked up and held, the end is looked for on that screen, and the approval guard judges it there. When it is not there either, the thing is put back and the step stops.
+- An icon is held for 600 ms before it moves, and 300 ms before it is let go (400 and 100 before): the launcher took the shorter hold for a swipe.
+- After a removal the launcher lists nothing but `Item removed · Undo` for about 9 s, and none of its icons. The next step waits for the icons, up to 16 s. Only a screen of exactly that shape is waited for: two elements, text or button, one of them to tap.
+
+**A web page's controls.**
+
+- Its `<select>` never says what is chosen. The list is opened, the option tapped, and the reply says `(chosen; the app does not list what it shows)` instead of claiming to have read it. A list of times is told from a time picker, a list of boxes is waited for and closed with its `OK`, and on a small phone the list is the whole screen.
+- A slider says no number of its own. The number the page shows right before it is read; with none, the `set` stops as before.
+- A number field reads as `4, Guests`. What it holds and what it is called are told apart.
+- `month` and `datetime-local` fields open two or five wheels: `May 2027` and `28 Dec 2026 16:30` set them. The half of the day on a button beside the wheels is found. A wheel's own minus and plus, a point or two over it, no longer count as something lying on it: the drag that was moved away from them landed outside the dialog and closed it.
+- A tap that only closed a list of suggestions left focus where it was. The tap is sent once more, as it already was for native fields (amends D851).
+- `£5 off` was refused in the mode that sends keys. Text outside ASCII is pasted.
+
+**`open Settings`** in an app with no settings in sight opens the phone's.
+
+## D1417. A button named with its row is that row's, and a list shown a page at a time is read whole (2026-12-24)
+
+**Problem.** One blind job marked members as paid on a web page with 14 people on three pages. It took 45 calls. A web page drawn as cards gives its rows no box of their own, so `Mark paid in Dev Malik` took the first `Mark paid` after the name. When that person had no such button, it was the next person's. A test page with the same shape showed it: the wrong person's button would have been pressed, with a reply that said `ok`.
+
+**Decision.**
+
+- The rows of a page are told apart by what the tree still has: its order, its nesting, the gaps between lines, and which lines are alike. A control is taken only when it is certain to stand in the row asked for. Otherwise the step stops and says that the row shows no such control of its own. Nothing falls back to the nearest one.
+- `Previous · Page 2 of 3 · Next` and `6-10 of 14` say that a list goes on. `read` goes through the other pages and gives them all, up to 12. `X in Y` turns to the page that holds Y, and back when none does. A page with fields to fill in is not turned: a form in steps looks the same.
+- When a name fits several controls, the reply to a `do` says how to name the row (`Edit in Anna Lee`) before it offers refs.
+
+- The only control of its name on a page is a row's own when it stands in a box among rows as wide.
+
+**Not done.** A row whose name stands on two pages goes to the first one found.
+
+## D1418. A page of Settings is opened by its title (2026-12-24)
+
+**Problem.** A job of `Personal dictionary` took 16 turns. The search of Android 14's own Settings answers `No results` for that name, and the job could only look through the pages it was near.
+
+**Decision.** Settings declares each of its pages as an activity with the page's title (about 130 on Android 14). When a step in Settings names something that is not on the page, the phone's agent looks for the one page of that very title and opens it (`open_page`). It does so only when exactly one exported page has the title: `App info` and `Wi-Fi` belong to several, and one of them often needs an app's name. The daemon then checks that the title is on the screen. If any of this fails, the search of Settings is asked as before. Nothing is changed by opening a page.
+
+- A page of Settings with one row and no other word leads on: the dictionary asks for the language first.
+- Bare names of buttons (`Add`, `Save`) are no longer looked up in that search, which has `Add a language` for `Add`.
+- The search of Settings is a package of its own (`com.android.settings.intelligence`). Keys and touches meant for Settings are right there, so `Search = dark` types.
+
+**From the same ten jobs, also changed.**
+
+- `back` after typing only hid the keyboard when what came next was in the page's title: `Add` in `Add to dictionary`. The next entry then overwrote the one before. A title no longer counts as the control.
+- A `set` goes through a long list of choices, up to 40 screens each way (a phone's ringtones are 59 rows), and answers Android when it asks first which app has the list (`Complete action using Sounds`). It looks upwards too when the list opens at its end, and finds the row again when Settings comes back at another place of its page.
+- `scroll down to X` and `scroll up to X` are steps.
+- `read each *` finds files shown as tiles, and a list that stands beside a strip of filters.
+- Buttons that share one long name and stand side by side with nothing between them (`Add volunteer, Overnight, Thu 31 Dec` twice, for two free places) are the same thing, so the first is pressed. Not for names that take something away.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

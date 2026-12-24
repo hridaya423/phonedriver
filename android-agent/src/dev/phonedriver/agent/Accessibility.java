@@ -277,7 +277,9 @@ final class Accessibility {
                 break;
             }
         }
-        return to == null || to.equals(app) ? null : to;
+        // The search of Settings is a package of its own.
+        boolean itsSearch = to != null && "com.android.settings".equals(app) && to.endsWith("android.settings.intelligence");
+        return to == null || to.equals(app) || itsSearch ? null : to;
     }
 
     /**
