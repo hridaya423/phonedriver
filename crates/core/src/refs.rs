@@ -865,6 +865,7 @@ mod tests {
             &ios(&[("person", "Login", 100.0), ("list.bullet", "Items", 140.0)]),
         );
         assert_eq!(named, before);
+        assert!(t.issued(before[1].1) && !t.issued(Ref(99)));
         let bare = assign_labels(&mut t, &ios(&[("", "Login", 100.0), ("", "Items", 140.0)]));
         assert_eq!(bare, before);
         let other = assign_labels(
