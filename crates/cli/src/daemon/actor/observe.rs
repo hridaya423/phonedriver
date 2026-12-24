@@ -732,6 +732,14 @@ impl Actor {
 
     /// Fetches the screen as it is now for resolving a target. It does not replace what the agent was last shown.
     pub(super) async fn fresh(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        self.fresh_screen(s, true).await
+    }
+
+    pub(super) async fn fresh_screen(
+        &mut self,
+        s: &mut Session,
+        wait_for_keyboard: bool,
+    ) -> Result<Rendered, Error> {
         self.hear_events();
         let heard = self.windows_heard;
         let device = self.device()?;
@@ -757,7 +765,7 @@ impl Actor {
             .as_ref()
             .is_some_and(keyboard_up);
         self.keyboard_seen |= shown_up;
-        if !keyboard_up(&tree) && field_focused(&tree) && self.keyboard_seen {
+        if wait_for_keyboard && !keyboard_up(&tree) && field_focused(&tree) && self.keyboard_seen {
             let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
             while !keyboard_up(&tree) && Instant::now() < until {
                 tokio::time::sleep(TREE_STEP).await;
@@ -770,7 +778,7 @@ impl Actor {
         if keyboard_up(&tree) && device.info().id.starts_with("ios:") {
             let since = *self.keyboard_since.get_or_insert_with(Instant::now);
             let rest = KEYBOARD_SETTLE.saturating_sub(since.elapsed());
-            if !rest.is_zero() {
+            if wait_for_keyboard && !rest.is_zero() {
                 tokio::time::sleep(rest).await;
                 tree = device.tree().await?;
             }

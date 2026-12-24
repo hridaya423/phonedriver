@@ -16188,3 +16188,9 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### Foreground logs after dismissing the keyboard
+
+Unnamed logs skip the keyboard waits while keeping the fresh tree, slide checks, keyboard history and rendered app selection. Targeting still waits.
+
+On Linux, `cargo test --locked --offline -p phonedriver --test all -- set::keybench logs:: app_scope:: guard:: readiness:: settle:: --nocapture` passed 44 tests including temporary daemon probes in the exported checkout. With scripted Android trees and a focused field after dismissal, logs took 1,522 ms across 16 reads before and 0.265 ms in one read after. A delayed keyboard still blocked the tap after three reads. A 150 ms read returned the new app. Scope refusal, disconnection and missing package kept codes -32025, -32003 and -32011. No live device or iOS timing check.
