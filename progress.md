@@ -16196,3 +16196,11 @@ Prepared escaped forms and separator-free characters once per reply, including e
 On wh-fixmask (Linux, no Blaze), ran the serial harness with `cargo build --locked --release -p phonedriver` and `WH_SERIAL=1` against b099af112 and the change. Median thread CPU for masking 500 structured elements with 20 synthetic placeholders fell from 14.445 to 1.167 ms. A 237-byte action fell from 16.10 to 6.31 µs. A 25,921-byte plain reply rose from 410 to 436 µs. These exclude device time and serialization.
 
 `cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 4 existing tests and a temporary differential probe. All 8,788 serialized comparisons matched across hide and hide_own, including errors, overlaps, escapes, spacing, cuts and exempt pixels. The probe caught separate mutations removing spaced, escaped and cut masking or the pixel exemption. No device used.
+
+### #103 follow-up · borrowed patterns and plain replies
+
+The raw form now borrows the original string. Spaced matching borrows its suffix and scans candidate starts in the reply, keeping only nonoverlapping byte ranges. This removes the normalized character copy and the full reply character buffer. Distinct escaped forms still occupy memory until masking returns. Dropping them does not guarantee erasure.
+
+On wh-maskrisk, reran the release harness above against b37293de2 and this revision with 20 synthetic placeholders. Median masking CPU fell from 450.49 to 119.70 µs for 25,921 plain bytes, 6.38 to 3.68 µs for 237 bytes and 1.211 to 0.823 ms for 500 elements. A repeat measured 118.43 µs, 3.60 µs and 0.844 ms.
+
+The same Cargo test commands passed 6 integration checks and 5 library checks including the temporary probe. Its 62,500 serialized comparisons against b099af112 matched byte for byte, including overlapping repeats, multibyte starts, Unicode whitespace, escaped controls, cuts, separator-only values and both sides of the spacing threshold. The first integration build lacked two SDK JSON fixtures in the remote copy. Restoring packaging/sdk from HEAD fixed the build.

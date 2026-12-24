@@ -192,19 +192,19 @@ const CUT_FROM: usize = 3;
 
 /// How a secret looks inside a JSON string (a raw tree, a fixture) and inside a quoted string of a snapshot or a
 /// comparison, besides as it is.
-fn forms(secret: &str) -> Vec<String> {
+fn forms(secret: &str) -> Vec<Cow<'_, str>> {
     let json = serde_json::to_string(secret).unwrap_or_default();
     let quoted = format!("{secret:?}");
     let rendered = phonedriver_core::render::escaped(secret);
     let mut forms = vec![
-        json[1..json.len() - 1].to_string(),
-        quoted[1..quoted.len() - 1].to_string(),
-        rendered,
+        Cow::Owned(json[1..json.len() - 1].to_string()),
+        Cow::Owned(quoted[1..quoted.len() - 1].to_string()),
+        Cow::Owned(rendered),
     ];
     forms.retain(|f| f != secret);
     forms.sort();
     forms.dedup();
-    forms.push(secret.to_string());
+    forms.push(Cow::Borrowed(secret));
     forms
 }
 
@@ -214,7 +214,10 @@ fn is_short(secret: &str) -> bool {
 
 enum Pattern<'a> {
     Whole(&'a str),
-    Within { forms: Vec<String>, core: Vec<char> },
+    Within {
+        forms: Vec<Cow<'a, str>>,
+        spaced: Option<(char, &'a str)>,
+    },
 }
 
 fn masker(secrets: &[String]) -> impl Fn(&mut String) + '_ {
@@ -226,7 +229,7 @@ fn masker(secrets: &[String]) -> impl Fn(&mut String) + '_ {
             } else {
                 Pattern::Within {
                     forms: forms(s),
-                    core: s.chars().filter(|c| !is_separator(*c)).collect(),
+                    spaced: spaced_pattern(s),
                 }
             }
         })
@@ -235,9 +238,11 @@ fn masker(secrets: &[String]) -> impl Fn(&mut String) + '_ {
         for pattern in &patterns {
             match pattern {
                 Pattern::Whole(s) => hide_whole(text, s),
-                Pattern::Within { forms, core } => {
+                Pattern::Within { forms, spaced } => {
                     hide_forms(text, forms);
-                    hide_spaced(text, core);
+                    if let Some((first, rest)) = spaced {
+                        hide_spaced(text, *first, rest);
+                    }
                 }
             }
         }
@@ -245,10 +250,10 @@ fn masker(secrets: &[String]) -> impl Fn(&mut String) + '_ {
     }
 }
 
-fn hide_forms(text: &mut String, forms: &[String]) {
+fn hide_forms(text: &mut String, forms: &[Cow<'_, str>]) {
     for form in forms {
-        if text.contains(form.as_str()) {
-            *text = text.replace(form.as_str(), MASK);
+        if text.contains(form.as_ref()) {
+            *text = text.replace(form.as_ref(), MASK);
         }
     }
 }
@@ -290,34 +295,31 @@ pub fn hide_own(result: &mut Result<Value, RpcError>, carried: &[String]) {
     }
 }
 
-/// Masks `secret` where it shows with separators between its characters: `4000 1234 1234 1234` for
-/// `4000123412341234`.
-fn hide_spaced(text: &mut String, core: &[char]) {
-    if core.len() < SPACED_FROM || !text.contains(core[0]) {
-        return;
+fn spaced_pattern(secret: &str) -> Option<(char, &str)> {
+    let mut chars = secret.char_indices().filter(|(_, c)| !is_separator(*c));
+    let (at, first) = chars.next()?;
+    if 1 + chars.count() < SPACED_FROM {
+        return None;
     }
-    let mut chars = Vec::with_capacity(text.chars().count());
-    chars.extend(text.char_indices());
+    Some((first, &secret[at + first.len_utf8()..]))
+}
+
+fn hide_spaced(text: &mut String, first: char, rest: &str) {
     let mut spans = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i].1 == core[0] {
-            let (mut j, mut k) = (i, 0);
-            while j < chars.len() && k < core.len() {
-                if chars[j].1 == core[k] {
-                    k += 1;
-                } else if !(k > 0 && is_separator(chars[j].1)) {
-                    break;
-                }
-                j += 1;
-            }
-            if k == core.len() {
-                spans.push((chars[i].0, chars.get(j).map_or(text.len(), |c| c.0)));
-                i = j;
-                continue;
-            }
+    let mut end = 0;
+    for (start, _) in text.match_indices(first) {
+        if start < end {
+            continue;
         }
-        i += 1;
+        let mut tail = text[start + first.len_utf8()..].chars();
+        if rest
+            .chars()
+            .filter(|c| !is_separator(*c))
+            .all(|c| tail.find(|ch| !is_separator(*ch)) == Some(c))
+        {
+            end = text.len() - tail.as_str().len();
+            spans.push((start, end));
+        }
     }
     for (start, end) in spans.into_iter().rev() {
         text.replace_range(start..end, MASK);
