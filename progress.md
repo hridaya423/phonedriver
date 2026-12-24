@@ -16188,3 +16188,7 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24 · Clock search in do (D1423)
+
+All three b025 Clock runs tapped @e15 Tokyo and then looked for Add city in Settings. Reconstructed the later visible results as Android nodes. On wh-clock, `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test -p phonedriver --test all repeated_search -- --nocapture` at b099af112 sent a gesture after text entry and reported success (759 ms). With the fix, the same daemon request stopped at step 2 with -32008, the field and four matching buttons, and no gesture after typing (256 ms). These are single two-step replay timings. The original screen at tap time and whole-job savings remain unverified. Final `cargo test -p phonedriver --test all set::` with the same jar passed all 10 tests.

@@ -1222,3 +1222,71 @@ async fn a_toggle_the_app_does_not_turn_is_not_reported_and_its_tap_is_sent_once
     );
     assert!(!rig.form.lock().unwrap().terms);
 }
+
+#[tokio::test]
+async fn repeated_search_does_not_tap_the_focused_query() {
+    fn screen(query: &str) -> RawTree {
+        let mut nodes = vec![
+            json!({"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}),
+            json!({"p":0,"w":1,"cls":FIELD,"text":query,"b":[0,10,360,60],"f":"vVeEF","a":["tap","set_text"]}),
+        ];
+        if query.is_empty() {
+            nodes[1]["desc"] = json!("Search");
+        } else {
+            for (i, name) in [
+                "Tokyo, Japan",
+                "Yokohama, Kanagawa, Japan",
+                "Tama, Tokyo, Japan",
+                "Ota City, Tokyo, Japan",
+                "Setagaya City, Tokyo, Japan",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let y = 80 + i * 60;
+                nodes.push(json!({"p":0,"w":1,"cls":BUTTON,"text":name,"b":[0,y,360,y+50],"f":"vVe","a":["tap"]}));
+            }
+        }
+        let tree = json!({"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":nodes});
+        RawTree::from_android_json(&tree.to_string(), Scale { density: 1.0 }).unwrap()
+    }
+    let fake = Arc::new(FakeDevice::new(vec![screen("")]));
+    fake.on_text(|_| Some(vec![screen("Tokyo")]));
+    let home = tempfile::tempdir().unwrap();
+    let daemon = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_owned(),
+        },
+    );
+    daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let steps = [
+        pairs(&[("Search", "Tokyo")]),
+        json!({"kind":"tap","target":{"text":"Tokyo"}}),
+    ];
+    let reply = daemon
+        .call("s", "batch", json!({"reach": true, "steps": steps}))
+        .await
+        .unwrap();
+    let failure = &reply["failed"];
+    assert_eq!(failure["step"], 2);
+    assert_eq!(failure["error"]["code"], -32008);
+    let choices = failure["error"]["data"]["matches"].as_array().unwrap();
+    for city in ["Tokyo, Japan", "Tama, Tokyo, Japan"] {
+        assert!(
+            choices
+                .iter()
+                .any(|line| line.as_str().unwrap().ends_with(&format!("\"{city}\"")))
+        );
+    }
+    let calls = fake.calls();
+    let typed = calls
+        .iter()
+        .position(|c| matches!(c, Call::Text(_)))
+        .unwrap();
+    assert!(
+        !calls[typed + 1..]
+            .iter()
+            .any(|c| matches!(c, Call::Gesture(_)))
+    );
+}

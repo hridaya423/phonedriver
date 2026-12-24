@@ -13753,3 +13753,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1423. A search can match its own input (2026-12-24)
+
+After `Search = Tokyo`, the next `Tokyo` in a `do` matched the focused textbox exactly. The buttons included both “Tokyo, Japan” and “Tama, Tokyo, Japan”. Tapping the field left the picker open, so the next step looked elsewhere for Add city.
+
+When a plain tap repeats the value of a single public Search field immediately after setting it, and the focused input still holds that value, report ambiguity if a tappable button label contains that value. Include the field and matching buttons so the caller can choose by ref. Picking the first result would silently choose between places. Explicit targets and standalone taps keep their usual meaning.
