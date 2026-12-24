@@ -16188,3 +16188,9 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24. Borrow the last screen for automatic pictures (D1422)
+
+The daemon borrows the reply screen through the picture check. A missing screen still takes a fresh read. On Linux, a temporary daemon probe with FakeDevice compared replies, tree reads and device calls against b099af112. All 36 rows matched byte for byte (24 and 25 buttons, small and large WebViews and five Android captures, each missing, cached, changed behind the cache or with touch marks). The small WebView took a screenshot during the preceding snapshot in cached cases. The full call order matched there too.
+
+Blaze was absent. With the snapshot's agent jar, `cargo test --locked -p phonedriver --lib` passed 62 and `cargo test --locked -p phonedriver --test all daemon::` passed 53 including the probe. The temporary `cargo run --release -p phonedriver-core --example hunt` measured median microseconds per 100 checks across nine batches. rn_list went from 159 to under 1, Honor Wikipedia from 118 to 1 and 1,000 named buttons from 4,278 to 48. This measures the check alone. RPC and device work are unchanged.

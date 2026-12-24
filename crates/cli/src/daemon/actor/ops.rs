@@ -1397,26 +1397,25 @@ impl Actor {
             });
         }
         let device = self.device()?;
+        let fresh;
         let now = if p.drawn && s.last.is_some() {
-            s.last.clone()
+            s.last.as_ref()
         } else if p.marks || p.within.is_some() || p.unlabeled || p.unexplained || p.drawn {
-            Some(self.fresh(s).await?)
+            fresh = self.fresh(s).await?;
+            Some(&fresh)
         } else {
             None
         };
         // A map or a game in a web page can be a few marks on one color.
         let page = p.drawn
-            && now
-                .as_ref()
-                .and_then(Rendered::unlisted_page)
-                .is_some_and(|e| {
-                    let screen = self.screen_size();
-                    e.bounds.area() > DRAWN * screen.w * screen.h
-                });
-        if p.drawn && !page && now.as_ref().is_some_and(|now| now.elements.len() > LISTED) {
+            && now.and_then(Rendered::unlisted_page).is_some_and(|e| {
+                let screen = self.screen_size();
+                e.bounds.area() > DRAWN * screen.w * screen.h
+            });
+        if p.drawn && !page && now.is_some_and(|now| now.elements.len() > LISTED) {
             return Ok(no_picture());
         }
-        let part = match (&p.within, &now) {
+        let part = match (&p.within, now) {
             (Some(target), Some(now)) => {
                 let found = s.resolve_read(target, now)?;
                 let Some(e) = found.element else {
@@ -1428,7 +1427,7 @@ impl Actor {
             }
             _ => None,
         };
-        let controls: Option<Vec<Element>> = match (p.unlabeled, &now) {
+        let controls: Option<Vec<Element>> = match (p.unlabeled, now) {
             (true, Some(now)) => {
                 let root = part.map(|(r, _)| r);
                 let found = now.unlabeled(root).map_err(|r| Error::Refused {
@@ -1467,7 +1466,7 @@ impl Actor {
             Vec::new()
         };
         if p.unexplained || p.drawn {
-            let mut explained = now.as_ref().map(Rendered::explained).unwrap_or_default();
+            let mut explained = now.map(Rendered::explained).unwrap_or_default();
             let bar = self
                 .shown
                 .lock()
