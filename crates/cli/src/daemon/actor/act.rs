@@ -3854,6 +3854,8 @@ impl Actor {
         let mut last = None;
         let may_fling = frames_flow(&*device) && device.info().id.starts_with("android:");
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
+        let on_ios = !device.info().id.starts_with("android:");
+        let mut cut_short = false;
         let mut sorted = true;
         let (mut pulls, mut pulling, mut ahead) = (0u32, true, None);
         let zones = self.zones().await?;
@@ -3981,6 +3983,17 @@ impl Actor {
                     }
                 },
             };
+            // A page on a sheet that is dragged down at its top takes the sheet along: Contacts asked whether to
+            // discard the new contact. Rows that moved less than the finger did are at the top, whatever the list says.
+            if dir == Direction::Up && idle < 2 && on_ios {
+                let list = holder.and_then(|h| now.index_of(h));
+                let above =
+                    list.is_some_and(|i| now.elements[i].actions.contains(Actions::SCROLL_UP));
+                if cut_short || !above {
+                    idle = 2;
+                    continue;
+                }
+            }
             // A fling moves nothing on the iOS runner, and on a Simulator its coast shows 24 rows a second where drags
             // that rest show 40 (decision D1369).
             let fling = far && may_fling;
@@ -3991,6 +4004,10 @@ impl Actor {
             };
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
+            let finger = g.fingers.first().and_then(|f| {
+                let (from, to) = (f.first()?, f.last()?);
+                Some((to.at.y - from.at.y).abs())
+            });
             let done = if fling {
                 let started = self.begin_action();
                 device.gesture(g).await?;
@@ -4006,6 +4023,10 @@ impl Actor {
             last = Some(done.st);
             let mut next = Box::new(done.now);
             let moved = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
+            cut_short = holder
+                .and_then(|h| super::look::shifted(&now, &next, h, dir))
+                .zip(finger)
+                .is_some_and(|(by, finger)| by.abs() < finger - 2.0 * gesture::PULL_LEAD);
             idle = match (moved, done.at_the_end) {
                 (true, _) => 0,
                 (false, true) => idle.max(1) + 1,

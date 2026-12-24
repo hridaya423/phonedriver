@@ -1039,7 +1039,26 @@ impl Actor {
             Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
             Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, &now, sub)).await,
             Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, &now, sub)).await,
-            Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, &now, sub)).await,
+            Way::Dropdown(e) => {
+                let ios = !self.device()?.info().id.starts_with("android:");
+                let parts = super::pick::Moment::parse(&f.value).and_then(|m| m.parts());
+                match parts.filter(|_| ios) {
+                    Some([day, time]) => {
+                        let part = |want: Want| SetField {
+                            value: want.to_string(),
+                            ..f.clone()
+                        };
+                        Box::pin(self.set_field(s, p, &part(day), label.clone(), None)).await?;
+                        Box::pin(self.set_field(s, p, &part(time), label.clone(), None))
+                            .await
+                            .map(|mut done| {
+                                done.0.shows = format!("{day} {}", done.0.shows);
+                                done
+                            })
+                    }
+                    None => Box::pin(self.set_dropdown(s, f, &label, e, &now, sub)).await,
+                }
+            }
             Way::Picker(e, want) => {
                 let done =
                     Box::pin(self.set_picker(s, f, &label, e.clone(), want, &now, &sub)).await;

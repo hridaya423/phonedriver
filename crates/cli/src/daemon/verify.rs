@@ -242,13 +242,16 @@ impl Verify {
         let twice = matches!(&self.expect, Expect::Appended { text, .. }
             if !text.is_empty() && value.ends_with(&text.repeat(2)) && !want.ends_with(&text.repeat(2)));
         let ok = match &self.expect {
-            Expect::Exactly(t) => value == t || self.phone_formatted(value),
+            Expect::Exactly(t) => {
+                value == t || capitalised(t, value) || self.phone_formatted(value)
+            }
             Expect::Appended {
                 before,
                 at_end: true,
                 ..
             } => {
                 value == want
+                    || capitalised(&want, value)
                     || (before.is_empty() && self.phone_formatted(value))
                     || (!before.is_empty() && same_phone_number(&want, value))
             }
@@ -356,6 +359,19 @@ fn shown(name: &str, value: Option<&str>, secure: bool) -> String {
         Some(v) if !v.is_empty() => format!("{name} shows {}", phonedriver_core::render::quote(v)),
         _ => format!("{name} shows nothing"),
     }
+}
+
+/// Whether the keyboard did no more to the text than start its sentences with a capital, as an iPhone's does.
+fn capitalised(typed: &str, shown: &str) -> bool {
+    let mut starts = true;
+    let mut ended = false;
+    typed.chars().count() == shown.chars().count()
+        && typed.chars().zip(shown.chars()).all(|(t, s)| {
+            let same = t == s || starts && t.is_lowercase() && t.to_uppercase().eq([s]);
+            starts = t == '\n' || t.is_whitespace() && (ended || starts);
+            ended = matches!(t, '.' | '!' | '?');
+            same
+        })
 }
 
 fn is_prefix(value: &str, want: &str) -> bool {

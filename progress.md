@@ -16173,6 +16173,10 @@ By hand on Android 14, after D1420: a note asked for in `Keep Notes` found in th
 
 **Checks.** macOS: 62 and 298 passed, 0 failed. Linux: clippy clean, 516 of 516 passed. Breaks B1 (secrets) and B7 (guard) failed their property tests, as they should. Not run: iOS.
 
+**`do` on an iPhone (D1421).** The tool was built on Android phones; this was its first check on iOS. On an iPhone 13 Pro Max (iOS 27.0.1, USB), with the test app and read-only pages of Settings: a job of ten steps, three pages of Settings read, `Row 412` found in a list of numbered rows and a web form read, all right. On an iPhone 17 Simulator (iOS 26.5) agents did five jobs: a calendar appointment, a list of reminders, a contact added, two contacts changed and deleted, two accessibility settings. The first round found that a date set in Calendar's form saved the form before its end was set (an appointment to 16:30 for 16:15). After the fix 10 of 10 runs were right, read from the Simulator's own databases, with other data for the second run of each. The faults and their causes are in D1421. The 28 earlier Android jobs on the same code: 28 right of 28.
+
+*Checks.* Linux: clippy clean, 516 passed, 0 failed. Breaks B1 (secrets) and B7 (guard) failed their property tests, as they should, before the change to pickers. Windows, on the commit before (D1420): clippy clean, 495 passed, 0 failed. The iPhone itself was not asked again after the changes to capitals, greyed-out buttons and pickers; the Simulator was. Two early failures of Calendar and Reminders were the Simulator's: `simslim` had turned their services off.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.

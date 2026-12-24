@@ -30,7 +30,7 @@ pub fn step(line: &str) -> Result<Value, String> {
         }));
     }
     if let Some((field, value)) = line.split_once(" = ") {
-        let (field, value) = (field.trim(), value.trim());
+        let (field, value) = (without_verb(field.trim()), value.trim());
         let value = quoted(value).unwrap_or(value);
         if let Some(field) = secret(field) {
             return Ok(json!({
@@ -170,6 +170,16 @@ pub fn step(line: &str) -> Result<Value, String> {
         }
     }
     Ok(tap(line))
+}
+
+/// `type First name = Ada` names the field `First name`; `Type of event = Party` is a label.
+fn without_verb(field: &str) -> &str {
+    ["type ", "set ", "enter ", "fill in ", "fill "]
+        .iter()
+        .find_map(|verb| field.strip_prefix(verb))
+        .map(str::trim)
+        .filter(|rest| !rest.is_empty() && !rest.starts_with("of "))
+        .unwrap_or(field)
 }
 
 /// What follows `secret ` in `secret Password = …`.

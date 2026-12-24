@@ -47,7 +47,12 @@ struct Leg {
 /// edge counts when it lies inside what scrolls in both reads. One that lies on its border may belong to a row
 /// that is cut off there, which is the only part of a row 150 points tall that two reads share. `None` when no edge
 /// is inside in both, as with cards a screen tall.
-fn shifted(before: &Rendered, after: &Rendered, holder: Ref, direction: Direction) -> Option<f32> {
+pub(super) fn shifted(
+    before: &Rendered,
+    after: &Rendered,
+    holder: Ref,
+    direction: Direction,
+) -> Option<f32> {
     let ((was_in, was), (is_in, is)) = (
         rows(before, holder, direction)?,
         rows(after, holder, direction)?,

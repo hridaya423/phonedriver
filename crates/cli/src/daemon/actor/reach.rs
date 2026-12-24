@@ -30,6 +30,9 @@ const DECLINES: &[&str] = &[
 /// How many of `DECLINES` a page that an app opens on is answered with; the rest close what may be the app's own.
 const FIRST: usize = 6;
 
+/// How many screens back a form that was typed in may be.
+const FORM_PAGES: usize = 4;
+
 const MENUS: &[&str] = &[
     "more options",
     "more",
@@ -296,7 +299,7 @@ fn word(w: &str) -> String {
     let stem = match w.strip_suffix("ies") {
         Some(stem) if stem.len() > 1 => format!("{stem}y"),
         _ => match w.strip_suffix('s') {
-            Some(stem) if stem.len() > 2 && !stem.ends_with('s') => stem.to_string(),
+            Some(stem) if stem.len() > 2 && !stem.ends_with('s') && w != "news" => stem.to_string(),
             _ => w.to_string(),
         },
     };
@@ -490,6 +493,8 @@ fn less(now: &Rendered, want: &str, field: bool) -> Option<Element> {
         true => !has.is_empty() && has.iter().all(|w| want.contains(w)),
         false => act.is_some_and(|act| has == std::slice::from_ref(act)),
     })
+    // `add field` of a contact opens a list of other fields; it is not the `Add` of `add email`.
+    .filter(|e| field || !folded(e).ends_with(" field"))
     .or_else(|| (!field && !hands).then(tab).flatten())
 }
 
@@ -725,7 +730,10 @@ fn only_names_the_page(s: &Session, target: &Target, now: &Rendered) -> bool {
             Err(e) => matches!(e, Error::Ambiguous { .. }),
         }
         && named.all(|i| {
-            !answers(&now.elements[i]) && !now.ancestors(i).any(|a| answers(&now.elements[a]))
+            let e = &now.elements[i];
+            // Reminders' `Add List`, greyed out while its lists load, is no page of that name.
+            let greyed = e.role == Role::Button && !e.state.contains(ElementState::ENABLED);
+            !greyed && !answers(e) && !now.ancestors(i).any(|a| answers(&now.elements[a]))
         })
 }
 
@@ -2202,11 +2210,19 @@ impl Actor {
             return Ok(Some(done));
         }
         let mut passed = std::mem::take(&mut self.passed);
+        // `close` of the new contact in Contacts on iOS throws away what was typed into it.
+        let here = self.fresh(s).await?;
+        let typed = [&here]
+            .into_iter()
+            .chain(&passed)
+            .chain(s.pages.iter().rev().take(FORM_PAGES))
+            .any(|page| page.header.app == here.header.app && editing(page));
         let mut declined = unasked(params, params.action.clone());
         declined.expect.clone_from(&params.expect);
         declined.expect.extend(
             DECLINES
                 .iter()
+                .filter(|d| !typed || !matches!(**d, "Close" | "Dismiss"))
                 .map(|d| Order::Dismiss((*d).into()).to_string()),
         );
         if !params.expect.iter().any(|o| o.starts_with("alerts:")) {
@@ -2224,6 +2240,14 @@ impl Actor {
             }
         }
         let now = self.fresh(s).await?;
+        let ordered = super::reads::scroll_container(&now, Direction::Down).is_some_and(|list| {
+            super::reads::numbered_distance(&target, &now, Direction::Down).is_some()
+                || super::reads::sorted_distance(&target, &now, Direction::Down, Some(list.r#ref))
+                    .is_some()
+        });
+        if !field && ordered && self.scroll_to(s, params, want, Direction::Down).await? {
+            return self.act_on(s, params.clone()).await.map(Some);
+        }
         if passed.is_empty() && !looks(&now).is_empty() {
             let consent = Consent {
                 approval: params.approval,

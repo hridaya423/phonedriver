@@ -13709,6 +13709,23 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 - A web page's list says what it holds after a choice, from the read of D1419. When that is something else the step fails.
 - `getprop ro.serialno` that answers with nothing is asked once more.
 
+## D1421. `do` on an iPhone: a form that was typed in is not closed, and long lists are searched to the row (2026-12-24, amends D1415, D1420)
+
+**Seen.** The first jobs of `do` on an iPhone 13 Pro Max (iOS 27.0.1) and an iPhone 17 Simulator (iOS 26.5). The tool had been built on Android.
+
+- **`Close` on a form.** What is not found is looked for behind an offer or a notice, so `Not now`, `Close` and their like are pressed first. In Contacts that was the button that throws a new contact away. `Close` and `Dismiss` are no longer pressed when this page, or one of the last four of the same app, holds typed text. Android has the same code.
+- **A sheet dragged off.** A search upward went on at the top of a sheet and pulled the sheet down, which asks whether to discard the contact. On the Simulator the list goes on saying that it scrolls up when it does not. On iOS a search upward now ends when the rows moved less than the finger, or when the list says it is at its top.
+- **A long list.** `tap Row 412` stopped after six screens. Where the rows are numbered or in alphabetical order, a step now goes by the order, as `scroll` with `until` did.
+- **`type Company = Kite Works`** is the field `Company`. `Type of event = Party` stays a label.
+- **Capitals.** An iPhone's keyboard starts a sentence with a capital, and `met at the fair` was reported as not set. A text that differs in nothing but that is taken, and the reply shows what the field holds.
+- **A date set in a form saved the form.** Calendar leaves the wheels of the start open in its form. With wheels on screen before the tap, a `Done` was taken for the picker's, and it is the form's: the event was saved before its end was set. On iOS a button that confirms and was there before the tap belongs to the page.
+- **A day with a time.** `Starts = 2027-01-14 15:30` is set on iOS as the day and then the time, as Calendar and Reminders have a control for each. A time whose wheels were open already was closed by the tap that should open it, so it is tapped again.
+- **`add email`** pressed Contacts' `add field`, since `field` is left out of a name. It is no longer the bare `Add`.
+- **`News` is not `New`.** The plural was taken off, `New` counts as `Add`, and a step `Add` on the home screen opened the News app.
+- **A button that is greyed out** is not the title of a page: `Add List` was answered with `already on "Add List"`.
+
+**Limits.** The tool `simslim` turns off the services that Calendar and Reminders need in every Simulator it finds: both then grey out `Add`, and a job there ends with nothing made. `scroll up` as a step of its own still pulls a sheet that is at its top. How far an upward drag moves the rows was measured on the Simulator only.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

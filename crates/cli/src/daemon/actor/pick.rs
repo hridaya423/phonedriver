@@ -284,6 +284,14 @@ pub(super) struct Moment {
 }
 
 impl Moment {
+    /// The day and the time apart, as a form that has a control for each takes them.
+    pub(super) fn parts(self) -> Option<[Want; 2]> {
+        let ((year, month, Some(day)), Some((hour, minute))) = (self.date, self.time) else {
+            return None;
+        };
+        Some([Want::Date { year, month, day }, Want::Time { hour, minute }])
+    }
+
     /// `28 Dec 2026 16:30`, `2026-12-28T16:30`, `May 2027`, `2027-05`.
     pub(super) fn parse(text: &str) -> Option<Moment> {
         let text = text.trim();
@@ -1208,12 +1216,14 @@ impl Actor {
         opening: &mut Opening,
     ) -> Result<ActionResult, Error> {
         let before = s.last.clone();
+        let ios = !self.device()?.info().id.starts_with("android:");
         let (scope, confirms, holds) = match &open.action {
             Action::Tap { target, .. } => {
                 let now = self.fresh(s).await?;
                 let tapped = s.resolve(target, &now).ok().and_then(|found| found.element);
                 opening.wheels = readings(&now, None);
-                if opening.wheels.is_empty() {
+                // Calendar on iOS leaves the wheels of the start open in its form, whose `Done` saves the event.
+                if ios || opening.wheels.is_empty() {
                     opening.page_button = confirm(&now, None).map(|c| c.bounds);
                 }
                 let confirms = tapped
@@ -1246,7 +1256,18 @@ impl Actor {
         let (opened, scope) = if confirms {
             (None, None)
         } else {
-            (Some(Box::pin(self.act_now(s, open)).await?), scope)
+            let again = open.clone();
+            let mut opened = Box::pin(self.act_now(s, open)).await?;
+            // The time of a form whose wheels were open already: the tap closed them (Calendar, iOS 26.5).
+            if ios
+                && !opening.wheels.is_empty()
+                && !holds
+                && matches!(want, Want::Time { .. })
+                && wheels(&self.fresh(s).await?, None).is_empty()
+            {
+                opened = Box::pin(self.act_now(s, again)).await?;
+            }
+            (Some(opened), scope)
         };
         let lead = opened.as_ref().map_or_else(
             || format!("set the open picker to {want}"),

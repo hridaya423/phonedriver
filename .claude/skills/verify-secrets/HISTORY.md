@@ -207,3 +207,5 @@ One paragraph per run, oldest first, moved out of `SKILL.md` unchanged. Add a ne
 2026-12-24, D1416 to D1418, macOS and Linux: text beyond ASCII goes into a web field by paste, and a tap that left the focus on another web field is sent once more before anything is typed. `_property::` passed in the full run, and break B10 failed it as it should. The generators open no web page. Sync commit not moved.
 
 2026-12-24, D1419 and D1420, macOS and Linux: a read of a web page now gives what its fields hold. The page's script never gives what an `input type=password` holds, only that it is filled in; the rest leaves through `Daemon::call` and is masked there. `_property::` passed in the full run, and break B1 failed it as it should. The fake phone's page is a text, so the script itself is not in the property; it was read on a form in WebView 125. Sync commit not moved.
+
+2026-12-24, D1421, Linux: `do` on iOS no longer closes a form that holds typed text, and a text that differs from what was asked in sentence capitals only counts as set. `_property::` passed in the full run, and break B1 failed it as it should. Sync commit not moved.
