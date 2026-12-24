@@ -16127,6 +16127,14 @@ Then one run of the 28 earlier jobs: 27 right; the 28th ran on a phone another r
 
 **A test that failed on Windows only.** `a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` paused tokio's clock while a real named pipe was being read, so the deadline could pass before the reply. It runs on the real clock now.
 
+**Ten random jobs (D1405 to D1408).** A Sudoku, a drawing, a zoomed map, a shop order, a till receipt, a file manager in Arabic, a server log in a terminal, a playlist from a photo, a parcel label, a torn Wi-Fi note. Blind, two runs each: 16 of 19 right (one run never started), about 1,300 thousand tokens for the ten. Of the three misses two were the drawn map (no zoom, now 6 of 6), one the shop order, which stops at the approval prompt with nobody there to answer and is meant to. After the fixes the set led to, which is no blind number, tokens per run for the ones already repeated: Sudoku 121 to 63 thousand, files 63 to 50, terminal 142 to 53, drawing 82 to 79.
+
+Tried and taken back: naming `screenshot` in the tool's description. Agents then ended every call with a picture and went step by step; the file job rose from 63 to 204 thousand.
+
+One run each of the 28 earlier jobs and the second set on the same build: 33 of 33 right; the rule for bare buttons was narrowed again after it (D1407).
+
+By hand on Android 14: two shell commands typed, run and read in one call; a closed curve and a line drawn, looked at in the picture; a file saved under a name through the system's dialog; two reminders in a new medicine in one call of 15 steps.
+
 **Checks.** macOS: `cargo clippy -p phonedriver --all-targets -- -D warnings` clean, `cargo test -p phonedriver`: 61 and 298 passed, 0 failed. Linux: clippy clean, 514 of 515 passed; the one failure was two `android_forks` tests on the same ports, which CI keeps apart, and all three pass alone.
 
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)

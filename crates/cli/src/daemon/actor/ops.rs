@@ -1297,6 +1297,34 @@ impl Actor {
         )
     }
 
+    /// Takes the screen's picture for the reply of the call this step is of.
+    pub(super) async fn picture(
+        &mut self,
+        s: &mut Session,
+        step: usize,
+    ) -> Result<ActionResult, Error> {
+        let mut seen = self.look(s, None).await?;
+        seen.rows = Vec::new();
+        seen.nochange = None;
+        if self.pictures.len() == PICTURES {
+            seen.summary = format!("no picture: a call brings {PICTURES} at most");
+            return Ok(seen);
+        }
+        let shot = ScreenshotParams {
+            inline_only: true,
+            ..Default::default()
+        };
+        let taken = self.screenshot(s, shot).await?.data_b64.unwrap_or_default();
+        seen.summary = match self.pictures.iter().find(|(_, had)| *had == taken) {
+            Some((had, _)) => format!("the picture is as after step {had}"),
+            None => {
+                self.pictures.push((step, taken));
+                "took a picture, below".into()
+            }
+        };
+        Ok(seen)
+    }
+
     /// With `marks`, boxes every element that takes a tap, a long press or text, labelled with the ref a tap on it
     /// would use. Screenshots are one pixel per point, so element bounds are pixel coordinates.
     pub(super) async fn screenshot(
@@ -1304,6 +1332,12 @@ impl Actor {
         s: &mut Session,
         p: ScreenshotParams,
     ) -> Result<ScreenshotResult, Error> {
+        if p.kept {
+            return Ok(ScreenshotResult {
+                kept: std::mem::take(&mut self.pictures),
+                ..no_picture()
+            });
+        }
         let inline = p.inline || p.inline_only;
         let keep = !p.inline_only;
         self.need(
@@ -1398,7 +1432,12 @@ impl Actor {
                 return self.unexplained(image, explained, inline, keep).await;
             }
             let listed = now.as_ref().map_or(0, |now| now.elements.len());
-            if listed > LISTED || !drawn(&image, &explained)? {
+            // A map or a game in a web page can be a few marks on one color.
+            let page = now
+                .as_ref()
+                .and_then(Rendered::unlisted_page)
+                .is_some_and(|e| e.bounds.area() > DRAWN * (image.width * image.height) as f32);
+            if !page && (listed > LISTED || !drawn(&image, &explained)?) {
                 return Ok(no_picture());
             }
         }
@@ -1538,6 +1577,7 @@ impl Actor {
             origin,
             unlabeled: strip_refs,
             unexplained: None,
+            kept: Vec::new(),
         })
     }
 
@@ -1629,6 +1669,7 @@ impl Actor {
         }
         let first = parts.first();
         Ok(ScreenshotResult {
+            kept: Vec::new(),
             path: first.map(|p| p.path.clone()).unwrap_or_default(),
             width: first.map_or(0, |p| p.width),
             height: first.map_or(0, |p| p.height),
@@ -1785,6 +1826,8 @@ async fn on_top(device: &dyn Device, app: &AppId) -> bool {
     })
 }
 
+/// How many pictures the steps of one call bring.
+const PICTURES: usize = 12;
 /// The share of the screen that is drawn with no words for it before its picture is worth sending.
 const DRAWN: f32 = 0.12;
 /// A screen that lists more than this says enough: what is unexplained there is mostly the dimmed page under a dialog.
@@ -1817,6 +1860,7 @@ fn no_picture() -> ScreenshotResult {
         origin: None,
         unlabeled: Some(Vec::new()),
         unexplained: None,
+        kept: Vec::new(),
     }
 }
 

@@ -600,6 +600,9 @@ pub struct ScreenshotResult {
     pub scale: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_b64: Option<String>,
+    /// The pictures the steps of the last call took: the step's place among those done, and the picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<(usize, String)>,
     /// How many elements were boxed, when the screenshot asked for marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<u32>,
@@ -668,6 +671,9 @@ pub struct ScreenshotParams {
     /// The whole screen, and only when a good part of it is drawn with nothing in the snapshot that says what it is.
     #[serde(default)]
     pub drawn: bool,
+    /// No picture of now, and the ones the `Picture` steps of the last call took.
+    #[serde(default)]
+    pub kept: bool,
     /// Also name what comes and goes on the screen by itself, for a comparison to leave out: the on-screen keyboard
     /// and on Android toasts, a heads-up notification and the text caret. Of a whole screen only.
     #[serde(default)]
@@ -1298,6 +1304,8 @@ pub enum Step {
     Select {
         matching: String,
     },
+    /// The screen's picture where the step stands, kept for the reply of the whole call.
+    Picture,
     /// Every row of a list that fits, opened, read and closed again.
     Each {
         matching: String,
@@ -1438,6 +1446,9 @@ impl Step {
                 }),
                 _ => Err("a select step's `matching` is text".into()),
             };
+        }
+        if v["kind"] == "picture" {
+            return Ok(Step::Picture);
         }
         if v["kind"] == "each" {
             return match v["matching"].as_str().map(str::trim) {

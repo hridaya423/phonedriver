@@ -3,18 +3,65 @@ use super::*;
 /// Packages of one maker share most of their text, so a typo in a package is a few letters, not a third of it.
 pub(super) const PACKAGE_WITHIN: f32 = 0.1;
 
+/// The names a phone's own app of one kind goes by. An agent writes the name its last phone had: in 4 of 10 unseen jobs
+/// the first call asked for "Photos" or "Chrome" on a phone whose app is Gallery or another browser.
+const APP_KINDS: [&[&str]; 13] = [
+    &["photos", "gallery"],
+    &["chrome", "safari", "browser", "internet"],
+    &["files", "file manager", "file explorer"],
+    &["messages", "messaging", "sms"],
+    &["phone", "dialer"],
+    &["contacts", "people"],
+    &["mail", "email"],
+    &["maps"],
+    &["music"],
+    &["calculator"],
+    &["calendar"],
+    &["clock"],
+    &["notes", "notepad"],
+];
+
+/// The installed apps that do what the app `query` names does on another phone.
+pub(super) fn same_kind<'a>(installed: &'a [App], query: &str) -> Vec<&'a App> {
+    let plain = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty() && !["google", "samsung", "app", "my"].contains(w))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let asked = plain(query);
+    let Some(kind) = APP_KINDS.iter().find(|k| {
+        k.iter()
+            .any(|n| asked == *n || asked.strip_suffix(" player") == Some(n))
+    }) else {
+        return Vec::new();
+    };
+    installed
+        .iter()
+        .filter(|a| {
+            let name = format!(" {} ", plain(&a.name));
+            kind.iter().any(|n| name.contains(&format!(" {n} ")))
+        })
+        .collect()
+}
+
 /// An app by package, then by name in any case, then by a name that contains the text; a close misspelling is `NotFound`
 /// with the names it might have meant.
 pub(super) fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
     let q = query.to_lowercase();
-    let steps: [fn(&App, &str, &str) -> bool; 3] = [
+    let steps: [fn(&App, &str, &str) -> bool; 4] = [
         |a, query, _| a.id.0 == query,
         |a, _, q| a.name.to_lowercase() == q,
+        |a, _, q| {
+            let closed = |s: &str| s.to_lowercase().replace([' ', '-'], "");
+            closed(&a.name) == closed(q)
+        },
         |a, _, q| a.name.to_lowercase().contains(q),
     ];
     // Any app can take a package's name as its own, so such a query finds that package or nothing (decision D993).
     let by_name = !reads_as_package(query);
-    for step in steps.into_iter().take(if by_name { 3 } else { 1 }) {
+    for step in steps.into_iter().take(if by_name { 4 } else { 1 }) {
         let hits: Vec<&App> = installed.iter().filter(|a| step(a, query, &q)).collect();
         match hits.as_slice() {
             [] => {}
@@ -42,6 +89,7 @@ pub(super) fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App,
     };
     let wanted = words(query);
     let package_shaped = query.contains('.') && !query.contains(char::is_whitespace);
+    let apps = installed;
     let mut close: Vec<(f32, &App)> = installed
         .iter()
         .map(|a| {
@@ -73,12 +121,16 @@ pub(super) fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App,
         } else {
             Vec::new()
         };
+    let mut like: Vec<&App> = close.into_iter().map(|(_, a)| a).collect();
+    if like.is_empty() {
+        like = same_kind(apps, query);
+    }
     Err(Error::NoApp {
         query: query.to_string(),
-        similar: close
+        similar: like
             .into_iter()
             .take(5)
-            .map(|(_, a)| format!("{} ({})", a.name, a.id.0))
+            .map(|a| format!("{} ({})", a.name, a.id.0))
             .collect(),
         installed,
     })

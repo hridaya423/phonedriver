@@ -13466,6 +13466,50 @@ A tip that Android puts over a switch once it is on (`Color inversion added to Q
 
 **Limits.** D1402 to D1404 are shown on Android 14 only.
 
+## D1405. A page that is fading out is waited for, and `read` starts at the top (2026-12-24, amends D1356)
+
+**Found.** After a tap on a tab, OpenOdo (Compose, Android 14) lists the page that leaves and the page that comes for up to 0.7 s. Nothing in the tree moves meanwhile, so the reply went out with both, and the next step scrolled the list of the page that was gone. Compose lists only what nothing covers, so the old page's texts are still in their places but cut to slivers.
+
+**Choice.** While two or more texts of the page before are cut like that, the screen has to hold still for 1 s, as a loading page has. Texts lying over each other are no sign: Compose never lists them so.
+
+**Rows alike.** Two equal rows that came into view together while a step scrolled ended the search, and the step went on to look behind menus. The first of them is taken, as on a screen at rest.
+
+**`read`.** On a page that was scrolled down it told what was below and nothing of what was above, under the words `to its end`. It goes to the page's beginning first, over 12 screens at most, and says so when there is more above. A row the edge of the list cuts is not listed as an entry of its own.
+
+**Shown by.** Three duplicate entries deleted from a log of nine and the log read back, 16 steps in one `do`; the same job took an agent 13 to 30 turns.
+
+**Limits.** Android only. A list whose text is cut for good by something over it answers 1 s later after each input that brings that about.
+
+## D1406. A page that is only drawn is worked from pictures, several in one call (2026-12-24)
+
+**Found.** A web page that draws on a canvas lists nothing. The reply called it `loading`, and an agent waited for it. A drawn map took one turn per zoom and per picture: 0 of 2 runs finished.
+
+**Choice.** The header says the page lists nothing, and the picture comes with the reply when the page takes more than 12% of the screen. `do` takes `zoom in x,y` and `zoom out`, and `screenshot` between steps, up to 12 in one call; a picture equal to one already sent is not sent again. After it 4 of 4 runs of that job were right.
+
+**Named only beside a picture.** With `screenshot` in the tool's description agents ended every call with one and went on step by step; one job took 204 thousand tokens where it had taken 63 thousand. So the words stand only in the text that comes with a drawn screen.
+
+## D1407. A launch by another phone's app name opens this phone's app of that kind (2026-12-24)
+
+**Found.** In 4 of 10 unseen jobs the first call failed on `no app named "Photos"` or `"Chrome"`: the phone's app was Gallery, or another browser.
+
+**Choice.** For the plain names of thirteen kinds (photos, browser, files, messages, phone, contacts, mail, maps, music, calculator, calendar, clock, notes) a launch opens the only installed app of that kind and says so in the reply. With two of them it fails and names both. A brand that is no phone's own app (WhatsApp, Firefox) still fails. Only a launch does this; clear, stop and uninstall never do.
+
+**Told no, and gone.** An app that closes when its permission is declined ended the job in whatever app was behind it, and the steps went on there. That is an error now, and it names the step `Allow`.
+
+**A bare button is not a row.** The rule that a page's one button without a label stands for a labelled one seen beside it took a file's name for such a label once the file was scrolled away, and opened the "new" dialog. Rows of a list no longer count.
+
+## D1408. A job types into a terminal, draws a stroke and goes through a tour in one call (2026-12-24)
+
+**Found.** Three things took an agent a turn per step. In Termux a paste was reported as typed and never arrived, so each command took a clipboard, a long press and a picture. A circle took sixteen `drag` steps and came out broken. A tour of four tips took four calls to press `Got it`.
+
+**Choice.** With no text field on an Android page, plain ASCII text is sent as keys, and the reply says that the page has to show it. `type …` in `do` first taps the page's one big view when no keyboard is up. `draw x,y x,y …` is one stroke through the points, with touches at most 16 points apart. A tip that only says something and has one button (`Got it`, `Understood`) is read into the reply and closed, up to ten in a row, also after the last step.
+
+**Long text.** The long texts of a page are printed whole while they come to 3,000 characters or less together; before, each was cut at 200 and read again in another turn. A long text that changed is printed as it is now, without what it was.
+
+**Names.** `OpenSudoku` finds `Open Sudoku`. A page's only field takes `textbox = …`, and `Name = …` when its own name says name or title, or it has none. Of a song in a list and in the bar of what plays, `hold` takes the row.
+
+**Limits.** Shown on Android 14. Text with other than ASCII characters is still pasted, and Termux drops a paste.
+
 ## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
 
 **Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.

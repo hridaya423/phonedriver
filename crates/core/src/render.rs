@@ -9,7 +9,9 @@ use crate::error::Direction;
 use crate::geometry::{Point, Rect, Size};
 use crate::prune::Node;
 
-const MAX_TEXT: usize = 200;
+pub(crate) const MAX_TEXT: usize = 200;
+/// The long texts of a page are printed whole while they come to no more characters than this: an article, a terminal.
+pub(crate) const PAGE_TEXT: usize = 3000;
 const MASK: &str = "•••";
 
 /// Points of an element above the keyboard that still take a tap.
@@ -439,10 +441,21 @@ impl Rendered {
     }
 
     pub fn loading(&self) -> bool {
+        self.busy() || self.unlisted_page().is_some()
+    }
+
+    /// Something on the screen says that it is loading.
+    pub fn busy(&self) -> bool {
         self.elements.iter().any(|e| {
-            (e.role == Role::ProgressIndicator && !e.state.contains(ElementState::DETERMINATE))
-                || (e.role == Role::WebView && e.children.is_empty())
+            e.role == Role::ProgressIndicator && !e.state.contains(ElementState::DETERMINATE)
         })
+    }
+
+    /// A web page that lists nothing: it has not arrived yet, or it is one drawing and never lists anything.
+    pub fn unlisted_page(&self) -> Option<&Element> {
+        self.elements
+            .iter()
+            .find(|e| e.role == Role::WebView && e.children.is_empty())
     }
 
     /// The elements that share `r`'s parent, `r` among them, in screen order.
@@ -482,6 +495,18 @@ impl Rendered {
         } else {
             self.inline_plan(&shown)
         };
+        let long: usize = (0..self.elements.len())
+            .filter(|&i| shown[i])
+            .flat_map(|i| [&self.elements[i].label, &self.elements[i].value])
+            .flatten()
+            .map(|t| t.chars().count())
+            .filter(|&n| n > MAX_TEXT)
+            .sum();
+        let most = if long > PAGE_TEXT {
+            MAX_TEXT
+        } else {
+            PAGE_TEXT
+        };
         let mut out = self.header_text();
         let lines: Vec<(usize, String)> = (0..self.elements.len())
             .filter(|&i| shown[i])
@@ -489,7 +514,7 @@ impl Rendered {
                 Plan::Own if Some(i) == root => {
                     Some((i, self.line_upto(&self.elements[i], usize::MAX, &names)))
                 }
-                Plan::Own => Some((i, self.line_upto(&self.elements[i], MAX_TEXT, &names))),
+                Plan::Own => Some((i, self.line_upto(&self.elements[i], most, &names))),
                 Plan::Line(l) => Some((i, l.clone())),
                 Plan::Skip => None,
             })
@@ -671,8 +696,10 @@ impl Rendered {
         if let Some(s) = h.settle.filter(|s| !s.settled) {
             parts.push(format!("not settled after {}ms", s.ms));
         }
-        if self.loading() {
+        if self.busy() {
             parts.push("loading".into());
+        } else if self.unlisted_page().is_some() {
+            parts.push("the web page lists nothing: it is loading still, or a drawing".into());
         }
         if h.secure_hidden {
             parts.push("secure content hidden".into());
@@ -1120,7 +1147,7 @@ pub fn json_safe(json: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
-fn quote_upto(s: &str, max: usize) -> String {
+pub(crate) fn quote_upto(s: &str, max: usize) -> String {
     let n = s.chars().count();
     let body = if n > max {
         let head: String = s.chars().take(max).collect();

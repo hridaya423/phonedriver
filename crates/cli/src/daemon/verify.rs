@@ -194,6 +194,13 @@ impl Verify {
             .target
             .or(self.field)
             .map_or_else(|| "the field".to_string(), |r| format!("@{r}"));
+        if !v.found && self.field.is_none() {
+            return Some(Unverified {
+                shows: "this page lists no text field".into(),
+                hint: "the keys went to the app; its page below shows whether they arrived".into(),
+                wrong: false,
+            });
+        }
         if !v.found {
             return Some(Unverified {
                 shows: "no text field is on screen".into(),

@@ -83,6 +83,7 @@ impl Actor {
         s: &mut Session,
         p: BatchParams,
     ) -> Result<BatchResult, Error> {
+        self.pictures.clear();
         self.aim_afresh();
         self.hold_aim = true;
         let result = Box::pin(self.batch_steps(s, p)).await;
@@ -358,6 +359,12 @@ impl Actor {
                         _ => false,
                     };
                     if p.reach
+                        && matches!(&acted, Err(Error::NotFocused { fields }) if fields.is_empty())
+                        && let Some(r) = Box::pin(self.type_on_the_page(s, &params)).await?
+                    {
+                        acted = Ok(r);
+                    }
+                    if p.reach
                         && missing
                         && let Some(r) = Box::pin(self.reach_id(s, &params)).await?
                     {
@@ -385,10 +392,10 @@ impl Actor {
                         r.summary.push_str(&format!(" · {note}"));
                     }
                     if p.reach
-                        && (i + 1 < p.steps.len() || reach::keeps(&params.action))
                         && let Ok(r) = &mut acted
+                        && let dialogs = (i + 1 < p.steps.len() || reach::keeps(&params.action))
                         && let Some(note) =
-                            Box::pin(self.acknowledge(s, &params, coming.as_ref())).await?
+                            Box::pin(self.acknowledge(s, &params, coming.as_ref(), dialogs)).await?
                     {
                         r.summary.push_str(&format!(" · {note}"));
                     }
@@ -497,7 +504,10 @@ impl Actor {
                     },
                     None => Err(no_reading(i)),
                 },
-                (Ok(()), step @ (Step::Select { .. } | Step::Each { .. })) => {
+                (
+                    Ok(()),
+                    step @ (Step::Select { .. } | Step::Each { .. } | Step::Look { find: None }),
+                ) => {
                     let params = ActParams {
                         drawn: false,
                         action: Action::Press { key: "back".into() },
@@ -519,11 +529,13 @@ impl Actor {
                         Step::Select { matching } => {
                             Box::pin(self.select_all(s, &params, &matching)).await
                         }
+                        Step::Look { .. } if p.reach => Box::pin(self.look_down(s, &params)).await,
+                        Step::Look { find } => self.look(s, find.as_deref()).await,
                         _ => Err(unreachable_state()),
                     }
                 }
-                (Ok(()), Step::Look { find: None }) if p.reach => Box::pin(self.look_down(s)).await,
                 (Ok(()), Step::Look { find }) => self.look(s, find.as_deref()).await,
+                (Ok(()), Step::Picture) => self.picture(s, i + 1).await,
                 (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (
                     Ok(()),
@@ -774,7 +786,7 @@ impl Actor {
                     settled: false,
                     settle_ms: 0,
                     still_changing: None,
-                    loading: rendered.loading(),
+                    loading: rendered.busy(),
                     elements: None,
                     capture: None,
                     empty: false,
@@ -959,7 +971,7 @@ impl Actor {
             settled: false,
             settle_ms: 0,
             still_changing: None,
-            loading: now.loading(),
+            loading: now.busy(),
             elements: None,
             capture: None,
             empty: false,
@@ -1032,7 +1044,7 @@ impl Actor {
             settled: false,
             settle_ms: 0,
             still_changing: None,
-            loading: now.loading(),
+            loading: now.busy(),
             elements: None,
             capture: None,
             empty: false,
@@ -1571,7 +1583,7 @@ impl Actor {
                     settled: false,
                     settle_ms: 0,
                     still_changing: None,
-                    loading: rendered.loading(),
+                    loading: rendered.busy(),
                     elements: None,
                     capture: None,
                     empty: false,
@@ -1861,7 +1873,7 @@ impl Actor {
             settled,
             settle_ms,
             still_changing,
-            loading: now.loading(),
+            loading: now.busy(),
             elements: None,
             capture: None,
             empty: false,
@@ -1938,7 +1950,7 @@ impl Actor {
             settled: true,
             settle_ms: ms,
             still_changing: None,
-            loading: rendered.loading(),
+            loading: rendered.busy(),
             elements: None,
             capture: None,
             empty: false,

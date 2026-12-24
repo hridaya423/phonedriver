@@ -498,7 +498,7 @@ impl Actor {
             settled,
             settle_ms: ms,
             still_changing: still,
-            loading: rendered.loading(),
+            loading: rendered.busy(),
             elements: None,
             capture: None,
             empty: false,

@@ -42,6 +42,53 @@ pub fn step(line: &str) -> Result<Value, String> {
     {
         return Ok(json!({"tool": "swipe", "direction": way}));
     }
+    for (word, way) in [("zoom in", "out"), ("zoom out", "in")] {
+        let at = line
+            .strip_prefix(word)
+            .filter(|at| at.is_empty() || at.starts_with(' '));
+        if let Some(at) = at.map(|at| at.trim_start_matches(" at ").trim()) {
+            let mut step = json!({"tool": "swipe", "pinch": way, "distance": 0.25});
+            if !at.is_empty() {
+                step["from"] = json!(plain(at));
+            }
+            return Ok(step);
+        }
+    }
+    if let Some(way) = line.strip_prefix("draw ") {
+        let mut finger: Vec<Value> = Vec::new();
+        let (mut last, mut t) = (None::<(f64, f64)>, 0.0);
+        for point in way.split_whitespace() {
+            let Some((x, y)) = point
+                .split_once(',')
+                .and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)))
+            else {
+                return Err(format!(
+                    "`draw` takes points like `draw 100,200 120,210 140,200`, not {point:?}"
+                ));
+            };
+            let (a, b) = last.unwrap_or((x, y));
+            // Observed in Fossify Paint: a curve is drawn to the middle between two touches, so far points cut the
+            // corners, and a stroke that ends where it arrives lacks its last piece.
+            let parts = ((x - a).hypot(y - b) / DRAW_STEP).ceil().max(1.0);
+            for part in 1..=parts as u32 {
+                let along = f64::from(part) / parts;
+                t += if last.is_some() { DRAW_STEP } else { 0.0 };
+                finger.push(
+                    json!({"x": a + (x - a) * along, "y": b + (y - b) * along, "t_ms": t as u32}),
+                );
+            }
+            last = Some((x, y));
+        }
+        if let Some(end) = finger.last().cloned() {
+            let mut held = end;
+            held["t_ms"] = json!((t + DRAW_STEP) as u32);
+            finger.push(held);
+        }
+        if way.split_whitespace().count() < 2 {
+            return Err("`draw` needs two points or more".into());
+        }
+        return Ok(json!({"tool": "gesture", "fingers": [finger]}));
+    }
     if let Some((from, to)) = line
         .strip_prefix("drag ")
         .and_then(|way| way.rsplit_once(" to "))
@@ -50,6 +97,9 @@ pub fn step(line: &str) -> Result<Value, String> {
     }
     if let Some(url) = line.strip_prefix("open ").filter(|to| to.contains("://")) {
         return Ok(json!({"tool": "launch", "url": url.trim()}));
+    }
+    if matches!(line, "screenshot" | "picture") {
+        return Ok(json!({"tool": "picture"}));
     }
     if line == "read" {
         return Ok(json!({"tool": "snapshot"}));
@@ -64,10 +114,14 @@ pub fn step(line: &str) -> Result<Value, String> {
     Ok(tap(line))
 }
 
+/// A stroke's touches are this far apart, in points and in ms: an app reads them once a frame.
+const DRAW_STEP: f64 = 16.0;
+
 type Make = fn(&str) -> Value;
 
 const WORDS: &[(&str, Make)] = &[
     ("tap ", tap),
+    ("type ", |t| json!({"tool": "type", "text": t})),
     ("open ", tap),
     (
         "hold ",

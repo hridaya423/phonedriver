@@ -698,7 +698,7 @@ impl Actor {
             settled,
             settle_ms: ms,
             still_changing: still,
-            loading: rendered.loading(),
+            loading: rendered.busy(),
             elements: p.elements.then(|| rendered.elements.clone()),
             capture,
             empty: false,

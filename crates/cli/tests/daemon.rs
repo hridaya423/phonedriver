@@ -1541,7 +1541,7 @@ async fn a_batch_with_a_malformed_step_runs_nothing_and_names_the_step() {
     assert_eq!(e.code, -32602);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_closed_mcp_connection_drops_its_sessions_state_and_a_closed_cli_connection_keeps_it() {
     for (client, kept) in [("mcp", false), ("cli", true)] {
         let (source, _) = FakeSource::with(vec![tree(&["One"])]);

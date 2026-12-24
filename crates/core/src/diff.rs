@@ -514,7 +514,13 @@ impl DiffOrFull {
                         Field::Value if is_secure(e) => {
                             format!("~ @{} secure field changed", r#ref)
                         }
-                        Field::Label => format!("{head} {from} → {to}"),
+                        Field::Label => match &e.label {
+                            Some(l) if l.chars().count() > crate::render::MAX_TEXT => format!(
+                                "{head} now {}",
+                                crate::render::quote_upto(l, crate::render::PAGE_TEXT)
+                            ),
+                            _ => format!("{head} {from} → {to}"),
+                        },
                         _ => match &e.label {
                             Some(l) if *field == Field::Value && *from == quote(l) => {
                                 format!("{head} {from} → {to}")

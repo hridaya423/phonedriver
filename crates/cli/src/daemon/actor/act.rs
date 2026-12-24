@@ -1595,7 +1595,20 @@ impl Actor {
                 }
                 let restart = restart || source;
                 let t = Instant::now();
-                let found = self.app_named(&*device, &app).await?;
+                let mut stands_in = String::new();
+                let found = match self.app_named(&*device, &app).await {
+                    Err(e @ Error::NoApp { .. }) => {
+                        let listed = device.apps().await?;
+                        let [only] = same_kind(&listed, &app)[..] else {
+                            return Err(e);
+                        };
+                        stands_in = format!(
+                            " (no \"{app}\" is installed: this is the phone's app of that kind)"
+                        );
+                        only.clone()
+                    }
+                    other => other?,
+                };
                 self.lap("apps", t);
                 self.asked.push(found.id.0.clone());
                 let jump = match jump {
@@ -1739,6 +1752,7 @@ impl Actor {
                     summary.push_str(&format!(" (granted {})", grant.join(", ")));
                 }
                 summary.push_str(&as_the_profile(&*device));
+                summary.push_str(&stands_in);
                 if source {
                     summary.push_str(" with its Compose reader");
                 }
@@ -2302,7 +2316,14 @@ impl Actor {
                 let mode = if placed {
                     TypeMode::Set
                 } else {
-                    mode.unwrap_or(if native && can_set && (whole || (hidden && !masked)) {
+                    // Observed with Termux: it takes keys and drops a paste, which was reported as typed.
+                    let keys_only = field.is_none()
+                        && !masked
+                        && device.info().id.starts_with("android:")
+                        && text.chars().all(|c| matches!(c, ' '..='~'));
+                    mode.unwrap_or(if keys_only {
+                        TypeMode::Keys
+                    } else if native && can_set && (whole || (hidden && !masked)) {
                         TypeMode::Set
                     } else {
                         TypeMode::Paste

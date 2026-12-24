@@ -22,6 +22,9 @@ const PAUSE: Duration = Duration::from_millis(10);
 /// The same while something on it says it is loading. Settings' `Internet` lists its whole page 1.3 s after the tap
 /// and shows a scanning bar for as long as it is open (API 37 emulator); its `Loading…` page stood for 0.8 s.
 const HELD_LOADING: Duration = Duration::from_secs(1);
+/// The same while the page that a new one fades in over is still listed. Compose shows both for up to
+/// 0.7 s and nothing in the tree moves meanwhile (a tab of OpenOdo, Android 14).
+const HELD_FADING: Duration = Duration::from_secs(1);
 /// How long content that keeps changing or loading is followed from its first change before the settle on frames
 /// takes over. An app busy with its next page keeps the first read of it waiting, 1.1 s on a loaded emulator.
 const FOLLOWED: Duration = Duration::from_millis(1500);
@@ -166,6 +169,8 @@ impl Actor {
             }) {
                 let hold = if tree.loading() {
                     HELD_LOADING
+                } else if !ios && fading(before, &tree) {
+                    HELD_FADING
                 } else if launched && ios {
                     HELD_LAUNCHED
                 } else if same_windows(before, &tree) && !moving {
@@ -456,6 +461,21 @@ fn drop_left_back_button(before: &RawTree, tree: &mut RawTree) -> bool {
         return true;
     }
     false
+}
+
+/// Whether the page there was before is still listed under one that came: Compose lists only the parts of a text that
+/// nothing covers, so its lines are where they were and cut to slivers.
+fn fading(before: &RawTree, now: &RawTree) -> bool {
+    let text = |n: &&RawNode| n.role == Role::Text && n.label.is_some();
+    let cut = |n: &&RawNode| {
+        before.nodes.iter().filter(text).any(|b| {
+            b.label == n.label
+                && b.window == n.window
+                && b.bounds.contains(n.bounds)
+                && n.bounds.area() < b.bounds.area() * 0.8
+        })
+    };
+    now.nodes.iter().filter(text).filter(cut).nth(1).is_some()
 }
 
 fn same_windows(a: &RawTree, b: &RawTree) -> bool {
