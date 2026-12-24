@@ -16196,3 +16196,11 @@ Shared one lazy Names across added lines, multi-field updates and the unnamed-co
 `cmp` matched complete replies for both label modes at those sizes and a mixed 80-button screen. Only #cart appeared among seven ID candidates. Six bare controls covered duplicates against retained and added elements, framework and foreign packages, and an embedded UUID. `cargo test --locked -p phonedriver-core --lib --tests` passed 40 unit and 2 golden tests. Rustfmt checked both files. No device timings.
 
 `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --test all act_returns_a_diff_after_the_tree_changes_and_the_screen_goes_quiet` passed (1). The snapshot jar replaced missing Android build tools. The fake-source daemon test checks exact added and removed lines after snapshot and act. The report path calls diff_for_reply then DiffOrFull::text.
+
+## 10WH audit
+
+Reused #98's lazy Names for all findings. Propagated labels and hints from children to parents in reverse screen order and checked clipping along each target's ancestors.
+
+On wh-audit-2540 (Linux, Rust 1.101.0, no blaze), ran `cargo run --release -p phonedriver-core --example hunt` against 2fc438ca9 and this patch with the disposable example in the PR. Median of nine after warmup for 24, 1,000 and 3,000 ID-only buttons fell from 44.7, 77,755 and 614,236 µs to 6.3, 241 and 733 µs. At 1,000 named buttons it fell from 1,196 to 699 µs. Five Android captures took 0.09 to 16.3 µs before and 0.10 to 13.6 µs after. No device timings.
+
+`cmp` matched all 1,015 complete finding lists across 1,000 seeded mixed trees, ten grids and five captures. `cargo test --locked -p phonedriver-core --lib --tests` passed 40 unit and two golden tests. Rustfmt passed after wrapping the clipping predicate.
