@@ -353,6 +353,21 @@ fn moved(before: &[(Ref, String, Rect)], after: &[(Ref, String, Rect)], meant: f
     use std::cmp::Reverse;
     use std::collections::{BinaryHeap, HashMap};
 
+    let by = after.last()?.2.y - before.last()?.2.y;
+    if by.is_finite()
+        && before.len() == after.len()
+        && before
+            .iter()
+            .zip(after)
+            .all(|((_, name, at), (_, n, to))| name == n && to.y - at.y == by)
+        && before
+            .windows(2)
+            .zip(after.windows(2))
+            .all(|(a, b)| (b[1].2.y - a[0].2.y) - by >= 2.0 && by - (b[0].2.y - a[1].2.y) >= 2.0)
+    {
+        return Some(by);
+    }
+
     let mut targets = HashMap::new();
     for (index, (_, name, to)) in after.iter().enumerate() {
         targets
@@ -5611,17 +5626,30 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    fn coordinate() -> impl Strategy<Value = f32> {
+        prop_oneof![
+            5 => (-16..17i8).prop_map(|n| f32::from(n) / 2.),
+            2 => prop::sample::select(vec![-0., 2.0f32.next_down(), 2.0f32.next_up(), f32::MAX, f32::MIN]),
+            1 => any::<u32>().prop_map(f32::from_bits),
+        ]
+    }
+
     proptest! {
         #[test]
         fn movement_matches_one_vote_per_row_and_last_tie(
-            before in prop::collection::vec((0..3u8, -8..9i8), 0..10),
-            after in prop::collection::vec((0..3u8, -8..9i8), 0..10),
-            meant in -8..9i8,
+            before in prop::collection::vec((0..3u8, coordinate()), 0..10),
+            after in prop::collection::vec((0..3u8, coordinate()), 0..10),
+            meant in coordinate(),
+            shift in prop::option::of(coordinate()),
         ) {
-            let rows = |list: Vec<(u8, i8)>| list.into_iter().map(|(label, y)| {
-                (Ref(0), label.to_string(), Rect { x: 0., y: f32::from(y), w: 1., h: 1. })
+            let rows = |list: Vec<(u8, f32)>| list.into_iter().map(|(label, y)| {
+                (Ref(0), label.to_string(), Rect { x: 0., y, w: 1., h: 1. })
             }).collect::<Vec<_>>();
-            let (before, after, meant) = (rows(before), rows(after), f32::from(meant));
+            let after = match shift {
+                Some(by) => before.iter().map(|&(n, y)| (n, y + by)).collect(),
+                None => after,
+            };
+            let (before, after) = (rows(before), rows(after));
             let offsets = |name: &String, y: f32| after.iter()
                 .filter(|(_, n, _)| n == name)
                 .map(|(_, _, to)| to.y - y)
@@ -5629,9 +5657,9 @@ mod tests {
             let votes: Vec<_> = before.iter().map(|(_, n, at)| offsets(n, at.y)).collect();
             let expected = votes.iter().flatten().copied().max_by_key(|by| {
                 let count = votes.iter().filter(|row| row.iter().any(|d| (d - by).abs() < 2.)).count();
-                (count, std::cmp::Reverse((by - meant).abs() as u32))
+                (count, std::cmp::Reverse((by - meant).abs().to_bits()))
             });
-            prop_assert_eq!(moved(&before, &after, meant), expected);
+            prop_assert_eq!(moved(&before, &after, meant).map(f32::to_bits), expected.map(f32::to_bits));
         }
     }
 }

@@ -16204,3 +16204,11 @@ Shared sorted destinations by label and merged the offsets with one heap entry p
 Linux wh-fixrows, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` on identical labels measured process VmHWM of 100,492 KiB at fb39564f0 and 2,352 KiB now (170 vs 597 ms). `/tmp/rss 10000` returned zero displacement in 17.99 s at 3,696 KiB. `bash run.sh` medians at 128 rows were 1.8356 ms repeated and 0.0197 ms unique. Eight unique rows took 0.0014 ms vs 0.0011 originally.
 
 `rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. `cargo fmt --check` passed. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` passed all 63, including the new property test.
+
+### 10WH aligned list movement
+
+Return the last aligned offset when every pair agrees and adjacent cross-pairs lie outside the strict tolerance in opposite directions. A larger competing offset loses the last row and a smaller one loses the first. Dense or irregular layouts still use the linear-space heap and may process quadratically many matches.
+
+Linux wh-fixrows, 1043a679a vs this revision, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` took 592 ms vs 3.04 µs. `/tmp/rss 10000` took 18.35 s vs 14.38 µs with VmHWM 3,872 vs 2,652 KiB. Both use identical, evenly spaced snapshots. At 128 repeated labels `bash run.sh` gave 1.7700 vs 0.0004 ms. Moving one destination by half a point in `bash jitter.sh` took 1.7349 ms on the general path.
+
+`cargo fmt --check` passed. `rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. With the snapshot agent JAR and target, `cargo test --locked -p phonedriver --lib` passed all 63 and `PROPTEST_CASES=50000 cargo test --locked -p phonedriver --lib movement_matches` passed the expanded float and tie property.
