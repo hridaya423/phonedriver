@@ -13753,3 +13753,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1431. A release builds its archives while CI runs (2026-12-24)
+
+**What.** The agent jar is its own reusable workflow. `release.yml` calls it first, then `ci` (told the jar exists) and the dist builds side by side. `host`, the only job that publishes, still needs `ci`, so a red `ci` publishes nothing. The shipped jar is still the one the tests ran with.
+
+**Why.** v0.2.1 took 40 min: `ci` 21 min, then the builds 17 min.
