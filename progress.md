@@ -16188,3 +16188,13 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## Web form sibling lookups
+
+Replaced repeated sibling scans in web_forms with sets of borrowed normalized names keyed by parent. Pages without labeled text take the scroll-bar path. The first version slowed a 10,000-button grid from 3.49 to 4.27 ms. Skipping the index there brought it to 3.29 ms.
+
+Linux wh-web3, b099af112 and this change. Blaze was absent. Ran cargo build --release -p phonedriver-core --examples with temporary wide and grid examples, then timed production prune (median of seven, parsed Android trees). With 10,000 alternating buttons and texts, overlapping bounds took 97.40 ms before and 4.89 ms after. A four-column grid of 260 by 44 cells at 270 by 48 spacing took 95.58 and 4.12 ms. At 5,000 grid cells it took 21.64 and 1.82 ms. At 50 it took 18 and 17 µs. The 10,000-text grid took 69.40 and 4.13 ms. Native grid times varied from 3.13 to 3.37 ms before and after. Synthetic trees only.
+
+cargo test --locked -p phonedriver-core passed 40 unit and 2 fixture tests. A temporary cargo test --release -p phonedriver-core --lib differential compared full node vectors against the original across 2,000 generated trees and four wide cases. All matched, including duplicate names, hints, radio states, nested parents and actionable text.
+
+cargo test --locked -p phonedriver --test all -- trace:: replay:: passed 19 tests. cargo clippy --locked -p phonedriver-core --lib -- -D warnings passed.
