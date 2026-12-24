@@ -220,6 +220,9 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${TAG_FLAG:+"$TAG_FLAG"} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      - name: The release binary stays within its size budget
+        if: contains(matrix.targets, 'aarch64-apple-darwin')
+        run: bash .github/scripts/size-budget.sh target/aarch64-apple-darwin/dist/phonedriver
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up

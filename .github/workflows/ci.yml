@@ -127,32 +127,6 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         run: cargo test --locked --workspace --doc
       - run: node --test packaging/npm/test/launcher.test.js
-  size:
-    needs: agent-jar
-    if: ${{ !cancelled() && needs.agent-jar.result != 'failure' }}
-    runs-on: macos-latest
-    env:
-      BUDGET_BYTES: "36000000"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - *download-agent
-      - *use-agent
-      - name: Build the release binary
-        run: cargo build --locked --profile dist -p phonedriver
-      - name: The release binary stays within its size budget
-        run: |
-          size=$(stat -f %z target/dist/phonedriver)
-          gz=$(gzip -9 -c target/dist/phonedriver | wc -c | tr -d ' ')
-          echo "release binary: $size bytes, $gz gzipped, budget $BUDGET_BYTES"
-          [ "$size" -le "$BUDGET_BYTES" ] || { echo "::error::the release binary is $size bytes, over the budget of $BUDGET_BYTES; see D1210 before raising it"; exit 1; }
   sdk:
     needs: agent-jar
     if: ${{ !cancelled() && needs.agent-jar.result != 'failure' }}
