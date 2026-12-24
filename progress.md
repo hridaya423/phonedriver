@@ -16196,3 +16196,11 @@ Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred
 On wh-fixrows, ran `bash ~/honey/wh-evidence/rows/run.sh` via stdin with the 200-row case omitted, before and after. Seven-sample medians for 32, 64 and 128 visible rows sharing one label fell from 2.0773, 32.3373 and 493.3312 ms to 0.0144, 0.0611 and 0.2649 ms. At 128 unique labels, 3.3678 ms fell to 0.0209 ms. These measure one call without a device.
 
 `rustc -O --edition 2024 /tmp/d.rs -o /tmp/d && /tmp/d` reported 50003 bitwise matches against b099af112. Blaze was absent. `cargo fmt --check` passed. The reach filter selected zero tests, so ran `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` with the snapshot target directory. All 62 passed.
+
+### 10WH bounded movement memory (supersedes the timings above)
+
+Shared sorted destinations by label and merged the offsets with one heap entry per matching source row. Three cursors track the candidate and both voting boundaries. Space grows linearly with visible rows. Repeated names can still take quadratic numbers of heap operations.
+
+Linux wh-fixrows, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` on identical labels measured process VmHWM of 100,492 KiB at fb39564f0 and 2,352 KiB now (170 vs 597 ms). `/tmp/rss 10000` returned zero displacement in 17.99 s at 3,696 KiB. `bash run.sh` medians at 128 rows were 1.8356 ms repeated and 0.0197 ms unique. Eight unique rows took 0.0014 ms vs 0.0011 originally.
+
+`rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. `cargo fmt --check` passed. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` passed all 63, including the new property test.

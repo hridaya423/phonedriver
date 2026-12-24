@@ -350,38 +350,76 @@ pub(super) fn told(e: &Element) -> String {
 /// How far the rows of a list went between two reads of it: the way that brings most of them onto a row of the same
 /// words and, where rows alike leave a choice, the one nearest to how far they were meant to go.
 fn moved(before: &[(Ref, String, Rect)], after: &[(Ref, String, Rect)], meant: f32) -> Option<f32> {
-    let mut ways = Vec::new();
-    for (row, (_, name, at)) in before.iter().enumerate() {
-        for (_, n, to) in after {
-            if n == name {
-                ways.push((to.y - at.y, row, ways.len()));
-            }
-        }
-    }
-    let nearest = |a: f32, b: f32| (b - meant).abs().total_cmp(&(a - meant).abs());
-    if !ways.iter().any(|w| w.0.is_finite()) {
-        return ways.into_iter().map(|w| w.0).max_by(|a, b| nearest(*a, *b));
-    }
-    ways.retain(|w| w.0.is_finite());
-    ways.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
 
-    let mut hits = vec![0usize; before.len()];
-    let (mut left, mut right, mut agree) = (0, 0, 0usize);
-    ways.iter()
-        .map(|&(by, _, order)| {
-            while right < ways.len() && ways[right].0 - by < 2.0 {
-                let row = ways[right].1;
-                agree += usize::from(hits[row] == 0);
-                hits[row] += 1;
-                right += 1;
+    let mut targets = HashMap::new();
+    for (index, (_, name, to)) in after.iter().enumerate() {
+        targets
+            .entry(name)
+            .or_insert_with(Vec::new)
+            .push((to.y, index));
+    }
+    for rows in targets.values_mut() {
+        rows.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    let runs: Vec<_> = before
+        .iter()
+        .filter_map(|(_, name, at)| Some((at.y, targets.get(name)?)))
+        .collect();
+
+    let runs = runs.as_slice();
+    let next = |row: usize, start: usize| {
+        let (y, targets) = runs[row];
+        targets
+            .iter()
+            .enumerate()
+            .skip(start)
+            .find_map(|(i, &(to, _))| {
+                let by = to - y;
+                let bits = by.to_bits();
+                let key = if by.is_sign_negative() {
+                    !bits
+                } else {
+                    bits ^ (1 << 31)
+                };
+                by.is_finite().then_some(Reverse((key, row, i)))
+            })
+    };
+    let mut heap: BinaryHeap<_> = (0..runs.len()).filter_map(|row| next(row, 0)).collect();
+    let nearest = |a: f32, b: f32| (b - meant).abs().total_cmp(&(a - meant).abs());
+    if heap.is_empty() {
+        return runs
+            .iter()
+            .enumerate()
+            .flat_map(|(row, (y, targets))| {
+                targets.iter().map(move |&(to, index)| (to - y, row, index))
+            })
+            .max_by(|a, b| nearest(a.0, b.0).then((a.1, a.2).cmp(&(b.1, b.2))))
+            .map(|(by, _, _)| by);
+    }
+    let offsets = std::iter::from_fn(move || {
+        let Reverse((_, row, i)) = heap.pop()?;
+        heap.extend(next(row, i + 1));
+        let (y, targets) = runs[row];
+        Some((targets[i].0 - y, row, targets[i].1))
+    });
+
+    let mut left = offsets.clone().peekable();
+    let mut right = offsets.clone().peekable();
+    let mut hits = vec![0usize; runs.len()];
+    let mut agree = 0usize;
+    offsets
+        .map(|(by, row, index)| {
+            while let Some((_, r, _)) = right.next_if(|w| w.0 - by < 2.0) {
+                agree += usize::from(hits[r] == 0);
+                hits[r] += 1;
             }
-            while by - ways[left].0 >= 2.0 {
-                let row = ways[left].1;
-                hits[row] -= 1;
-                agree -= usize::from(hits[row] == 0);
-                left += 1;
+            while let Some((_, r, _)) = left.next_if(|w| by - w.0 >= 2.0) {
+                hits[r] -= 1;
+                agree -= usize::from(hits[r] == 0);
             }
-            (agree, by, order)
+            (agree, by, (row, index))
         })
         .max_by(|a, b| {
             a.0.cmp(&b.0)
@@ -5565,5 +5603,35 @@ impl Actor {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn movement_matches_one_vote_per_row_and_last_tie(
+            before in prop::collection::vec((0..3u8, -8..9i8), 0..10),
+            after in prop::collection::vec((0..3u8, -8..9i8), 0..10),
+            meant in -8..9i8,
+        ) {
+            let rows = |list: Vec<(u8, i8)>| list.into_iter().map(|(label, y)| {
+                (Ref(0), label.to_string(), Rect { x: 0., y: f32::from(y), w: 1., h: 1. })
+            }).collect::<Vec<_>>();
+            let (before, after, meant) = (rows(before), rows(after), f32::from(meant));
+            let offsets = |name: &String, y: f32| after.iter()
+                .filter(|(_, n, _)| n == name)
+                .map(|(_, _, to)| to.y - y)
+                .collect::<Vec<_>>();
+            let votes: Vec<_> = before.iter().map(|(_, n, at)| offsets(n, at.y)).collect();
+            let expected = votes.iter().flatten().copied().max_by_key(|by| {
+                let count = votes.iter().filter(|row| row.iter().any(|d| (d - by).abs() < 2.)).count();
+                (count, std::cmp::Reverse((by - meant).abs() as u32))
+            });
+            prop_assert_eq!(moved(&before, &after, meant), expected);
+        }
     }
 }
