@@ -21,7 +21,7 @@ fn check_search_tap(
     action: &Action,
 ) -> Result<(), Error> {
     if let Action::Tap {
-        target: Target::Text { text, role: None },
+        target: target @ Target::Text { text, role: None },
         count: None,
         long: None,
         select: None,
@@ -40,6 +40,11 @@ fn check_search_tap(
                 && e.value.as_ref() == Some(text)
         })
     {
+        if let Ok(resolved) = s.resolve(target, now)
+            && resolved.element.is_some_and(|e| e.r#ref != input.r#ref)
+        {
+            return Ok(());
+        }
         let mut matches = vec![now.line(input)];
         matches.extend(
             now.elements
