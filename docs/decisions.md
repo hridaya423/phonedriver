@@ -13753,3 +13753,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1430. CI builds the workspace without debug info on Windows (2026-12-24, amends D138)
+
+**What.** The Windows `Test` and `Doc tests` steps set `CARGO_PROFILE_DEV_DEBUG=0`. macOS and Linux keep `line-tables-only`. Panic messages keep their file and line; a `RUST_BACKTRACE` from a Windows CI run no longer has them.
+
+**Measured** (2026-12-24, `windows-latest`, warm dependency cache): building the tests took 570 s and 537 s with line tables, 284 s and 335 s without. `rust-lld` alone made no difference; macOS gained nothing from either.
