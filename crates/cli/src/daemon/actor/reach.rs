@@ -5224,7 +5224,15 @@ impl Actor {
                 .chain([&ends])
                 .flat_map(|p| p.elements.iter().map(|e| (e.role, told(e), e.bounds.h)))
                 .collect();
+            let mut tallest = HashMap::new();
+            for (role, _, h) in &full {
+                let max = tallest.entry(*role).or_insert(*h);
+                *max = max.max(*h);
+            }
             let piece = |e: &Element| {
+                if tallest[&e.role] <= e.bounds.h + NUDGE {
+                    return false;
+                }
                 let said = told(e);
                 full.iter().any(|(role, all, tall)| {
                     *role == e.role
@@ -5233,6 +5241,10 @@ impl Actor {
                         && all.contains(&said)
                 })
             };
+            let mut by_row: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, (_, row, ..)) in had.iter().enumerate() {
+                by_row.entry(row.clone()).or_default().push(i);
+            }
             for (page, top) in pages.iter().zip(tops) {
                 let mut here: HashMap<String, usize> = HashMap::new();
                 for e in &page.elements {
@@ -5247,17 +5259,18 @@ impl Actor {
                     let near = |a: f32, b: f32| (a - b).abs() < NUDGE;
                     let nth = here.entry(row.clone()).or_default();
                     *nth += 1;
-                    let had_all = had.iter().filter(|(_, r, ..)| *r == row).count() >= *nth;
-                    let again = had.iter().any(|(was, r, b, t)| {
-                        *r == row
-                            && (*was == e.r#ref
-                                || floats.contains(r)
-                                || !sure && had_all
-                                || sure
-                                    && (near(at.y + top, b.y + t)
-                                        || near(at.y + at.h + top, b.y + b.h + t)))
+                    let matches = by_row.entry(row.clone()).or_default();
+                    let again = matches.iter().any(|&i| {
+                        let (was, _, b, t) = &had[i];
+                        *was == e.r#ref
+                            || floats.contains(&row)
+                            || !sure && matches.len() >= *nth
+                            || sure
+                                && (near(at.y + top, b.y + t)
+                                    || near(at.y + at.h + top, b.y + b.h + t))
                     });
                     if !again {
+                        matches.push(had.len());
                         below.push((e.r#ref, row.clone()));
                         had.push((e.r#ref, row, at, top));
                     }

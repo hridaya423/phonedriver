@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### 10WH (10x Win Hunt) | Merge rows after read
+
+Index positions in had by rendered row and skip the clipped text scan when no element of that role is tall enough. Keep insertion order and the original position and occurrence checks.
+
+Linux pd-10wh-reachmerge, b099af112 vs working tree. Blaze was absent. With PHONEDRIVER_AGENT_JAR=$HOME/agent.jar (SDK absent), cargo check --locked -p phonedriver --lib passed. cargo run --locked --release -p phonedriver-core --example hunt compared both extracted merge bodies in a disposable archive. Both ordered vectors matched in 10 fixtures and 1,000 seeded random cases. Harness and log live in ~/honey/wh-evidence/reachmerge.
+
+Median of nine, CPU merge only, two overlapping rows, no scrolling or offset estimation. 120 × 100 took 313.41 ms before and 10.50 ms after. At 60 × 40, unique rows took 12.71 to 2.03 ms, six repeating labels 11.54 to 2.03 ms, clipped rows 12.51 to 2.85 ms, alternating values and hints 16.07 to 11.06 ms, uncertain offsets with repeats 3.60 to 1.14 ms. One repeated label still took 5.55 ms. Identical rows and substring checks can still take quadratic time. At 2 × 20, unique rows rose from 28 to 31 µs and mixed uncertain reads from 45 to 49 µs.
