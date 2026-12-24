@@ -155,7 +155,7 @@ impl Secrets {
     /// `text` with every remembered secret masked: for what the daemon writes to disk itself.
     pub fn masked(&self, text: &str) -> String {
         let mut text = text.to_string();
-        hide_text(&mut text, &self.with(Vec::new()));
+        masker(&self.with(Vec::new()))(&mut text);
         text
     }
 
@@ -212,20 +212,45 @@ fn is_short(secret: &str) -> bool {
     secret.chars().count() < WITHIN_FROM
 }
 
-fn hide_text(text: &mut String, secrets: &[String]) {
-    for secret in secrets {
-        if is_short(secret) {
-            hide_whole(text, secret);
-            continue;
-        }
-        for form in forms(secret) {
-            if text.contains(form.as_str()) {
-                *text = text.replace(form.as_str(), MASK);
+enum Pattern<'a> {
+    Whole(&'a str),
+    Within { forms: Vec<String>, core: Vec<char> },
+}
+
+fn masker(secrets: &[String]) -> impl Fn(&mut String) + '_ {
+    let patterns: Vec<_> = secrets
+        .iter()
+        .map(|s| {
+            if is_short(s) {
+                Pattern::Whole(s)
+            } else {
+                Pattern::Within {
+                    forms: forms(s),
+                    core: s.chars().filter(|c| !is_separator(*c)).collect(),
+                }
+            }
+        })
+        .collect();
+    move |text| {
+        for pattern in &patterns {
+            match pattern {
+                Pattern::Whole(s) => hide_whole(text, s),
+                Pattern::Within { forms, core } => {
+                    hide_forms(text, forms);
+                    hide_spaced(text, core);
+                }
             }
         }
-        hide_spaced(text, secret);
+        hide_cut(text, &patterns);
     }
-    hide_cut(text, secrets);
+}
+
+fn hide_forms(text: &mut String, forms: &[String]) {
+    for form in forms {
+        if text.contains(form.as_str()) {
+            *text = text.replace(form.as_str(), MASK);
+        }
+    }
 }
 
 /// Masks a short `secret` where it is the whole of `text` or of a quoted string in it, as a field's value is.
@@ -247,17 +272,15 @@ fn hide_whole(text: &mut String, secret: &str) {
 /// Masks each of `carried` under four characters inside any text of a reply: the call that carried them is the one
 /// place they are masked inside other text.
 pub fn hide_own(result: &mut Result<Value, RpcError>, carried: &[String]) {
-    let short: Vec<String> = carried.iter().filter(|s| is_short(s)).cloned().collect();
+    let short: Vec<_> = carried
+        .iter()
+        .filter(|s| is_short(s))
+        .flat_map(|s| forms(s))
+        .collect();
     if short.is_empty() {
         return;
     }
-    let mut within = |text: &mut String| {
-        for form in short.iter().flat_map(|s| forms(s)) {
-            if text.contains(form.as_str()) {
-                *text = text.replace(form.as_str(), MASK);
-            }
-        }
-    };
+    let mut within = |text: &mut String| hide_forms(text, &short);
     match result {
         Ok(v) => each_string(v, &mut within),
         Err(e) => {
@@ -269,12 +292,12 @@ pub fn hide_own(result: &mut Result<Value, RpcError>, carried: &[String]) {
 
 /// Masks `secret` where it shows with separators between its characters: `4000 1234 1234 1234` for
 /// `4000123412341234`.
-fn hide_spaced(text: &mut String, secret: &str) {
-    let core: Vec<char> = secret.chars().filter(|c| !is_separator(*c)).collect();
+fn hide_spaced(text: &mut String, core: &[char]) {
     if core.len() < SPACED_FROM || !text.contains(core[0]) {
         return;
     }
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut chars = Vec::with_capacity(text.chars().count());
+    chars.extend(text.char_indices());
     let mut spans = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -325,7 +348,7 @@ fn spaced_head(read: &str, secret: &str) -> Option<usize> {
 
 /// Masks the start of a secret just before a `…` where phonedriver or the device cut a long text: the rest of the
 /// secret was cut off, so no whole secret is there to match.
-fn hide_cut(text: &mut String, secrets: &[String]) {
+fn hide_cut(text: &mut String, secrets: &[Pattern<'_>]) {
     if !text.contains('…') {
         return;
     }
@@ -334,8 +357,10 @@ fn hide_cut(text: &mut String, secrets: &[String]) {
         let before = &text[..at];
         let longest = secrets
             .iter()
-            .filter(|s| !is_short(s))
-            .flat_map(|s| forms(s.as_str()))
+            .flat_map(|pattern| match pattern {
+                Pattern::Whole(_) => &[][..],
+                Pattern::Within { forms, .. } => forms.as_slice(),
+            })
             .filter_map(|form| {
                 let chars: Vec<(usize, char)> = form.char_indices().collect();
                 (CUT_FROM..chars.len())
@@ -357,13 +382,13 @@ pub fn masked_with(text: &str, secrets: &[String]) -> String {
     let mut secrets = secrets.to_vec();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let mut text = text.to_string();
-    hide_text(&mut text, &secrets);
+    masker(&secrets)(&mut text);
     text
 }
 
 /// Masks `secrets` in every string of `value`. A screenshot's pixels (`data_b64`) are left as they are.
 pub fn hide_value(value: &mut Value, secrets: &[String]) {
-    each_string(value, &mut |s| hide_text(s, secrets));
+    each_string(value, &mut masker(secrets));
 }
 
 fn each_string(value: &mut Value, f: &mut impl FnMut(&mut String)) {
@@ -407,8 +432,9 @@ pub fn hide(result: &mut Result<Value, RpcError>, secrets: &[String]) {
     match result {
         Ok(v) => hide_value(v, secrets),
         Err(e) => {
-            hide_text(&mut e.message, secrets);
-            hide_value(&mut e.data, secrets);
+            let mut mask = masker(secrets);
+            mask(&mut e.message);
+            each_string(&mut e.data, &mut mask);
         }
     }
 }

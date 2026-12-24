@@ -16188,3 +16188,11 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24 · 10WH reply masking
+
+Prepared escaped forms and separator-free characters once per reply, including error data. The spaced matcher reserves space for the exact character count. Nothing persists across replies.
+
+On wh-fixmask (Linux, no Blaze), ran the serial harness with `cargo build --locked --release -p phonedriver` and `WH_SERIAL=1` against b099af112 and the change. Median thread CPU for masking 500 structured elements with 20 synthetic placeholders fell from 14.445 to 1.167 ms. A 237-byte action fell from 16.10 to 6.31 µs. A 25,921-byte plain reply rose from 410 to 436 µs. These exclude device time and serialization.
+
+`cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 4 existing tests and a temporary differential probe. All 8,788 serialized comparisons matched across hide and hide_own, including errors, overlaps, escapes, spacing, cuts and exempt pixels. The probe caught separate mutations removing spaced, escaped and cut masking or the pixel exemption. No device used.
