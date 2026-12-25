@@ -472,11 +472,8 @@ final class Accessibility {
     static boolean scrollToRow(JSONObject q) throws Exception {
         int action = AccessibilityAction.ACTION_SCROLL_TO_POSITION.getId();
         Named named = named(q, displayWindows(), action);
-        if ("unsupported".equals(named.refused)) {
-            return false;
-        }
         if (named.refused != null) {
-            throw new IllegalStateException("scroll target changed: " + named.refused);
+            return false;
         }
         AccessibilityNodeInfo list = named.node;
         AccessibilityNodeInfo.CollectionInfo collection = list.getCollectionInfo();
@@ -595,7 +592,8 @@ final class Accessibility {
     }
 
     // A window drawn over the node takes the action's effect elsewhere: the shade, a dialog of another app, an overlay,
-    // the keyboard. The system's edge bars are not part of a read and are left out, as they are of `windowOutside`.
+    // the keyboard. The system's edge bars are not part of a read and are left out, as they are of `windowOutside`, and
+    // so are the strips a phone keeps down its sides for the back swipe (MagicOS's `GestureNavLeft`, 45 px).
     private static boolean covered(List<AccessibilityWindowInfo> windows, int own, Rect b) {
         int layer = 0;
         for (AccessibilityWindowInfo w : windows) {
@@ -609,7 +607,8 @@ final class Accessibility {
             }
             Rect over = new Rect();
             w.getBoundsInScreen(over);
-            if (w.getLayer() > layer && !isEdgeBar(w, over) && Rect.intersects(over, b)) {
+            if (w.getLayer() > layer && !isEdgeBar(w, over) && !sideStrip(w, over)
+                    && Rect.intersects(over, b)) {
                 return true;
             }
         }
@@ -1031,6 +1030,13 @@ final class Accessibility {
         return w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
                 && b.width() == width && b.height() * 10 <= Math.max(width, height)
                 && (b.top == 0 || b.bottom == height);
+    }
+
+    private static boolean sideStrip(AccessibilityWindowInfo w, Rect b) {
+        int width = Lane.here().screenW;
+        return w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
+                && b.width() * 10 <= width && b.height() * 2 >= Lane.here().screenH
+                && (b.left == 0 || b.right == width);
     }
 
     /**

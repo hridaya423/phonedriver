@@ -13999,3 +13999,13 @@ A field that rejects its value (a date given letters), first in the run: the fir
 **Shown by.** Android 14, WebView 125, animations on, the page's own click log, 10 runs per build. A one-button bar at the foot, `main` pressed the bar 10 times and this refuses as `under the page's bar` 10 times. At the head of a scrolled page, 10 wrong and 10 right. A cookie banner with one `Accept`, 10 wrong and 10 refused. A `nav` bar, a padded bar, the bar's own button, a checkbox, a link, a card with a button inside, a label around its checkbox and 20 targets of two long pages did the same on both builds.
 
 **Limits.** A round chat button, a floating card with a margin, a bar under 80% of the web view, and a bar with a name of its own are not bars here: a tap on a control under one still presses it and says `ok`. An unnamed block of one control that the screen's edge cuts now counts as a bar for anything drawn over it. It takes a ref, so later refs are one higher. iOS Safari shares the pruning and was not run.
+
+## D1700. A phone's side gesture windows cover nothing, and a strip is looked along with its own drags (Android, 2026-12-25, amends D140)
+
+**Found.** On an Honor X8 (Android 13, MagicOS), `scroll` until `Row 150` of a numbered list failed 5 of 5 with `scroll target changed: covered` on `main`, and worked 5 of 5 on the build before the row jump. MagicOS keeps two system windows, 45 px wide, down the left and right edges for the back swipe (`GestureNavLeft`, `GestureNavRight`). `covered` left out bars along the top and bottom only, so every node as wide as the screen counted as covered. No emulator has these windows. On the same phone, `tap List` from a tab far along the testbed's row of tabs answered `no element matches "List"`, 5 of 5, on `main` and on 0.2.1: the six drags of a look were one sum for all ways, and the way right had spent them.
+
+**Choice.** `covered` leaves out a system window at the left or right edge, at most a tenth of the screen wide and at least half as tall. A row jump that refuses, for any reason, has sent nothing, so the ordinary drag follows instead of an error. Each way along a strip has six drags to itself.
+
+**Shown by.** The Honor X8, the testbed's own list and tabs, 5 runs per build, turn about with an app restart before each. `Row 150`: 0.2.1 5 of 5 at 8.1 s, before the jump 5 of 5 at 4.5 s, `main` 0 of 5, this 5 of 5 at 0.64 s. `List`: 0 of 5, 0 of 5, 0 of 5, this 5 of 5 at 4.0 s.
+
+**Limits.** A tap on a name that is nowhere can now drag a strip up to 12 times where it stopped at 6 in all. The long press by name and the direct fill of a field use the same `covered` and were not run on this phone.
