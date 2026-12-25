@@ -16513,3 +16513,19 @@ Load 1.7 to 5.0. The second rule has no unit test: the fake device gave the same
 What `main` changed: `show_midnight_spanning_events_at_top` and `use_previous_event_reminders` (`Manage event types`) and `use_same_snooze` (`Snooze length`) in Fossify Calendar, the list animation in Material Files (`Show hidden files`), 4 of 4 runs each. Missed by both builds: `Touch sounds`, `Screen timeout`, `Manage event types`, `Show hidden files`, `About` in Material Files' drawer and `Add city` from another tab of Clock.
 
 Speed at equal load (2.1 to 3.3), nine short searches in turn, 10 to 12 runs each: within 8% of `main` either way at the median. One search was slower now and then: `Color inversion` in Settings took 6 to 7 s in 3 of 27 runs, always ending on the right page, and never over 2.7 s in 32 runs of `main`. Why was not found. `prune` marks a row that holds a switch; the assertion for it is in the test that was there, and without the mark a search flips such a row again. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux.
+## 2026-12-25 · A keyboard that was closed on purpose is no longer waited for (D1506, D1525)
+
+Android 14 in a Linux container at 60 fps, real apps, release builds of `main` (c8b251e59) and of the change, in turn on the same device. End states read from the apps' own data. Median / slowest in seconds.
+
+| `do` job | `main` | change |
+|---|---|---|
+| Broccoli, new recipe, `back` twice, 6 runs | 7.1 / 8.8 | 3.8 / 4.3 |
+| Contacts, new contact with `back` between fields, 6 runs | 11.3 / 12.9 | 8.9 / 10.0 |
+| Notally, new note, 6 runs | 5.1 / 5.9 | 3.6 / 4.1 |
+| OpenOdo, D1506 alone, 10 runs | 9.3 / 10.7 | 2.7 / 4.4 |
+| SplitSmart, D1506 alone, 10 runs | 12.2 / 13.9 | 6.0 / 7.6 |
+| Markor, D1506 alone, 10 runs | 6.0 / 7.6 | 3.9 / 5.2 |
+
+All end states were right: 36 of 36 in the first three rows, 220 of 220 in the eleven jobs with D1506 alone. Load 1.2 to 6.9.
+
+A test app that brings its keyboard back after every hide, `do ["Name = Ada", "Save"]`, 102 runs per build, counted from the app's log: a key of the keyboard was pressed instead of `Save` and the reply said done 25 times on `main` and 2 times with D1506. With `back` in place of the hide, 16 runs at each of 0, 300, 600 and 1,000 ms: right 0, 0, 14 and 12 times on `main` and 0, 10, 16 and 16 times with the change. What is left is a separate fault of `main`.

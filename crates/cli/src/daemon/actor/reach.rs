@@ -3463,7 +3463,7 @@ impl Actor {
             return self.act_on(s, params.clone()).await;
         }
         if now.header.keyboard.is_some() {
-            self.device()?.hide_keyboard().await?;
+            self.hide_keyboard().await?;
             for _ in 0..SEARCHES {
                 now = self.fresh(s).await?;
                 if now.elements.iter().any(|e| folded(e) == said) {
@@ -3533,7 +3533,7 @@ impl Actor {
     pub(super) async fn without_keyboard(&mut self, s: &mut Session) -> Result<Rendered, Error> {
         let mut now = self.fresh(s).await?;
         if now.header.keyboard.is_some() {
-            self.device()?.hide_keyboard().await?;
+            self.hide_keyboard().await?;
             now = self.at_rest(s).await?;
         }
         Ok(now)
