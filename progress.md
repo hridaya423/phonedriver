@@ -16204,3 +16204,9 @@ The raw form now borrows the original string. Spaced matching borrows its suffix
 On wh-maskrisk, reran the release harness above against b37293de2 and this revision with 20 synthetic placeholders. Median masking CPU fell from 450.49 to 119.70 µs for 25,921 plain bytes, 6.38 to 3.68 µs for 237 bytes and 1.211 to 0.823 ms for 500 elements. A repeat measured 118.43 µs, 3.60 µs and 0.844 ms.
 
 The same Cargo test commands passed 6 integration checks and 5 library checks including the temporary probe. Its 62,500 serialized comparisons against b099af112 matched byte for byte, including overlapping repeats, multibyte starts, Unicode whitespace, escaped controls, cuts, separator-only values and both sides of the spacing threshold. The first integration build lacked two SDK JSON fixtures in the remote copy. Restoring packaging/sdk from HEAD fixed the build.
+
+### 2026-12-25 · #103 adjacent spaced matches
+
+Both matchers restart after a failed prefix and resume exactly at the end of a successful match. Restoring the original character buffer would undo the memory savings. No production change. Extended the existing masking test with a failed multibyte prefix followed by two adjacent synthetic values containing a quote and backslash, across five separator choices.
+
+On wh-maskproof, a temporary mutant advanced one extra byte after recording a match. The old four unit tests passed the mutant. Only the extended case failed (12 passed, 1 failed across the original test group, both mutant groups and the comparison probe). On the unchanged matcher, `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 5, including 62,500 byte comparisons with b099af112. `cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. Deleted the box.

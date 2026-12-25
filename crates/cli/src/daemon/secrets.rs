@@ -529,6 +529,13 @@ mod tests {
             "card •••, or (•••."
         );
         assert_eq!(secrets.masked("4000 1234"), "4000 1234");
+
+        secrets.with(vec![r#"猫猫a"\🦀"#.into()]);
+        for gap in [" ", "-", "()", "\u{2003}", "\t-("] {
+            let shown = ["猫", "猫", "a", "\"", "\\", "🦀"].join(gap);
+            let text = format!("猫{gap}{shown}{shown}!");
+            assert!(secrets.masked(&text) == format!("猫{gap}{MASK}{MASK}!"));
+        }
     }
 
     #[test]
