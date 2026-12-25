@@ -22,7 +22,6 @@ pub(super) fn spinner_row<'a>(screen: &'a Rendered, owner: &Element) -> Option<&
     (field.role == Role::Menu
         && field.label == owner.label
         && field.id == owner.id
-        && field.bounds == owner.bounds
         && field.value.is_none()
         && row.state.contains(ElementState::SPINNER_SELECTION)
         && !row

@@ -13810,7 +13810,7 @@ After `Search = Tokyo`, the next `Tokyo` in a `do` matched the focused textbox e
 When a plain tap repeats the value just set in a single public Search field and the focused input still holds it, keep the normal tap resolver’s ambiguity if every match is an enabled, tappable button and at least two labels differ after normalization. Include the input ref so the caller can choose it too. Explicit targets and standalone taps keep their usual meaning.
 
 A separate scan of button labels stopped a valid field tap for “Oslo” when “Search for Oslo in all locations” was visible. The resolver treats that label as too long. Reusing its choices preserves unique matches and leaves missing targets to the existing recovery path.
-## D1423. A distant numbered search can spend one fling on a collection scroll (10WH)
+## D1424. A distant numbered search can spend one fling on a collection scroll (10WH)
 
 On Android 14 the 1,000-row testbed advertised `ACTION_SCROLL_TO_POSITION` in ten reads. Reaching and tapping Row 999 took 36.32 and 38.34 seconds on b099af112. The first eligible fling carries the list identity and row in the same guarded request. Explicit limits keep the original gestures.
 

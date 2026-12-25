@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Fails when the macOS release binary at $1 is over its size budget (D1210).
 set -euo pipefail
 budget=36000000
 size=$(stat -f %z "$1")

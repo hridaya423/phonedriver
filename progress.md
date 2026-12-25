@@ -16406,7 +16406,7 @@ Both matchers restart after a failed prefix and resume exactly at the end of a s
 On wh-maskproof, a temporary mutant advanced one extra byte after recording a match. The old four unit tests passed the mutant. Only the extended case failed (12 passed, 1 failed across the original test group, both mutant groups and the comparison probe). On the unchanged matcher, `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 5, including 62,500 byte comparisons with b099af112. `cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. Deleted the box.
 ## 10WH Android numbered scroll (base b099af112)
 
-D1423 adds one optional collection action to the guarded fling. The agent validates the live list and every direct row before dispatch. The search still settles, reads, and resolves the target. Explicit limits bypass the optimization.
+D1424 adds one optional collection action to the guarded fling. The agent validates the live list and every direct row before dispatch. The search still settles, reads, and resolves the target. Explicit limits bypass the optimization.
 
 `rg -c 'collection 1000x1 jump=true' ~/honey/wh-evidence/round6/posrunlog` returned 10. This proves advertisement only. RecyclerView can omit item indices for rows bound before accessibility connected (crates/core/src/raw.rs), so a later fling can be the first eligible one. `rustfmt --edition 2024 --config skip_children=true --check` on the four edited Rust files and `git diff --check` passed. No local build or device run. Cloud validation still needs compilation, timed Row 400 and 999 searches through the immediate tap event, and explicit-limit and missing-index controls.
 
@@ -16419,3 +16419,12 @@ Cloud Clippy (`round6/jchecklog`) caught two missing `fling_to_row` overrides. S
 In ~/honey/wh-evidence/round6, `python3 directscore.py 'trial*-*-main' 'fast*' repeatdirect` reported Row 999 medians of 37,328.87 ms (2/2) and 1,095.53 ms (6/6), with 4/4 repeats passing. Android 14 Redroid at 720×1280, 4 and 16 vCPUs. From Row 0 through the immediate MCP label tap reply, first runs took 3.189 and 3.219 s with one fling before positioning. Warm runs took 1.082 to 1.099 s. The app logged exactly the target and the label remained visible 1.1 s later. Two earlier main misses at 36.95 and 37.30 s are excluded. Row 400 fell from 15.67 s to 1.082 s median. Row 40 stayed on ordinary pulls and took 2.82/2.87 s versus 2.55/2.46 s earlier.
 
 `dcaps.out` and `dedge.out` show no tap for explicit limits 1 and 2, missing Row 1002 or an ADB drop. At 80 ms RTT Rows 400 and 999 passed in 2.06 and 2.00 s. Near-end and upward searches passed. `matrix.out` shows one jump and tap on a 100,000-item ListView, no jump for unordered labels, and one request then a correct tap after refusal or a short landing. A ListView without the metadata showed no gain. Linux fmt and Clippy passed with the tested jar. `dchecklog` reports 500 passed, 36 skipped. No physical phones tested. Windows pending.
+
+## 2026-12-25 · 29 pull requests merged as one tested set
+
+Merged together so CI ran once on the combination: #88 to #91, #93, #95 to #106, #108 to #118 and #121. Two fixes came out of the review:
+
+- **The client took a pushed event for a reply.** `read_reply` skipped only `progress` lines, so a `watch` event that arrived before the reply was returned as `Ok(null)`. The daemon had refused; the caller was told nothing. It failed `a_client_without_the_human_token_cannot_answer_a_question_it_watches` on macOS in two unrelated pull requests. A `watch` line followed by a refusal, fed to `read_reply`: `Ok(Null)` before, `Err(-32025)` after.
+- **A dropdown that moved was reported as not set** (#116). A choice that reveals a field above the dropdown moves it, and the check looked for it at its old place. The check now runs after the step that finds a moved control. The moved case is a row in `a_spinner_confirms_only_its_own_selected_row`: it failed before the change and passes after.
+
+`cargo clippy --locked --workspace --all-targets -- -D warnings`: clean. `cargo nextest run --locked --profile ci --workspace` on Linux: 487 passed, 34 skipped.

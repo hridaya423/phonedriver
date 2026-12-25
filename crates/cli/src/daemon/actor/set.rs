@@ -2084,14 +2084,6 @@ impl Actor {
             tokio::time::sleep(CLOSING_POLL).await;
             (held, now) = self.read_back(s, f, &e).await?;
         }
-        if spinner.is_some() {
-            held = super::press::spinner_row(&now, &e).and_then(|row| row.label.clone());
-            if seen.header.app != now.header.app || !held.as_deref().is_some_and(same) {
-                return Err(Error::NotSet {
-                    detail: format!("could not confirm {} on {label}", quote(&f.value)),
-                });
-            }
-        }
         // A web page that moved back when the keyboard went has the control as a new one.
         if now.index_of(e.r#ref).is_none() && !now.dialog_in_front() {
             let mut twins = now
@@ -2101,6 +2093,14 @@ impl Actor {
             if let (Some(twin), None) = (twins.next(), twins.next()) {
                 e = twin.clone();
                 held = read_back_on(s, f, &e, &now)?;
+            }
+        }
+        if spinner.is_some() {
+            held = super::press::spinner_row(&now, &e).and_then(|row| row.label.clone());
+            if seen.header.app != now.header.app || !held.as_deref().is_some_and(same) {
+                return Err(Error::NotSet {
+                    detail: format!("could not confirm {} on {label}", quote(&f.value)),
+                });
             }
         }
         let left_open = now.index_of(e.r#ref).is_none() && now.index_of(option.r#ref).is_some();

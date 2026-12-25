@@ -785,20 +785,20 @@ fn fills(rig: &Rig) -> Vec<usize> {
         .collect()
 }
 
-fn spinner(owner: &'static str, selected: &'static str) -> Rig {
+fn spinner(owner: &'static str, selected: &'static str, closes_at: usize) -> Rig {
     let rig = rig(Form::new());
     let option = |i, label: &'static str| {
         n(label, "android.widget.CheckedTextView", row(i))
             .label(label)
             .on(false)
     };
-    let closed = move |name: &'static str, value| {
+    let closed = move |name: &'static str, value, at| {
         drawn(&[
-            n("plan", SPINNER, row(6)).label(name),
-            option(6, value).within("plan").inert(),
+            n("plan", SPINNER, row(at)).label(name),
+            option(at, value).within("plan").inert(),
         ])
     };
-    rig.fake.set_tree(closed("Plan", "Free"));
+    rig.fake.set_tree(closed("Plan", "Free", 6));
     rig.fake.on_gesture(move |g| {
         Some(vec![if g.fingers[0][0].at.y >= top(6) {
             drawn(&[
@@ -807,7 +807,7 @@ fn spinner(owner: &'static str, selected: &'static str) -> Rig {
                 option(3, "Team"),
             ])
         } else {
-            closed(owner, selected)
+            closed(owner, selected, closes_at)
         }])
     });
     rig
@@ -816,7 +816,7 @@ fn spinner(owner: &'static str, selected: &'static str) -> Rig {
 #[tokio::test(start_paused = true)]
 async fn a_spinner_confirms_only_its_own_selected_row() {
     for owner in ["Plan", "Account"] {
-        let rig = spinner(owner, "Pro");
+        let rig = spinner(owner, "Pro", 6);
         rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
         for text in ["Plan", "Pro"] {
             let reply = rig
@@ -841,8 +841,11 @@ async fn a_spinner_confirms_only_its_own_selected_row() {
             assert_eq!(set["fields"][0]["already"], true, "{set}");
         }
     }
+    let moved = spinner("Plan", "Pro", 7);
+    let set = moved.set(&[("Plan", "Pro")]).await.unwrap();
+    assert!(set["fields"][0]["already"] != true, "{set}");
     for (owner, selected) in [("Plan", "Team"), ("Account", "Pro")] {
-        let stop = stopped(spinner(owner, selected).set(&[("Plan", "Pro")]).await);
+        let stop = stopped(spinner(owner, selected, 6).set(&[("Plan", "Pro")]).await);
         assert_eq!(stop.code, -32029, "{}", stop.said);
     }
 }
