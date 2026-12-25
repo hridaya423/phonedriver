@@ -13923,6 +13923,22 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Limits.** An app that puts a new line exactly on an old one that stays is waited on for up to one second (`HELD_FADING`). A page that leaves without a cut text and without a title in the place of the old one is still not seen.
 
+## D1560. A web page's keyboard goes before a tap that would pull the page back (Android, 2026-12-25)
+
+**Found.** Chromium WebView 125: with the focused field scrolled out of view, a finger's `mousedown` hit the checkbox, the page jumped from scrollY 604 to 119 to show the field, and `mouseup` and `click` landed on the body. The reply said `ok ... tapped "Newsletter" · new screen` and nothing changed (10 of 10 runs, and the same for a button). `adb shell input tap` alone does it, so no check after the tap can repair it. With the field wholly in view there was no jump, and native forms never take this path.
+
+**Choice.** With the keyboard up over a web view, a tap whose target is not on the screen hides the keyboard before searching. A target that is on screen while no focused field is wholly inside the web view gets the keyboard hidden too, then is read again (and searched for again if it left the screen). The press is sent once. This is for Android; iOS was not tried and is unchanged.
+
+While the page is searched again, the control keeps its ref by Chromium's own id for it (`RefTable::hold`), and no other control may take that ref. Without this the page that jumped back showed another `Add` where the first had been, the ref went to it by place and label, and the wrong row was pressed.
+
+**Shown by.** A test page in a web view, counted from the page's own events, 10 runs per build with animations on. A checkbox and a button further down, a button under the keyboard and a checkbox after a scroll: `main` changed nothing and answered `ok` in 40 of 40 runs, this one was right in 40 of 40. On a page with nothing to scroll both were right in 40 of 40 at the same speed.
+
+On a list of 30 rows that each have an `Add` button, scrolled down and tapped by ref, 10 runs per build: `main` pressed nothing and answered `ok` 10 times, the version without the held ref pressed another row's button 10 times, and this one pressed the right button 10 times.
+
+**Rejected.** Hiding the keyboard for every web tap (a tap beside the focused field works and would pay for a hide). Tapping again when the click is lost (input is never sent twice).
+
+**Reopen if.** A WebView pulls the page back with the field wholly in view, or with the keyboard down.
+
 ## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
 
 **Found.** A read of a page in a WebView is walked whole every time (D636), and nearly all of it was the app handing nodes over: 372 of 390 ms for an article of 657 nodes on Android 14 with WebView 125, against 2 ms of encoding. `getChild` with `FLAG_PREFETCH_SIBLINGS` answers Chromium's virtual nodes many times slower.

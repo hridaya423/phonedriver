@@ -16619,6 +16619,36 @@ Eleven app jobs, 4 rounds per build: medians within the spread, end states right
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
+## 2026-12-25 · Taps further down a web form were lost and told as done (D1560)
+
+Android 14 in a Linux container, Chromium WebView 125, animations on and read back before every run, release builds of `main` (dceae65c2) and of the change in turn on the same device, 10 runs per build and case. A form in a web view, a field focused and the keyboard up. Counted from the page's own events.
+
+| Tap | `main`, right | change, right | `main`, median ms | change, median ms |
+|---|---|---|---|---|
+| Checkbox further down the page | 0 | 10 | 2,751 | 2,866 |
+| Button further down the page | 0 | 10 | 2,648 | 2,858 |
+| Button under the keyboard | 0 | 10 | 923 | 786 |
+| Checkbox in sight after a scroll | 0 | 10 | 515 | 2,875 |
+| Checkbox on a page that does not scroll | 10 | 10 | 579 | 572 |
+| Link on a page that does not scroll | 10 | 10 | 520 | 558 |
+| `do` with four steps on the form | 10 | 10 | 6,515 | 6,478 |
+
+Every wrong run on `main` answered `ok`. The checkbox after a scroll takes longer because the page goes back when the keyboard goes, so it is searched for again. A button just above the keyboard is refused as `under the page's bar` on both builds, 10 of 10, and `type` into a field out of sight finds nothing on both. Those are open.
+
+Again on `main` with D1515, D1516 and D1530, 5 runs per build and case: the first four cases 0 of 20 right on `main`, all 20 answered `ok`, and 20 of 20 right with the change. The page that does not scroll and the `do` were right 5 of 5 on both, 514 and 536 ms, 5,825 and 5,863 ms. The button further down takes 3,949 ms there where it took 2,858, because its press changes nothing on the page and the reply now watches for late content before it says so (D1516).
+
+A tap by ref, on a list of 30 rows with an `Add` button each: a field focused, the page scrolled down, a row's button tapped by the ref the last snapshot gave. 10 runs per build, animations read back as on.
+
+| Build | Right button | Another row's button | Nothing pressed, told as `ok` | Median ms |
+|---|---|---|---|---|
+| `main` | 0 | 0 | 10 | 555 |
+| The change, ref found again by place and label | 0 | 10 | 0 | 1,146 |
+| The change, ref held for its own control | 10 | 0 | 0 | 4,250 |
+
+The middle row was this branch's first version. The ref is now held by Chromium's id for the control until the press. With it, on `main` at 8f1f689ef, 5 runs per build and case: the four cases of the first table 0 of 20 right on `main`, all told as `ok`, and 20 of 20 right with the change (medians 3,016 and 2,934, 3,064 and 3,963, 1,153 and 952, 593 and 3,058 ms); the checkbox on the page that does not scroll and the `do` 5 of 5 on both, 508 and 528, 5,060 and 5,731 ms. A button in sight one scroll down was right on both; it takes about 0.6 s longer (550 and 1,194 ms, 10 runs) because the keyboard is hidden first.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` with them; approval guard break B7 fails it.
+
 ## 2026-12-25 · Reads of long web pages take a fraction of the time (D1535)
 
 Android 14 in a Linux container, Chromium WebView 125, animations on and read back before every run, release builds of `main` (dea33cb51) and of the change in turn on the same device, 10 runs each, on two boxes. Load 2.4 at the median, 5.3 at most. Taps counted from the page's own events: every one landed once on both builds.
