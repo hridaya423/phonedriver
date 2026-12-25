@@ -569,7 +569,7 @@ impl Actor {
         let app = match p.app {
             Some(name) => self.find_app(&device.apps().await?, &name)?.id.clone(),
             None => {
-                let now = self.fresh(s).await?;
+                let now = self.fresh_for_logs(s).await?;
                 let front = now.header.app.as_ref().map(|a| a.id.clone());
                 AppId(front.ok_or(Error::Unsupported {
                     op: Op::Logs,

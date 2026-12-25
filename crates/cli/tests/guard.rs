@@ -949,3 +949,40 @@ fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_both_prot
         }
     });
 }
+
+#[tokio::test]
+async fn a_point_after_logs_checks_the_button_when_the_keyboard_returns() {
+    let mut form = transfer(true, true);
+    form.nodes[3].label = Some("Next".into());
+    let mut keyboard = form.windows[0].clone();
+    keyboard.id = 72;
+    keyboard.kind = "input_method".into();
+    keyboard.bounds.y = 500.0;
+    keyboard.bounds.h = 300.0;
+    let mut shown = form.clone();
+    shown.windows.insert(0, keyboard);
+    let fake = Arc::new(FakeDevice::new(vec![shown.clone()]));
+    let home = tempfile::tempdir().unwrap();
+    let d = phonedriver::daemon::Daemon::new(
+        Arc::new(fakes::OneDevice(fake.clone())),
+        phonedriver::daemon::Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    d.call("s", "snapshot", json!({})).await.unwrap();
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: "sample".into(),
+        crash: None,
+        pid: None,
+    });
+    fake.set_tree(form.clone());
+    d.call("s", "logs", json!({})).await.unwrap();
+    shown.nodes[3].label = Some("Pay €250.00".into());
+    fake.set_trees(vec![form, shown]);
+    let point = json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": 420.0}}});
+    let params = json!({"action": point, "settle": false});
+    let error = d.call("s", "act", params).await.unwrap_err();
+    assert_eq!(error.code, -32019);
+    assert_eq!(error.data["label"], "Pay €250.00");
+    assert!(!fake.calls().iter().any(|c| matches!(c, Call::Gesture(_))));
+}

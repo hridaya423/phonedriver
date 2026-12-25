@@ -16297,3 +16297,14 @@ On wh-fixsql with the snapshot's agent.jar, cargo test --locked -p phonedriver-a
 On wh-fixsql, a temporary cargo test --locked -p phonedriver-ios --lib cancel_live_reader read a recursive view seeded from a real table through simsight::sqlite. Dropping the future after 100 ms left a rollback writer locked past its 100 ms timeout. With kill_on_drop(true) the same write succeeded. cargo fmt --check -p phonedriver-ios passed and cargo test --locked -p phonedriver-ios --lib passed all 54 tests. Linux SQLite 3.46.1, no Simulator run.
 
 python3 same.py alternated 50 base and 50 PR CLI reads per fixture and journal mode. A second connection updated an unrelated table before launch and attempted commit 1 ms after launch (4 ms for one million rows), polling busy commits every 100 µs. Rollback median commit ms, base to PR, were 1.307 to 1.197 for 50 short rows, 4.362 to 6.455 for 50 wide rows, 3.916 to 1.172 for 500 wide rows and 13.716 to 12.888 for one million short rows. WAL had zero busy commits. Both versions blocked rollback writes with stalled output at 50 wide rows. Killing the CLI released the lock. At 500 wide rows only base blocked. The probe examines at most 51 entries, but streaming small tables and counting have no hard time bound. Android batching is unchanged. The parent verified 350 distinct tables over two requests on API 26.
+### Foreground logs after dismissing the keyboard
+
+Unnamed logs skip the keyboard waits while keeping the fresh tree, slide checks, keyboard history and rendered app selection. Targeting still waits.
+
+On Linux, `cargo test --locked --offline -p phonedriver --test all -- set::keybench logs:: app_scope:: guard:: readiness:: settle:: --nocapture` passed 44 tests including temporary daemon probes in the exported checkout. With scripted Android trees and a focused field after dismissal, logs took 1,522 ms across 16 reads before and 0.265 ms in one read after. A delayed keyboard still blocked the tap after three reads. A 150 ms read returned the new app. Scope refusal, disconnection and missing package kept codes -32025, -32003 and -32011. No live device or iOS timing check.
+
+### Point taps after foreground logs
+
+At df6a4378f, a point tap reused the view from logs for up to a second. With no window event, Next became Pay €250.00 as the keyboard returned. Both successful and failed logs let the tap through at (180, 420). Foreground lookup now clears the guard view before returning its result.
+
+Linux `cargo test --locked --offline -p phonedriver --test all -- guard:: set::keybench logs:: app_scope:: readiness:: settle:: keyboard` passed 45 tests including temporary probes. Both Pay cases returned -32019 with zero gestures. Next received one gesture. Rerunning set::keybench with --nocapture measured 0.251 ms and one read after dismissal. The delayed keyboard still blocked a named tap after three reads. Scripted trees only.
