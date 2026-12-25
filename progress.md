@@ -16675,6 +16675,36 @@ Same answers on both builds and no setting changed. The first version did these 
 The first version was also run on ten other searches in five apps (4 or 12 runs per build) and was neither faster nor slower beyond the spread; the change waits no less than it did.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+## 2026-12-25 · `do` writes field lines that follow each other in one request (D1495)
+
+Android 14 in a Linux container, animations on and read back before every run, release builds without and with the change in turn on the same device, 10 runs each. The probe app logs what it holds; the real apps are read from their own data.
+
+| `do` with its fields and the button | Right without | Right with | Median ms without | Median ms with | Slowest without | Slowest with |
+|---|---|---|---|---|---|---|
+| Date formatted when the field is left | 10 | 10 | 3,792 | 2,653 | 5,863 | 3,061 |
+| Button on once each field was left | 10 | 10 | 3,883 | 2,685 | 4,366 | 3,052 |
+| Second field filled from the first | 10 | 10 | 3,377 | 2,749 | 3,999 | 2,964 |
+| A field that appears when one is left | 10 | 10 | 3,925 | 2,757 | 4,427 | 3,154 |
+| A picker opened by a click | 10 | 10 | 4,112 | 2,861 | 4,822 | 3,514 |
+| A dropdown that covers the next field | 0 | 10 | error | 2,662 | error | 2,900 |
+| Next field turned on by the first | 10 | 10 | 3,866 | 3,857 | 4,237 | 4,104 |
+| A password among them | 10 | 10 | 3,993 | 4,008 | 4,249 | 4,614 |
+| The same field written twice in a long form | 10 | 10 | 2,618 | 3,097 | 2,821 | 3,332 |
+| Contacts, three fields and `Save` | 10 | 10 | 2,554 | 1,815 | 3,648 | 2,177 |
+| Contacts from the home screen | 10 | 10 | 5,978 | 6,000 | 6,814 | 7,858 |
+| Broccoli, a new recipe | 10 | 10 | 5,775 | 5,508 | 6,738 | 6,432 |
+| Notally, a new note | 10 | 10 | 7,832 | 7,794 | 8,606 | 9,165 |
+| SplitSmart, a new bill | 10 | 10 | 7,239 | 7,789 | 8,357 | 9,136 |
+
+Text given as a secret was in no reply, file or logcat line in 20 runs per build.
+
+Again on `main` with #126, #129 and #130 (dea33cb51), medians without and with the change. The first five rows and the dropdown, 3 runs each: 3,968 and 2,635, 3,792 and 2,689, 3,871 and 2,648, 3,766 and 2,710, 4,230 and 2,817, an error and 2,841 ms. A field written twice 4,876 and 4,745 ms, so the loss above is gone. Contacts with three fields and `Save`, 6 runs, 2,832 and 2,026 ms; OpenOdo 3,629 and 3,272; SplitSmart 7,913 and 7,685; Contacts from the home screen 6,804 and 6,759. Every end state was right with the change, 51 of 51.
+
+When no field of the request landed, the first version went past the first field: a date field given letters, then a phone number and `Submit`, 10 runs per build: `main` stopped with the error 10 of 10, the first version left the date empty, tapped `Submit` and answered `ok 2 steps` 10 of 10, and the fixed one stops with the error 10 of 10. `a_do_stops_at_the_field_that_was_not_written` fails on the first version (`left: 2, right: 1`, 11 passed and 1 failed) and passes on the fix (12 passed). A late crash was also named on the wrong step after a run of fields; each step now keeps its own entry.
+
+The ordinary forms again, `main` at 8f1f689ef against the fixed build, 3 runs each on one box, animations read back as on: blur 4.0 to 2.7 s, touched 3.9 to 2.8 s, autofill 3.9 to 2.8 s, a field that appears 3.8 to 2.8 s, a picker 4.0 to 2.7 s, a covering dropdown from an error to 2.6 s, password 4.0 and 4.0 s, secret 3.9 and 4.0 s. All right, and the secret in no reply, file or logcat line. A field named again further down the same `do` is slower, 4.3 to 5.1 s, and ends right.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` and the secrets property with them; approval guard break B7 fails it.
 
 ## 2026-12-25 · Reads of long web pages take a fraction of the time (D1535)
 

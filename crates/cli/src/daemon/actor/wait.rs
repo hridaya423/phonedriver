@@ -106,6 +106,33 @@ const KIN: usize = 4;
 /// How many screens of a job a `do` can go back over.
 const PAGES_KEPT: usize = 8;
 
+fn one_plain_field(raw: &serde_json::Value) -> Option<crate::wire::SetField> {
+    let Ok(Step::Act(Action::Set {
+        fields,
+        persona: None,
+    })) = Step::parse(raw)
+    else {
+        return None;
+    };
+    match <[_; 1]>::try_from(fields) {
+        Ok([f]) => (!f.secret && !f.rows).then_some(f),
+        Err(_) => None,
+    }
+}
+
+fn one_field_set(field: crate::wire::FieldResult) -> StepResult {
+    StepResult {
+        summary: "set 1 field".into(),
+        dismissed: Vec::new(),
+        rows: Vec::new(),
+        fields: vec![field],
+        verified: None,
+        unverified: None,
+        crashed: None,
+        nochange: None,
+    }
+}
+
 impl Actor {
     fn on_a_simulator(&self) -> bool {
         self.device().is_ok_and(|d| d.info().id.starts_with("sim:"))
@@ -345,11 +372,46 @@ impl Actor {
         s.closed = false;
         let sets = |i: usize| p.steps.get(i).is_some_and(|step| step["kind"] == "set");
         let sent = self.inputs.load(Ordering::SeqCst);
-        for (i, raw) in p.steps.iter().enumerate() {
+        let (mut upcoming, mut alone_to) = (0, 0);
+        while let Some(raw) = p.steps.get(upcoming) {
+            let mut i = upcoming;
+            upcoming += 1;
             if unset.is_some() && !sets(i) {
                 break;
             }
-            let step = Step::parse(raw).map_err(|_| unreachable_state())?;
+            let mut step = Step::parse(raw).map_err(|_| unreachable_state())?;
+            let mut end = i + 1;
+            if p.reach && p.expect.is_empty() && unset.is_none() && i >= alone_to {
+                let fields: Vec<_> = p.steps[i..].iter().map_while(one_plain_field).collect();
+                if fields.len() > 1 {
+                    let mut params = ActParams {
+                        drawn: false,
+                        action: Action::Set {
+                            fields,
+                            persona: None,
+                        },
+                        approval: None,
+                        approved: None,
+                        ask: p.ask.clone(),
+                        settle: true,
+                        timeout_ms: p.timeout_ms,
+                        expect_change_ms: p.expect_change_ms,
+                        secret_field_only: false,
+                        on: None,
+                        next: None,
+                        expect: Vec::new(),
+                    };
+                    let run = self.writes_together(s, &params, &p.steps[i..]).await;
+                    alone_to = i + run.max(1);
+                    if run > 1
+                        && let Action::Set { fields, .. } = &mut params.action
+                    {
+                        fields.truncate(run);
+                        end = i + run;
+                        step = Step::Act(params.action);
+                    }
+                }
+            }
             if unset.is_some()
                 && let Step::Act(action) = &step
                 && let Some(field) = self.not_on_the_form(s, action)
@@ -434,7 +496,7 @@ impl Actor {
                     }
                     let next = p
                         .steps
-                        .get(i + 1)
+                        .get(end)
                         .and_then(|raw| match Step::parse(raw).ok()? {
                             Step::Act(Action::Tap { target, .. }) => Some(target),
                             Step::Act(Action::Type { into, .. }) => into,
@@ -473,7 +535,7 @@ impl Actor {
                     let before = s.last.clone();
                     let coming =
                         p.steps
-                            .get(i + 1)
+                            .get(end)
                             .and_then(|raw| match Step::parse(raw).ok()? {
                                 Step::Act(action) => {
                                     reach::wanted(&action).map(|(target, _)| target)
@@ -651,7 +713,7 @@ impl Actor {
                     }
                     if p.reach
                         && let Ok(r) = &mut acted
-                        && let dialogs = (i + 1 < p.steps.len() || reach::keeps(&params.action))
+                        && let dialogs = (end < p.steps.len() || reach::keeps(&params.action))
                         && let Some(note) =
                             Box::pin(self.acknowledge(s, &params, coming.as_ref(), dialogs)).await?
                     {
@@ -678,7 +740,7 @@ impl Actor {
                     }
                     let written = p.reach
                         && acted.is_ok()
-                        && i + 1 == p.steps.len()
+                        && end == p.steps.len()
                         && matches!(params.action, Action::Set { .. } | Action::Type { .. });
                     // The keyboard covers half of the page a job ends on, and with it the button it needs next.
                     if written
@@ -699,7 +761,7 @@ impl Actor {
                     }
                     if p.reach
                         && touches
-                        && i + 1 < p.steps.len()
+                        && end < p.steps.len()
                         && let Ok(r) = &mut acted
                         && let (Some(before), Some(now)) = (&before, &s.last)
                         && let Some(did) = reach::effect(before, now)
@@ -707,7 +769,7 @@ impl Actor {
                         r.summary.push_str(&format!(" → {did}"));
                     }
                     if p.reach
-                        && !p.steps[i + 1..].iter().any(|raw| {
+                        && !p.steps[end..].iter().any(|raw| {
                             matches!(Step::parse(raw), Ok(Step::Act(Action::Set { .. })))
                         })
                         && let Ok(r) = &mut acted
@@ -865,7 +927,35 @@ impl Actor {
                 (Ok(()), Step::Observed(_)) => Err(unreachable_state()),
                 (Ok(()), Step::LongPress(_) | Step::Open { .. }) => Err(unreachable_state()),
             };
-            asked.push((std::mem::take(&mut self.asked), step_began));
+            let mut result = result;
+            let ask = (std::mem::take(&mut self.asked), step_began);
+            if end > i + 1
+                && let Ok(r) = &mut result
+            {
+                let whole = end - i;
+                let mut fields = std::mem::take(&mut r.fields);
+                let stop = r.stopped.as_mut().and_then(|f| f.set.take());
+                match &stop {
+                    Some(stop) => fields.clone_from(&stop.done),
+                    None => {
+                        let all = format!("set {whole} fields");
+                        r.summary = r.summary.replacen(&all, "set 1 field", 1);
+                        r.fields = fields.pop().into_iter().collect();
+                    }
+                }
+                i = (i + fields.len()).min(end - 1);
+                asked.extend(std::iter::repeat_n(ask.clone(), fields.len()));
+                let short = stop.is_some_and(|stop| stop.done.len() < whole);
+                done.extend(fields.into_iter().map(one_field_set));
+                upcoming = if short { i } else { end };
+                if short && r.crashed.is_none() {
+                    alone_to = i + 1;
+                    set_refs.extend(r.set_refs.iter().copied());
+                    last = None;
+                    continue;
+                }
+            }
+            asked.push(ask);
             match result {
                 Ok(mut r) if r.stopped.is_some() => {
                     typed_into.extend(r.typed_into);
@@ -925,7 +1015,7 @@ impl Actor {
                     let wrong = r
                         .unverified
                         .clone()
-                        .filter(|u| u.wrong && i + 1 < p.steps.len());
+                        .filter(|u| u.wrong && end < p.steps.len());
                     let hung = r.crashed.as_ref().filter(|_| act::unanswering(&r)).cloned();
                     done.push(StepResult {
                         summary: match &hung {

@@ -13949,6 +13949,19 @@ On a list of 30 rows that each have an `Add` button, scrolled down and tapped by
 **Rejected.** 500 ms for every drag: 3 s faster still in the calendar, and wrong on a late list. Dropping the long wait for good once the app answered a drag in time: no faster in the calendar.
 
 **Limits.** A list that needs more than 500 ms after the second drag in a row, when the first showed nothing in 2,000 ms, reads as ended. On the late list above the search is slower than before, because it waits in two parts: 4.8 against 4.4 s and 7.9 against 7.1 s for the two names, and 12.0 against 9.4 s for the one that is not there.
+## D1495. A `do` writes consecutive `Field = value` lines in one request (2026-12-25)
+
+**Problem.** `do` turns each `Field = value` line into its own one-field `set`, and a one-field `set` taps the field, waits for focus and the keyboard, types, and settles. Four such lines and a button took 2.5 s on Android 14, while one `set` of the same four fields took 0.33 s through D1357's single write.
+
+**Choice.** In the batch loop of a `do`, a run of one-field `set` steps that D1357 could write together is written that way. The reply still answers each step on its own line, and a field the one write did not land is set by its own step. A field written this way takes no focus and brings no keyboard, so the last field of the run is typed as before unless the next step taps or sets something the screen already shows, or there is no next step. Secrets, rows, passwords, search fields, web fields, repeated fields, guarded fields and steps with `expect` are not merged.
+
+**What made it safe.** The first version (same code, on an agent that focused no field) lost end states that were right without it: a date formatted on blur stayed raw, a button enabled by a blur stayed disabled, and a model updated only `if (hasFocus())` stayed empty under an `ok` reply. Since D1542 the one request gives each field the focus before it writes it, and those three cases are right.
+
+**Shown by.** Android 14 in a Linux container, animations on, this change and the tree without it in turn, 10 runs each, counted from a probe app's own log or the app's own data. A date formatted on blur, a button enabled once each field was left, an autofill on blur, inserted fields and a picker opened by a click: the same right end state on both, 0.6 to 1.3 s less at the median. A dropdown that covers the next field: an error in 10 of 10 without this, right in 10 of 10 with it. A contact with three fields and `Save` went from 2.55 to 1.81 s. A secret among the fields reached the app and no reply, trace or logcat line in 20 runs. Before that, 5 runs each of a field that opens a picker on focus, one that takes text only with the focus, one that enables the next and a Compose form ended the same on both.
+
+A field that rejects its value (a date given letters), first in the run: the first version went past it, tapped `Submit` and answered `ok 2 steps`, because the loop had already moved on when no field of the request landed. The loop now goes back to the first field that was not written, whichever it is, and the `do` stops there as it does without this. `a_do_stops_at_the_field_that_was_not_written` holds that.
+
+**Limits.** Where nothing can be merged the time is the same. A field that takes the focus back while its value is invalid no longer stops the `do`: every field is written and the button is tapped, as with one `set` of those fields. A merged field gets no touch and no key presses. An app that needs either sees only the focus and the text change. `batch` and the CLI are unchanged.
 
 ## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
 
