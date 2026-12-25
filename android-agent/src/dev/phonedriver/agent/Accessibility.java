@@ -37,7 +37,8 @@ final class Accessibility {
     private static final int PREFETCH = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST
             | AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
     // The platform batches a limited number of nodes, so a parent's later children may still cost one IPC each; SIBLINGS
-    // pulls them into the same batch. Only getChild asks for it: a root has no siblings to read.
+    // pulls them into the same batch. Only getChild asks for it: a root has no siblings to read. A WebView's virtual
+    // nodes answer it many times slower (D1535), so they go without.
     private static final int PREFETCH_CHILD = PREFETCH | AccessibilityNodeInfo.FLAG_PREFETCH_SIBLINGS;
     // Android caps a prefetch at 50 nodes, and the app answers each request past it between two of its frames, 40 ms
     // apart while a page slides in on an Honor X8: 8 to 15 requests in a row made a read of 350 ms (D1364).
@@ -1111,14 +1112,17 @@ final class Accessibility {
     private static final class Branch {
         final AccessibilityNodeInfo node;
         final Branch[] kids;
+        private final boolean web;
 
-        private Branch(AccessibilityNodeInfo node) {
+        private Branch(AccessibilityNodeInfo node, boolean web) {
             this.node = node;
+            CharSequence cls = web ? null : node.getClassName();
+            this.web = web || cls != null && WEB_VIEW.contentEquals(cls);
             this.kids = new Branch[node.getChildCount()];
         }
 
         static Branch of(AccessibilityNodeInfo root) {
-            Branch top = new Branch(root);
+            Branch top = new Branch(root, false);
             Growth growth = new Growth();
             growth.grow(top);
             growth.join();
@@ -1137,11 +1141,11 @@ final class Accessibility {
                 Branch at = last;
                 last = null;
                 for (int i = 0; i < at.kids.length && nodes.incrementAndGet() <= MAX_NODES; i++) {
-                    AccessibilityNodeInfo child = childAt(at.node, i);
+                    AccessibilityNodeInfo child = childAt(at.node, i, at.web ? PREFETCH : PREFETCH_CHILD);
                     if (child == null) {
                         continue;
                     }
-                    Branch kid = new Branch(child);
+                    Branch kid = new Branch(child, at.web);
                     at.kids[i] = kid;
                     if (kid.kids.length == 0) {
                         continue;
@@ -1182,9 +1186,9 @@ final class Accessibility {
         }
     }
 
-    private static AccessibilityNodeInfo childAt(AccessibilityNodeInfo n, int i) {
+    private static AccessibilityNodeInfo childAt(AccessibilityNodeInfo n, int i, int prefetch) {
         try {
-            return Build.VERSION.SDK_INT >= 33 ? n.getChild(i, PREFETCH_CHILD) : n.getChild(i);
+            return Build.VERSION.SDK_INT >= 33 ? n.getChild(i, prefetch) : n.getChild(i);
         } catch (NullPointerException gone) {
             // API 37: a WebView that is still building its tree makes getChild throw from the platform's own
             // integrity check (AccessibilityInteractionClient) for about a second after the app starts.

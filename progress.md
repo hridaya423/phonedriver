@@ -16633,3 +16633,34 @@ Android 14 in a Linux container, Chromium WebView 125, animation scales set and 
 | a link | 5 | 5 / 556 | 5 / 563 |
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25 · Reads of long web pages take a fraction of the time (D1535)
+
+Android 14 in a Linux container, Chromium WebView 125, animations on and read back before every run, release builds of `main` (dea33cb51) and of the change in turn on the same device, 10 runs each, on two boxes. Load 2.4 at the median, 5.3 at most. Taps counted from the page's own events: every one landed once on both builds.
+
+| Page, action | `main`, median / slowest ms | change, median / slowest ms |
+|---|---|---|
+| Shop list, 616 nodes, tap | 1,592 / 3,277 | 943 / 1,351 |
+| Shop list, first scroll | 1,816 / 6,190 | 1,538 / 2,627 |
+| Shop list, second scroll | 1,574 / 5,243 | 982 / 2,582 |
+| Article, 657 nodes, tap | 636 / 1,410 | 433 / 1,055 |
+| Article, scroll | 1,051 / 2,561 | 820 / 1,262 |
+| A page that redraws every frame, 258 nodes, tap | 2,640 / 4,100 | 1,591 / 2,751 |
+| Form, 104 nodes, type | 545 / 1,079 | 563 / 793 |
+| Form, tap further down | 2,906 / 3,554 | 2,984 / 3,295 |
+| A page that ticks each second, 77 nodes, tap | 347 / 407 | 340 / 399 |
+| Content that comes 600 ms after a tap | 1,261 / 1,321 | 1,258 / 1,301 |
+| Content that comes 1,000 ms after a tap | 1,710 / 1,747 | 1,704 / 1,730 |
+
+Three scrolls in a row on each long page, 8 runs per build, each reply held against a read 1.5 s later: 48 scrolls per build, no row told that was gone and none missing, on both builds.
+
+| Page, scroll | `main`, median / slowest ms | change, median / slowest ms |
+|---|---|---|
+| Shop list, down | 2,632 / 3,087 | 1,592 / 3,484 |
+| Shop list, down again | 2,698 / 3,246 | 1,454 / 2,752 |
+| Shop list, up | 3,103 / 4,379 | 1,329 / 1,716 |
+| Article, down | 1,222 / 1,376 | 890 / 1,039 |
+| Article, down again | 1,197 / 1,445 | 867 / 952 |
+| Article, up | 1,190 / 1,610 | 843 / 1,061 |
+
+`android-agent/test.sh` passes. No Rust code changed.
