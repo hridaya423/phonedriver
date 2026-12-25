@@ -16618,3 +16618,18 @@ One Settings reply with the change lacked the page's `Navigate up`, which was th
 Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25 · A web page's `<label>` is not taken for a page bar (D1590)
+
+Android 14 in a Linux container, Chromium WebView 125, animation scales set and read back before every run, `main` at 8f1f689ef and the change in turn, right by the page's own events:
+
+| Tap | Runs per build | `main`, right / median ms | change, right / median ms |
+|---|---|---|---|
+| a button above the keyboard, next to a `<label>` | 10 | 0 (refused) / 614 | 10 / 510 |
+| a row under a fixed `<nav>`, to be refused | 10 | 10 / 645 | 10 / 708 |
+| the same, the bar with padding | 10 | 10 / 561 | 10 / 591 |
+| a button in the bar | 10 | 10 / 523 | 10 / 516 |
+| a checkbox | 5 | 5 / 536 | 5 / 540 |
+| a link | 5 | 5 / 556 | 5 / 563 |
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.

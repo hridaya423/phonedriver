@@ -1257,6 +1257,10 @@ final class Accessibility {
         if (n.isScrollable()) f.append('S');
         if (Build.VERSION.SDK_INT >= 28 && n.isHeading()) f.append('H');
         if (n.isShowingHintText()) f.append('h');
+        // Chromium's name for an HTML <label>, in every WebView.
+        if (extras != null && "labelText".contentEquals(extras.getCharSequence("AccessibilityNodeInfo.chromeRole", ""))) {
+            f.append('l');
+        }
         JSONArray actions = null;
         for (AccessibilityAction a : n.getActionList()) {
             int id = a.getId();

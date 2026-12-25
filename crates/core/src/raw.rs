@@ -131,6 +131,8 @@ bitflags! {
         const SHOWING_HINT = 1 << 13;
         /// The value was cut by the device and ends with `…`. No wire letter names it.
         const CUT_VALUE = 1 << 14;
+        /// A web page's `<label>`.
+        const WEB_LABEL = 1 << 15;
     }
 }
 
@@ -151,6 +153,7 @@ impl NodeFlags {
             'X' => NodeFlags::EXPANDED,
             'x' => NodeFlags::COLLAPSED,
             'h' => NodeFlags::SHOWING_HINT,
+            'l' => NodeFlags::WEB_LABEL,
             _ => return None,
         })
     }

@@ -315,7 +315,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `sd` | `getStateDescription` (API 30) | state text, for example "On", "64 percent" |
 | `b` | `getBoundsInScreen` | `[l,t,r,b]` in px, clipped to the screen and to the views around it |
 | `ow` | width of `getBoundsInParent` | the view's own width in px; only when wider than `b` (D586) |
-| `f` | flags: `v` visible, `V` visible-to-user, `c` checkable, `C` checked, `e` enabled, `E` editable, `F` focused, `s` selected, `P` password, `S` scrollable, `H` heading (`isHeading`, API 28), `X` expanded, `x` collapsed (from `ACTION_EXPAND`/`ACTION_COLLAPSE` availability), `h` showing hint text (`isShowingHintText`) | |
+| `f` | flags: `v` visible, `V` visible-to-user, `c` checkable, `C` checked, `e` enabled, `E` editable, `F` focused, `s` selected, `P` password, `S` scrollable, `H` heading (`isHeading`, API 28), `X` expanded, `x` collapsed (from `ACTION_EXPAND`/`ACTION_COLLAPSE` availability), `h` showing hint text (`isShowingHintText`), `l` a web page's `<label>` (Chromium's `chromeRole` `labelText`) | |
 | `a` | `getActionList` | `tap`, `long_tap`, `set_text`, `scroll_fwd`, `scroll_back`, `scroll_up`, `scroll_down`, `scroll_left`, `scroll_right` (the directional ones from API 23 `AccessibilityAction.ACTION_SCROLL_*`) |
 | `range` | `getRangeInfo` | sliders and progress |
 | `coll`, `item` | `getCollectionInfo`, `getCollectionItemInfo` | list size and row position ("Row 17 of 1000" without scrolling) |

@@ -13922,3 +13922,17 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Shown by.** `main` and the change in turn, animations on, 40 tab changes of OpenOdo per build: 15 replies listed the page that leaves on `main`, none with the change. The build before D1505 has the same 15 of 40. The reply comes at 940 ms at the median where it came at 566, because the old page stays that long. Clock and Settings listed no old text on either build; Clock answers 50 ms later, Settings no later. Eleven app jobs, 4 rounds: no job slower beyond its spread.
 
 **Limits.** An app that puts a new line exactly on an old one that stays is waited on for up to one second (`HELD_FADING`). A page that leaves without a cut text and without a title in the place of the old one is still not seen.
+
+## D1590. A web page's `<label>` is not a page bar (Android, 2026-12-25)
+
+**Found.** Chromium WebView 125, a form with the keyboard up: `tap "Above button"` was refused `under the page's bar` 10 of 10, with no bar on the page. The keyboard shortened the web view, whose edge then cut the `<label>` of the next field, so the block ended flush with the foot like a fixed bar. A label's bounds are the union of its inline pieces, which took in the button on the line above.
+
+**Choice.** The agent marks a node whose `chromeRole` is `labelText` (`l`), and `prune` does not keep it as a fixed bar. A label wraps a field's name; it is not a bar.
+
+**Rejected.** A block that Chromium says is cut (`unclippedBottom` past its bounds) is no bar: a fixed footer or sheet that peeks past the edge is cut too, and a tap would go to it.
+
+**Shown by.** The same form, `main` and the change in turn, animations on, counted from the page's own events, 10 runs per build: refused 10 of 10 on `main`, pressed 10 of 10 with the change. A row under a fixed `<nav>` of two buttons is refused 10 of 10 on both, as is one under a `<nav>` with padding, and a button in the bar is pressed 10 of 10 on both.
+
+**Limits.** Another inline element that wraps a block (`<span>`, `<a>`) and is cut at an edge is still taken for a bar, which refuses and presses nothing. A fixed `<div>` with one button in it is not in Chromium's tree at all, so a tap under it presses the bar and reads `ok`, with and without this change.
+
+**Reopen if.** A page's bar is a `<label>`.

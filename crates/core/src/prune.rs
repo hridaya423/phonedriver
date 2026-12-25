@@ -403,6 +403,7 @@ fn fixed_bar(
         return false;
     };
     if node.role != Role::Other
+        || node.flags.contains(NodeFlags::WEB_LABEL)
         || node.label.is_some()
         || !node.actions.is_empty()
         || children[i].is_empty()
