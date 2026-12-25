@@ -46,6 +46,9 @@ final class Ops {
                 if (q.has("aim") && Accessibility.windowOutside(q.getJSONArray("aim"))) {
                     return r.put("aim_changed", true);
                 }
+                if (q.has("position") && Accessibility.scrollToRow(q.getJSONObject("position"))) {
+                    return r;
+                }
                 Input.gesture(q.getJSONArray("pointers"), q.optBoolean("rested"));
                 return r;
             case "long_click":

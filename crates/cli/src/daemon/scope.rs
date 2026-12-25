@@ -317,6 +317,18 @@ impl DeviceInput for ScopedDevice {
         self.clear("a touch").await?;
         self.inner.gesture(g).await
     }
+    async fn fling_to_row(
+        &self,
+        g: Gesture,
+        app: &str,
+        list: &RawNode,
+        prefix: &str,
+        row: u32,
+    ) -> Result<()> {
+        self.in_scope(&AppId(app.to_owned()), "a scroll")?;
+        self.clear("a touch").await?;
+        self.inner.fling_to_row(g, app, list, prefix, row).await
+    }
     async fn long_click(&self, app: &AppId, target: &RawNode) -> Result<()> {
         self.clear("a long press").await?;
         self.inner.long_click(app, target).await

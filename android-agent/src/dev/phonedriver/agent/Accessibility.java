@@ -467,6 +467,51 @@ final class Accessibility {
         return new Named(null, "unsupported");
     }
 
+    /** True once the platform was asked, including when it answered false. */
+    static boolean scrollToRow(JSONObject q) throws Exception {
+        int action = AccessibilityAction.ACTION_SCROLL_TO_POSITION.getId();
+        Named named = named(q, displayWindows(), action);
+        if ("unsupported".equals(named.refused)) {
+            return false;
+        }
+        if (named.refused != null) {
+            throw new IllegalStateException("scroll target changed: " + named.refused);
+        }
+        AccessibilityNodeInfo list = named.node;
+        AccessibilityNodeInfo.CollectionInfo collection = list.getCollectionInfo();
+        int target = q.getInt("row");
+        int count = list.getChildCount();
+        if (collection == null || collection.getColumnCount() != 1 || target < 0
+                || target >= collection.getRowCount() || count < 3 || !list.isScrollable()) {
+            return false;
+        }
+        String prefix = q.getString("prefix");
+        int previous = -1;
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = list.getChild(i);
+            if (child == null || child.isPassword() || child.isScrollable()) {
+                return false;
+            }
+            AccessibilityNodeInfo.CollectionItemInfo item = child.getCollectionItemInfo();
+            if (item == null || item.getColumnIndex() != 0 || item.getColumnSpan() != 1
+                    || item.getRowSpan() != 1 || item.isHeading()) {
+                return false;
+            }
+            int row = item.getRowIndex();
+            if (row < 0 || row >= collection.getRowCount() || (i > 0 && row != previous + 1)
+                    || row == target || !(prefix + row).equals(text(child.getText()))) {
+                return false;
+            }
+            previous = row;
+        }
+        Bundle args = new Bundle();
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_ROW_INT, target);
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_COLUMN_INT, 0);
+        Stop.refuseIfStopped();
+        list.performAction(action, args);
+        return true;
+    }
+
     /**
      * Asks {@code ACTION_LONG_CLICK} of the one node of window {@code window} whose own identity is {@code node}, in
      * {@code package}: {@code {dispatched: bool}} once the platform was asked, and {@code {refused: why}} with nothing
