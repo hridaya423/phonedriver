@@ -367,6 +367,33 @@ fn local_socket(home: &Path, name: &str) -> PathBuf {
     }
 }
 
+#[tokio::test]
+async fn a_held_connection_does_not_delay_new_clients_after_idle_expiry() {
+    use phonedriver::{client::Client, daemon::socket};
+
+    let (source, _) = FakeSource::with(vec![]);
+    let (d, home) = daemon(source);
+    let path = local_socket(home.path(), "idle");
+    let listener = socket::listen(&path).await.unwrap();
+    let serving = tokio::spawn(d.clone().serve_on(listener));
+    let held = Client::connect_to(&path, "held").await.unwrap();
+
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_millis(900_100)).await;
+    tokio::time::resume();
+    let next = tokio::time::timeout(
+        Duration::from_millis(500),
+        Client::connect_to(&path, "next"),
+    )
+    .await
+    .expect("idle recheck blocked accept")
+    .unwrap();
+
+    drop((held, next));
+    d.shutdown();
+    serving.await.unwrap().unwrap();
+}
+
 async fn wait_for_socket(path: &Path) {
     for _ in 0..200 {
         if phonedriver::daemon::socket::connect(path).await.is_ok() {
