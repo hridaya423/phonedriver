@@ -3285,6 +3285,14 @@ impl Actor {
         r.nochange = nochange::explain(&tap, rendered, &tree, |region| {
             motion.as_ref().and_then(|m| m.drawn(region))
         });
+        if let Some(nochange::NoChange::Covered { by, .. }) = r.nochange
+            && let Some(aimed_on) = self.aimed_on.as_ref().filter(|_| target.is_some())
+        {
+            let frame = |on: &Rendered| on.index_of(by).map(|i| on.elements[i].bounds);
+            if frame(aimed_on) != frame(rendered) {
+                r.nochange = None;
+            }
+        }
         self.lap("nochange", t);
         Ok(r)
     }
