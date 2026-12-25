@@ -16188,3 +16188,9 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### Android numbered flings, measurement candidate
+
+In round6, `python3 rowtimes.py rows4.jsonl 999` reported 35,425 ms across 31 gestures. Thirteen took over two seconds. The candidate checks once after a significant frame at least 550 ms into a long downward fling. Only a full page of progress in the same list with over twelve pages left can start another guarded fling. Rejected reads leave the settle detector running.
+
+`rustfmt --edition 2024 --check crates/cli/src/daemon/actor/{act,observe}.rs` and `git diff --check` passed. The parent will build and measure this candidate. The existing missing tap event at Row 999 remains under investigation.

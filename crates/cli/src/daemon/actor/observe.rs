@@ -144,10 +144,23 @@ impl Actor {
         probe: bool,
         ready: Option<(&mut Session, &crate::wire::Next, bool)>,
     ) -> (State, Option<Probe>, bool) {
+        self.settle_with_fling(cfg, started, probe, ready, None)
+            .await
+    }
+
+    pub(super) async fn settle_with_fling(
+        &mut self,
+        cfg: Config,
+        started: Duration,
+        probe: bool,
+        ready: Option<(&mut Session, &crate::wire::Next, bool)>,
+        fling: Option<&mut super::act::Fling<'_>>,
+    ) -> (State, Option<Probe>, bool) {
         let started = self.since_the_touch(started);
         let (mut fed, mut drawn) = (Vec::new(), Vec::new());
         let (st, seen, stalled) =
-            Box::pin(self.settle_reading(cfg, started, probe, ready, &mut fed, &mut drawn)).await;
+            Box::pin(self.settle_reading(cfg, started, probe, ready, fling, &mut fed, &mut drawn))
+                .await;
         if cfg.expect_change.is_some() && self.drawn_ms.is_none() {
             self.drawn_ms = drawn
                 .iter()
@@ -170,6 +183,7 @@ impl Actor {
         started: Duration,
         probe: bool,
         mut ready: Option<(&mut Session, &crate::wire::Next, bool)>,
+        mut fling: Option<&mut super::act::Fling<'_>>,
         fed: &mut Vec<Value>,
         drawn: &mut Vec<(Duration, Rect)>,
     ) -> (State, Option<Probe>, bool) {
@@ -218,6 +232,28 @@ impl Actor {
         // end on the target's own quiet rather than the whole screen's (decision D127's second case).
         let arrives = ready.as_ref().is_some_and(|(_, _, arrives)| *arrives);
         loop {
+            if fling.is_some()
+                && det
+                    .last_significant()
+                    .is_some_and(|at| at >= started + Duration::from_millis(550))
+                && self.now() < started + cfg.timeout
+                && let Some(step) = fling.take()
+                && !crate::daemon::progress::client_gone()
+                && Box::pin(step.advanced(self, started + cfg.timeout))
+                    .await
+                    .is_some()
+            {
+                return (
+                    State::Done {
+                        settled: false,
+                        changed: true,
+                        still_changing: None,
+                        elapsed: self.now().saturating_sub(started),
+                    },
+                    None,
+                    false,
+                );
+            }
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
             // after the 500 ms a first change is waited for, and 3 taps of 10 replied `no change` with the content

@@ -256,6 +256,115 @@ fn only_a_message(now: &Rendered) -> bool {
         && named.iter().any(|e| e.actions.contains(Actions::TAP))
 }
 
+pub(super) struct Fling<'a> {
+    session: &'a mut Session,
+    before: &'a Rendered,
+    holder: Ref,
+    until: &'a Target,
+    pub(super) next: Option<Rendered>,
+}
+
+fn numbered_page(now: &Rendered, holder: Ref, until: &Target) -> Option<(usize, i64)> {
+    let Target::Text { text, role: None } = until else {
+        return None;
+    };
+    let prefix = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let want = text.strip_prefix(prefix)?.parse::<i64>().ok()?;
+    let h = &now.header;
+    let i = now.index_of(holder)?;
+    let list = &now.elements[i];
+    if prefix.is_empty()
+        || h.app.is_none()
+        || h.keyboard.is_some()
+        || h.popup
+        || h.partial
+        || h.cut
+        || h.too_large
+        || h.unread.is_some()
+        || !h.alerts.is_empty()
+        || now.dialog_in_front()
+        || list.role != Role::List
+        || !list.actions.contains(Actions::SCROLL_DOWN)
+        || list.children.len() < 4
+        || i + 1 + list.children.len() != now.elements.len()
+        || now.elements[..i]
+            .iter()
+            .any(|e| e.bounds.y + e.bounds.h > list.bounds.y)
+    {
+        return None;
+    }
+    let mut last: Option<i64> = None;
+    let mut bottom = list.bounds.y;
+    for row in &now.elements[i + 1..] {
+        let label = row.label.as_deref()?;
+        let n = label.strip_prefix(prefix)?.parse::<i64>().ok()?;
+        if row.role != Role::Cell
+            || !row.children.is_empty()
+            || row.bounds.y < bottom
+            || row.bounds.h <= 0.0
+            || !list.bounds.contains(row.bounds)
+            || last.is_some_and(|prev| prev.checked_add(1) != Some(n))
+            || n < 0
+            || label != format!("{prefix}{n}")
+        {
+            return None;
+        }
+        bottom = row.bounds.y + row.bounds.h;
+        last = Some(n);
+    }
+    let end = last?;
+    (want.checked_sub(end)? > 2 * FLING_SCREENS * list.children.len() as i64).then_some((i, end))
+}
+
+impl Fling<'_> {
+    pub(super) async fn advanced(&mut self, actor: &mut Actor, deadline: Duration) -> Option<()> {
+        let tree = actor.device().ok()?.tree().await.ok()?;
+        if tree.arriving
+            || tree.screen_off
+            || tree.loading()
+            || !tree.outside.is_empty()
+            || tree.windows != actor.shown()?.windows
+            || phonedriver_core::taken::over_front(&tree, actor.screen_size()).is_some()
+        {
+            return None;
+        }
+        let next = actor
+            .aimable(self.session, tree, actor.windows_heard)
+            .await
+            .ok()?;
+        let (i, old) = numbered_page(self.before, self.holder, self.until)?;
+        let (j, new) = numbered_page(&next, self.holder, self.until)?;
+        let a = &self.before.elements[i];
+        let b = &next.elements[j];
+        if i != j
+            || self.before.header != next.header
+            || self.before.elements[..i] != next.elements[..j]
+            || a.bounds != b.bounds
+            || a.collection != b.collection
+            || a.id != b.id
+            || a.label != b.label
+            || new - old < b.children.len() as i64
+            || !matches!(
+                self.session.seek(self.until, &next, None, true),
+                Err(Error::NotFound { .. })
+            )
+            || !matches!(
+                self.session
+                    .seek(self.until, &next, Some(self.holder), true),
+                Err(Error::NotFound { .. })
+            )
+            || !matches!(numbered_distance(self.until, &next, Direction::Down), Some((false, rows, span)) if rows > FLING_SCREENS * span)
+        {
+            return None;
+        }
+        if actor.now() >= deadline || crate::daemon::progress::client_gone() {
+            return None;
+        }
+        self.next = Some(next);
+        Some(())
+    }
+}
+
 impl Actor {
     /// The app and the node the platform is asked for, for the trial's semantic long press (decision D1328): the ref
     /// is named back to the read `ops::rendered` wrote — the tree the agent was shown, the screen the session holds
@@ -4011,9 +4120,32 @@ impl Actor {
             let done = if fling {
                 let started = self.begin_action();
                 device.gesture(g).await?;
+                let mut fling = holder
+                    .filter(|&h| {
+                        direction == Direction::Down
+                            && dir == direction
+                            && gestures + 1 < max
+                            && !s.ocr
+                            && numbered_page(&now, h, &until).is_some()
+                    })
+                    .map(|holder| Fling {
+                        session: &mut *s,
+                        before: &now,
+                        holder,
+                        until: &until,
+                        next: None,
+                    });
+                let st = self
+                    .settle_with_fling(cfg, started, false, None, fling.as_mut())
+                    .await
+                    .0;
+                let next = match fling.and_then(|f| f.next) {
+                    Some(next) => next,
+                    None => self.fresh(s).await?,
+                };
                 Scrolled {
-                    st: self.settle(cfg, started).await,
-                    now: self.fresh(s).await?,
+                    st,
+                    now: next,
                     at_the_end: false,
                 }
             } else {
