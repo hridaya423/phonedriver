@@ -154,9 +154,13 @@ jobs:
       - *use-agent
       - name: Test
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env: &test-debug
+          # Writing the workspace's PDBs doubled the Windows build. Set on the steps, so the dependency cache's key stays.
+          CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Windows' && '0' || 'line-tables-only' }}
         run: cargo nextest run --locked --workspace --profile ci
       - name: Doc tests
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env: *test-debug
         run: cargo test --locked --workspace --doc
       - run: node --test packaging/npm/test/launcher.test.js
   size:
