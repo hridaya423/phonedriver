@@ -4125,11 +4125,19 @@ fn since(
         }
     };
     if let Some(now) = s.last.as_ref().filter(|_| r.observation.kind == Kind::Diff) {
-        r.changed &= !r.observation.text.is_empty();
-        r.observation.changed = r.changed;
-        r.observation.text = match diff(&seen, now) {
-            DiffOrFull::Full => now.text(&Filters::default()).unwrap_or_default(),
-            changes => changes.text(now),
+        if r.changed
+            && r.observation.text.is_empty()
+            && r.verified.is_none()
+            && r.nochange.is_none()
+        {
+            r.nochange = Some(nochange::NoChange::Unlisted);
+        }
+        (r.observation.kind, r.observation.text) = match diff(&seen, now) {
+            DiffOrFull::Full => (
+                Kind::Full,
+                now.text(&Filters::default()).unwrap_or_default(),
+            ),
+            changes => (Kind::Diff, changes.text(now)),
         };
     }
     Ok(r)

@@ -16558,6 +16558,8 @@ Android 14 in a Linux container, animations on and read back before every run, r
 
 Every wrong run on `main` answered `ok`. Eleven app jobs, 3 rounds per build: no job slower beyond its spread. Markor's lost `OK` is another fault and is not cured by this.
 
+After review, on the build with the two fixes: a test page with an icon button 30 rows down that only changes its picture, `tap` and `do` in turn, 4 runs each. All 8 replies say that something drew, one of them that it was the icon, and the app's log has one tap each. A button that draws nothing says the same in 7 of 8 runs, because the list's scrollbar fades out after the scroll; the hint names a screenshot. Before the fix the reply said `no change after 1479ms` for the same tap. `More fields` 5 of 5 and OpenOdo's `Save` 5 of 5 right again.
+
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, and so does `guard_property::` with `PROPTEST_CASES=60`, because D1516 changes which screen a tap is judged against after the guard has looked at it. One line was added to an existing test: `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` now fails if a scroll is told as the effect of a tap.
 ## 2026-12-25 · The page that leaves is no longer listed as part of the new one (D1530)
 
