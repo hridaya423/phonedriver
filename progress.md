@@ -16250,3 +16250,10 @@ Blaze was absent on the snapshot. `cargo test --locked -p phonedriver-core -p ph
 On Linux at b099af112, the isolated release harness (`cargo run --offline --release`, five batches, /proc/self/io syscw) measured 156 writes per default tap, 2,663 per full tap with 500 labels and 37 per recording step. Formatting each line before write_all brought each to one. Median times fell from 29.17 to 3.24 µs, 462.24 to 19.43 µs and 7.27 to 1.33 µs respectively. Bytes matched after normalizing trace timestamps. Each write temporarily holds the encoded line.
 
 Blaze was absent on the snapshot. With its agent.jar, `cargo test --locked -p phonedriver --test all -- trace:: record::` passed seven existing tests including both secret paths and one temporary probe. The probe read a 1.5 MB escaped observation before close, then verified all 800 IDs from eight concurrent callers in the same session, masking and exact JSON formatting. No device timings.
+### 10WH (10x Win Hunt) | Merge rows after read
+
+Index positions in had by rendered row and skip the clipped text scan when no element of that role is tall enough. Keep insertion order and the original position and occurrence checks.
+
+Linux pd-10wh-reachmerge, b099af112 vs working tree. Blaze was absent. With PHONEDRIVER_AGENT_JAR=$HOME/agent.jar (SDK absent), cargo check --locked -p phonedriver --lib passed. cargo run --locked --release -p phonedriver-core --example hunt compared both extracted merge bodies in a disposable archive. Both ordered vectors matched in 10 fixtures and 1,000 seeded random cases. Harness and log live in ~/honey/wh-evidence/reachmerge.
+
+Median of nine, CPU merge only, two overlapping rows, no scrolling or offset estimation. 120 × 100 took 313.41 ms before and 10.50 ms after. At 60 × 40, unique rows took 12.71 to 2.03 ms, six repeating labels 11.54 to 2.03 ms, clipped rows 12.51 to 2.85 ms, alternating values and hints 16.07 to 11.06 ms, uncertain offsets with repeats 3.60 to 1.14 ms. One repeated label still took 5.55 ms. Identical rows and substring checks can still take quadratic time. At 2 × 20, unique rows rose from 28 to 31 µs and mixed uncertain reads from 45 to 49 µs.
