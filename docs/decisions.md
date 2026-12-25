@@ -13107,6 +13107,8 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 
 **Choice.** The agent walks the screen once it has been quiet for 300 ms and at least 300 ms have passed since the last walk started. It repeats the walk every 1.5 s, at most 40 times and for 60 s after the last request. A request for a fresh tree is answered from such a walk when it is under 2 s old, nothing was heard or drawn since, no input was sent since, and no app on screen is known to change silently (D637). Each walk is also a sample for D637.
 
+**Window teardown.** When the previous app exited during read-ahead, Android waited for its window root and the next launch waited 4.5 s for the cache lock. On API 33 and later the worker reads windows directly and requests uncached nodes outside the lock, using its own traversal. A foreground request, a replaced tree, a screen change or a closed or dark lane invalidates the result. A speculative read cannot run recovery or update the foreground bar list. Earlier Android versions retain the serialized walk.
+
 **Limits.** This gives up part of D640. A change that draws nothing and announces nothing, made in the 2 s before a tap by an app not yet caught doing so, is not seen by that tap or by the approval guard. The screen shows no such change to a person either.
 
 ## D1364. The pages of a tree are read at once, and a window is read before Android lists it (Android, 2026-12-22)
