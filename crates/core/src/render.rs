@@ -95,17 +95,25 @@ pub struct Rendered {
 /// The ids that name one element of a screen and no other, which are the only ones a line can name a control by
 /// (decision D245). Telling them takes one walk of the screen, so a pass that prints many lines walks it once, the
 /// first time it has an id to tell, and a pass whose lines name no control by its id never walks it at all.
-struct Names<'a> {
+pub(crate) struct Names<'a> {
     screen: &'a Rendered,
     once: OnceCell<HashSet<&'a str>>,
 }
 
 impl<'a> Names<'a> {
-    fn of(screen: &'a Rendered) -> Self {
+    pub(crate) fn of(screen: &'a Rendered) -> Self {
         Self {
             screen,
             once: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn line(&self, e: &Element) -> String {
+        self.screen.line_upto(e, MAX_TEXT, self)
+    }
+
+    pub(crate) fn shown_id<'e>(&self, e: &'e Element) -> Option<&'e str> {
+        self.screen.shown_id_in(e, self)
     }
 
     /// Whether `id` names one element of the screen and no other.
@@ -727,7 +735,7 @@ impl Rendered {
 
     /// One element line: `@eN role "label" ["value"] [state…]`.
     pub fn line(&self, e: &Element) -> String {
-        self.line_upto(e, MAX_TEXT, &Names::of(self))
+        Names::of(self).line(e)
     }
 
     fn line_upto(&self, e: &Element, max: usize, names: &Names<'_>) -> String {
