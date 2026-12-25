@@ -16500,6 +16500,19 @@ Android 14 in a Linux container at 60 fps, testbed event log (`adb logcat -s PUT
 
 Load 1.7 to 5.0. The second rule has no unit test: the fake device gave the same timing with and without it. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux. `a_step_whose_button_a_sheet_covers_after_the_tap_is_tapped_once` fails without D1540 (2 gestures).
 
+## 2026-12-25 · A search no longer changes a setting on its way (D1520)
+
+29 one-step searches in nine apps on Android 14 in a Linux container, release builds of `main` (c8b251e59) and of the change on the same device, 4 runs each per build over two boxes, half with the change first. After every search the preference files of all the apps were compared with those before it.
+
+| | `main` | change |
+|---|---|---|
+| Searches for something the app has that are found | 13 of 19, 52 of 52 runs | the same 13, 52 of 52 runs |
+| Runs that changed a setting nobody asked for | 12 of 116 | 0 of 116 |
+| Searches for something the app does not have that claim success | 0 of 40 | 0 of 40 |
+
+What `main` changed: `show_midnight_spanning_events_at_top` and `use_previous_event_reminders` (`Manage event types`) and `use_same_snooze` (`Snooze length`) in Fossify Calendar, the list animation in Material Files (`Show hidden files`), 4 of 4 runs each. Missed by both builds: `Touch sounds`, `Screen timeout`, `Manage event types`, `Show hidden files`, `About` in Material Files' drawer and `Add city` from another tab of Clock.
+
+Speed at equal load (2.1 to 3.3), nine short searches in turn, 10 to 12 runs each: within 8% of `main` either way at the median. One search was slower now and then: `Color inversion` in Settings took 6 to 7 s in 3 of 27 runs, always ending on the right page, and never over 2.7 s in 32 runs of `main`. Why was not found. `prune` marks a row that holds a switch; the assertion for it is in the test that was there, and without the mark a search flips such a row again. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux.
 ## 2026-12-25 · A keyboard that was closed on purpose is no longer waited for (D1506, D1525)
 
 Android 14 in a Linux container at 60 fps, real apps, release builds of `main` (c8b251e59) and of the change, in turn on the same device. End states read from the apps' own data. Median / slowest in seconds.
