@@ -1275,7 +1275,7 @@ impl DeviceInput for FakeDevice {
     }
     async fn fill(&self, app: &AppId, fields: &[FillField]) -> Result<Filled> {
         let answer = lock(&self.on_fill).as_ref().map(|f| f(fields));
-        let (filled, trees) = answer.unwrap_or((Filled { set: 0 }, None));
+        let (filled, trees) = answer.unwrap_or((Filled { set: 0, read: 0 }, None));
         if let Some(trees) = trees {
             *lock(&self.trees) = trees.into_iter().rev().collect();
         }

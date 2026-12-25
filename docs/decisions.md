@@ -13055,7 +13055,7 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 
 **Measured** in the same runs as D1356: three fields of a new contact in Contacts, a median of 2,933 to 514 ms over six tries each, every value read back.
 
-**Limits.** A field written this way gets no touch and need not take focus, so an app that acts on focus or on single key presses sees only the text change. An older agent refuses the request and the fields are set as before.
+**Limits.** A field written this way gets no touch, so an app that acts on single key presses sees only the text change. Since D1542 it takes the focus. An older agent refuses the request and the fields are set as before.
 
 ## D1358. While one Android phone is alone, a call that names no device asks only adb (2026-12-22)
 
@@ -13856,3 +13856,11 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** A `back` sent while the screen last read lists a keyboard marks it hidden, as `hide-keyboard` does (D1506). Android gives that `back` to the keyboard, not to the app. Not on a route that may send the key twice.
 
 **Limits.** A keyboard the app hides by itself is still waited for: nothing the tree or the input method reports says it will not come back. An app that brings the keyboard back after it closes is waited for no longer: in a test app that does, run 8 times at each of 0, 300, 600 and 1,000 ms (`do` with `back` then a tap), the build before was right 0, 0, 7 and 6 times and this one 0, 5, 8 and 8. Android only, and not run against an app that shows it late without a tap or a `back`.
+
+## D1542. `set` gives each field the focus before it writes it (2026-12-25, amends D1357)
+
+**Found.** A form that acts when a field loses the focus never saw that happen, because the one request wrote every field without focusing any. In a test app a date typed as `01022026` was sent as it was instead of `01/02/2026`, a `Submit` that waits for each field to have been visited stayed off, and a form that takes a field's text only while it has the focus was sent empty. The reply said `ok` each time. In Contacts the fields after the first did not read as set, because the check wants the focus where the text went, and were set a second time one by one.
+
+**Choice.** The agent sends `ACTION_FOCUS` before each `ACTION_SET_TEXT`, so a field is left the way it is when a person goes to the next one. It then reads the field back before the next takes the focus and says how many did (`read`). The host takes a field as set when it holds the text, wherever the focus is now, or when it read back at that moment and holds other text since: the app's own way to write it, which the reply shows. An empty field is never taken as set. After such a request no keyboard is waited for (D1506).
+
+**Limits.** Still no touch and no key presses. The last field keeps the focus, as after typing, so what the app does when that one is left has not happened when `set` replies.

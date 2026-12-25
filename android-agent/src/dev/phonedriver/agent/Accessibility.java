@@ -355,8 +355,8 @@ final class Accessibility {
     // Decision D1328: a node action asked of the one node a caller named by its identity, instead of a finger on the
     // glass. The tree the caller read is not what the action is asked of: the walk below is live, every check runs on
     // that node itself, and the action is asked once. A refusal is a reply, never a fallback to a touch or a second
-    // attempt. Decision D1357: `fill` asks it of each of several fields, so a form is written without focusing any of
-    // them and without a tap between.
+    // attempt. Decision D1357: `fill` asks it of each of several fields, so a form is written without a tap
+    // between.
     private static final int NAMED_NODES = 10000;
 
     /** The node a request named, or the first check it failed; one of the two is null. */
@@ -527,16 +527,18 @@ final class Accessibility {
     }
 
     /**
-     * Writes each of {@code fields} with {@code ACTION_SET_TEXT}, in the order given, without focusing any of them:
-     * {@code {set: n}} when the first {@code n} were written, or {@code {set: n, refused: why}} where the field after
-     * them was gone, ambiguous, of another window or app, moved, hidden, disabled, covered, not offering a set, not
+     * Gives each of {@code fields} the input focus and writes it with {@code ACTION_SET_TEXT}, in the order given:
+     * {@code {set: n, read: k}} when the first {@code n} were written and the first {@code k} of those held their text
+     * before the next one took the focus, or {@code {set: n, read: k, refused: why}} where the field after them was gone, ambiguous, of another window or app, moved, hidden, disabled, covered, not offering a set, not
      * editable, or answered the action with false. Nothing is retried and nothing falls back to a touch.
      */
     static JSONObject fill(JSONObject q) throws Exception {
         JSONObject r = new JSONObject();
         JSONArray fields = q.getJSONArray("fields");
         List<AccessibilityWindowInfo> windows = displayWindows();
+        int read = 0;
         for (int i = 0; i < fields.length(); i++) {
+            r.put("read", read);
             JSONObject f = fields.getJSONObject(i);
             Named n = named(f, windows, AccessibilityNodeInfo.ACTION_SET_TEXT);
             // Text a person must not see: this op never writes it, so it is refused rather than set here (D16).
@@ -549,14 +551,18 @@ final class Accessibility {
             if (!n.node.isEditable()) {
                 return r.put("set", i).put("refused", "uneditable");
             }
+            String text = f.getString("text");
             Bundle args = new Bundle();
-            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    f.getString("text"));
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            n.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
             if (!n.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
                 return r.put("set", i).put("refused", "declined");
             }
+            if (read == i && n.node.refresh() && n.node.getText() != null && text.contentEquals(n.node.getText())) {
+                read++;
+            }
         }
-        return r.put("set", fields.length());
+        return r.put("set", fields.length()).put("read", read);
     }
 
     private static Long identity(AccessibilityNodeInfo n) {

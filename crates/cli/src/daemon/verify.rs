@@ -126,6 +126,15 @@ impl Verify {
         self.verdict(&self.view(now), self.secure_on(now), navigated)
     }
 
+    /// Whether the field holds the text, wherever the focus is: a fill writes several fields and leaves it on the last.
+    pub fn holds(&self, now: &Rendered) -> bool {
+        let view = FieldView {
+            focus_elsewhere: None,
+            ..self.view(now)
+        };
+        self.came_up_instead(now).is_none() && self.judge(&view, self.secure_on(now)).is_none()
+    }
+
     fn secure_on(&self, now: &Rendered) -> bool {
         self.secure
             || self.field.and_then(|r| now.index_of(r)).is_some_and(|i| {

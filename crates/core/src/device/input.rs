@@ -24,6 +24,8 @@ pub struct FillField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Filled {
     pub set: usize,
+    /// How many of those, from the first on, read back as asked before the next one took the focus.
+    pub read: usize,
 }
 
 /// Touches, keys, text and the clipboard.
@@ -108,7 +110,7 @@ pub trait DeviceInput: DeviceCore {
             reason: "this device cannot set a field where it is",
         })
     }
-    /// Sets the text of each of `fields`, in order, without a touch and without focusing any of them: the platform
+    /// Sets the text of each of `fields`, in order, each with the input focus and none with a touch: the platform
     /// writes a node it is shown. `app` is the app whose own window each node must be in. The device checks every
     /// field against a walk taken for it — still that node, visible, enabled, editable, offering the platform's own set
     /// — and stops at the first it refuses rather than tapping it or asking again (decision D1357). A device that
@@ -116,7 +118,7 @@ pub trait DeviceInput: DeviceCore {
     async fn fill(&self, _app: &AppId, _fields: &[FillField]) -> Result<Filled> {
         Err(Error::Unsupported {
             op: Op::Text,
-            reason: "this device cannot set the text of a node without focusing it",
+            reason: "this device cannot set the text of a node without a touch",
         })
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>>;
