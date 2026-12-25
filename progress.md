@@ -16496,6 +16496,19 @@ Android 14 in a Linux container at 60 fps, testbed event log (`adb logcat -s PUT
 
 Load 1.7 to 5.0. The second rule has no unit test: the fake device gave the same timing with and without it. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux. `a_step_whose_button_a_sheet_covers_after_the_tap_is_tapped_once` fails without D1540 (2 gestures).
 
+## 2026-12-25 · A search no longer changes a setting on its way (D1520)
+
+29 one-step searches in nine apps on Android 14 in a Linux container, release builds of `main` (c8b251e59) and of the change on the same device, 4 runs each per build over two boxes, half with the change first. After every search the preference files of all the apps were compared with those before it.
+
+| | `main` | change |
+|---|---|---|
+| Searches for something the app has that are found | 13 of 19, 52 of 52 runs | the same 13, 52 of 52 runs |
+| Runs that changed a setting nobody asked for | 12 of 116 | 0 of 116 |
+| Searches for something the app does not have that claim success | 0 of 40 | 0 of 40 |
+
+What `main` changed: `show_midnight_spanning_events_at_top` and `use_previous_event_reminders` (`Manage event types`) and `use_same_snooze` (`Snooze length`) in Fossify Calendar, the list animation in Material Files (`Show hidden files`), 4 of 4 runs each. Missed by both builds: `Touch sounds`, `Screen timeout`, `Manage event types`, `Show hidden files`, `About` in Material Files' drawer and `Add city` from another tab of Clock.
+
+Speed at equal load (2.1 to 3.3), nine short searches in turn, 10 to 12 runs each: within 8% of `main` either way at the median. One search was slower now and then: `Color inversion` in Settings took 6 to 7 s in 3 of 27 runs, always ending on the right page, and never over 2.7 s in 32 runs of `main`. Why was not found. `prune` marks a row that holds a switch; the assertion for it is in the test that was there, and without the mark a search flips such a row again. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux.
 ## 2026-12-25 · A keyboard that was closed on purpose is no longer waited for (D1506, D1525)
 
 **Corrected later that day.** The times first written here were taken with the device's animations off. These have them on, set and read back before every run.
@@ -16564,6 +16577,26 @@ Found in the review of D1545, and older than it. Android 14 in a Linux container
 
 Portrait to landscape: the right list and the right tap in 15 of 15 runs. The first snapshot took 7, 9 and 68 ms. Two more runs per build and way that tapped the button just above the keyboard pressed it every time.
 
-The keyboard that comes back (D1545), RUNS runs per build at eight delays, D1545 alone against both: `ok` for a tap the keyboard took 0 and 0 times, right RA and RB, medians MA and MB ms after `back` and MC and MD ms after `set`.
+The keyboard that comes back (D1545), D1545 alone against both, 119 and 121 runs in turn at delays from 0 to 1,400 ms, 92 of them with the box's CPU kept busy: right 41 and 42 times, medians 2,868 and 2,985 ms after `back`, 1,773 and 1,767 ms after `set`. `ok` for a tap the keyboard took: 0 and 1 time. In that one run the box's load had risen to 8.9 and the keyboard started up 172 ms before the finger reached it. 73 more runs per build after it, 47 of them under a heavier load on purpose, did not show it again, and D1545 alone had 2 in 160 on an older build. It is the time between the last read and the touch, which neither rule closes.
+
+Markor's lost `OK` was the same slide. `launch --restart`, open the new-file dialog, type a name, `OK`, in one batch, 10 runs per build in turn: `main` made the file 5 times and answered `ok` for all 10, with a `k` typed into the name each time it failed. With D1545 and D1546 it made the file 10 times. Medians 3,322 and 3,556 ms.
+
+The same steps in Material Files (`New folder`) and Files, 6 runs per build: 6 of 6 folders made on both, medians 5,129 and 5,499 ms, and 5,402 and 5,748 ms. An earlier session on the same box saw Material Files fail 5 of 10 on `main`; it did not here, so nothing is claimed for it.
 
 `android-agent/test.sh` passes. No Rust code changed.
+
+## 2026-12-25 · The page that leaves is no longer listed as part of the new one (D1530)
+
+Android 14 in a Linux container, real apps, animations on and read back before every run, release builds in turn on the same device. Each tap's reply is held against a snapshot 2 s later. A text that was on the page before and is gone by then is counted as left over.
+
+| | Taps per build | Left over, before D1505 | Left over, `main` (dceae65c2) | Left over, change | Median ms, `main` | Median ms, change |
+|---|---|---|---|---|---|---|
+| OpenOdo tabs | 40 | 15 | 15 | 0 | 566 | 940 |
+| Clock tabs | 14 | not run | 0 | 0 | 544 | 594 |
+| Settings pages | 47 and 48 | not run | 0 | 0 | 425 | 424 |
+
+One Settings reply with the change lacked the page's `Navigate up`, which was there 2 s later. The change can only make a wait longer, so it is not the cause; `main` can miss the same button.
+
+Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
