@@ -1406,6 +1406,7 @@ impl Actor {
                     false => None,
                 };
                 let press = Press::of(
+                    s,
                     self.aimed_on.as_ref(),
                     found.as_ref(),
                     count.unwrap_or(1),

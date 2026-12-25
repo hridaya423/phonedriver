@@ -209,6 +209,8 @@ bitflags! {
         const CUT = 1 << 9;
         /// A slider that is not at its end, whatever its value says: `100%` on a text size that goes to `200%`.
         const BELOW_MAX = 1 << 10;
+        /// Android shows the selected Spinner row as its only child, even when the row reports unchecked.
+        const SPINNER_SELECTION = 1 << 11;
     }
 }
 
