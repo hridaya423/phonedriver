@@ -13753,3 +13753,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1439. A pull request dry-runs a release only when it changes what a release reads (2026-12-25)
+
+**What.** `release.yml` runs on a pull request only when the workflow, its build setup, dist's config, a `Cargo.toml`, `Cargo.lock`, the changelog or `ios-runner/` changes, and a new push to the pull request cancels the older run. A tag runs it as before and is never cancelled.
+
+**Why.** On a pull request it plans the release and builds the iOS runner on a macOS machine, about 30 seconds that a change to any other file cannot alter. The plan allows five macOS jobs at a time, and on 2026-12-24 and 25 jobs waited up to 90 minutes for one; three of the queued runs belonged to commits already replaced.
