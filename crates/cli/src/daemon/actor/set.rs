@@ -796,10 +796,6 @@ impl Actor {
         Ok(Some(Written { done, refs, last }))
     }
 
-    /// How many of the fields of a run of one-field `set` steps, `p`'s, can be written in one request as one `set`
-    /// (decision D1495), with `rest` the steps from the run's first on. Fewer than two is none. A field written so
-    /// takes no focus and brings no keyboard, so the last one is left to its own step unless the step that follows
-    /// needs neither: it names something the screen already shows, or there is none.
     pub(super) async fn writes_together(
         &mut self,
         s: &mut Session,

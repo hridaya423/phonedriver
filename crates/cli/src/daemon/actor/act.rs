@@ -4107,7 +4107,7 @@ impl Actor {
             last = Some(done.st);
             let mut next = Box::new(done.now);
             let mut moved = differs(&now, &next);
-            if !moved && !done.at_the_end && idle == 0 {
+            if !moved && !fling && !done.at_the_end && idle == 0 {
                 *next = self.shown_late(s, cfg, late, *next).await?;
                 moved = differs(&now, &next);
             }

@@ -933,8 +933,6 @@ async fn a_field_the_one_request_refuses_or_did_not_write_is_set_the_way_it_alwa
     assert_eq!(misread.taps(), ["email"], "the field that read back empty");
 }
 
-/// D1495: `do` never goes on to its next button past a field that the one request, and then the field's own step, did
-/// not write.
 #[tokio::test(start_paused = true)]
 async fn a_do_stops_at_the_field_that_was_not_written() {
     for written in [0, 1] {
