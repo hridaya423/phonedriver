@@ -16181,6 +16181,25 @@ By hand on Android 14, after D1420: a note asked for in `Keep Notes` found in th
 
 *Checks.* Linux: clippy clean, 516 passed, 0 failed.
 
+**Tests that did not earn their place are gone (2026-12-24).** Every test was read by an agent, every proposed deletion was argued against by a second one, and then the suite was put to the proof: 1,043 realistic bugs were planted in the product code one at a time and the whole suite run on each (Linux). 970 were caught, 50 were not, 4 did not compile and 19 ran out of time. 469 tests are the only one that catches some bug, 463 of them among the 481 that stay. 35 of the 516 that run by default are gone, and 2 of the 36 that need a device: those whose bugs another test catches, those whose worst bug costs a user nothing or one retry, and one that missed three bugs planted for it. Outside the crates, 94 test functions of the benchmark tools went, 80 of them in two files that CI never ran, and 26 of the SDKs' and the iOS runner's. 3,200 lines in all. The bugs that the deleted and trimmed tests had caught were planted again afterwards: the ones that now pass are those of the tests cut as a small loss, the wording of one hint, a count in a debug log line and one refusal reason of the trial long press. Two trims lost a bug that matters and were undone.
+
+*Checks.* Linux: clippy clean, 481 of 481 passed, ten runs in a row; before, 516 of 516 in thirty runs, so no test is flaky on Linux today. The suite's time did not move (about 25 s on 16 cores either way): its slowest tests are the property tests, which stay.
+## 2026-12-24. Serve requests while cleaning old files
+
+The CLI binds before starting cleanup so a second process that loses the socket leaves the first one's files alone. Startup and D1259's six-hour sweep use a blocking worker. Cleanup skips a path being opened and its parent folders. Shutdown joins the worker before replying. The age limits, directory walk and idle deadline are unchanged.
+
+On Linux wh-tmpfix3, Blaze was absent. Built b099af112 and bab96c540 with `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar CARGO_TARGET_DIR=$HOME/pd/target cargo build --locked -p phonedriver`. `python3 paired.py ~/old ~/pd/target/debug/phonedriver` alternated eight runs per binary. Median milliseconds from exec through socket hello, farm_status and process exit after immediate shutdown, respectively:
+
+- Empty home, 13.21 / 13.92 / 26.84 before, 14.28 / 15.07 / 27.80 after.
+- 100,000 retained PNGs, 124.64 / 125.01 / 139.41 before, 14.52 / 16.04 / 142.24 after.
+- 10,000 expired PNGs, 40.05 / 40.93 / 56.86 before, 13.11 / 13.55 / 52.48 after.
+
+`cargo test --offline --locked -p phonedriver --lib clean_does_not_follow` passed. D1259's named periodic test was absent. A temporary Linux integration probe submitted eight screenshot calls against a fake device with 10,000 expired files, then checked a 50 ms sweep and a fresh empty folder. The compiled all test binary filtered to `daemon::` passed 53 including the probe, which passed ten more runs. `python3 safety.py` passed ten immediate restarts with old, new and symlinked entries in both roots. `python3 duplicate.py` confirmed a losing bind kept an expired file until restart. No device or other OS tested.
+
+On Linux wh-tmpfix4, a temporary three-second delay before the fake recorder opened its file reproduced a stall in bab96c540. With a 100 ms sweep and an expired sibling, `cargo test --locked --offline -p phonedriver --test all stalled_recording_probe -- --nocapture` measured 2.769 s for another device's screenshot (2.771 s with a named recording). Cleanup had stalled too. With the path registered only for the duration of the open, the screenshot took 1.16 ms (0.85 ms named). Cleanup and shutdown finished before the recorder resumed and the recording file was created. The failed-open probe forced EISDIR, then verified that a later sweep removed the expired destination and another screenshot succeeded. The eight-write probe passed again. These probes used real files and fake device calls, with no phone disconnect tested.
+
+With the probes removed, `cargo test --locked --offline -p phonedriver --test all -- daemon:: record::` passed 54 tests. The symlink test, ten quick restarts and the competing bind passed. Eight alternating runs of paired.py against bab96c540 measured hello / immediate exit in ms. Empty went from 13.67 / 27.50 to 13.96 / 30.34, 100k retained from 11.76 / 131.25 to 14.37 / 131.61 and 10k expired from 13.81 / 52.64 to 14.63 / 63.34. Cleanup checks file age again before deletion because a recorder could have rewritten an expired file since the directory read.
+
 ## 2026-12-18. `wifi on` no longer waits silently; `doctor` explains a Wi-Fi-only usbmuxd device (#81, D1308)
 
 Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `doctor` reported no device while usbmuxd listed it on Wi-Fi. Branch `fix/ios-wifi-windows`, off `origin/main` fbd2e172.
@@ -16188,3 +16207,224 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 10WH diff rendering
+
+Shared one lazy Names across added lines, multi-field updates and the unnamed-control count. On wh-fixdiff (Linux, Rust 1.101.0, no blaze), ran `cargo run --release -p phonedriver-core --example hunt` on b099af112 and the patch. Median of nine text calls after warmup, adding the last quarter as ID-only buttons, fell from 124 to 13 µs at 80, 19,738 to 353 µs at 1,000 and 340,434 to 3,921 µs at 4,000. Labeled controls showed no gain. The PR includes the disposable example.
+
+`cmp` matched complete replies for both label modes at those sizes and a mixed 80-button screen. Only #cart appeared among seven ID candidates. Six bare controls covered duplicates against retained and added elements, framework and foreign packages, and an embedded UUID. `cargo test --locked -p phonedriver-core --lib --tests` passed 40 unit and 2 golden tests. Rustfmt checked both files. No device timings.
+
+`PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --test all act_returns_a_diff_after_the_tree_changes_and_the_screen_goes_quiet` passed (1). The snapshot jar replaced missing Android build tools. The fake-source daemon test checks exact added and removed lines after snapshot and act. The report path calls diff_for_reply then DiffOrFull::text.
+
+## 10WH audit
+
+Reused #98's lazy Names for all findings. Propagated labels and hints from children to parents in reverse screen order and checked clipping along each target's ancestors.
+
+On wh-audit-2540 (Linux, Rust 1.101.0, no blaze), ran `cargo run --release -p phonedriver-core --example hunt` against 2fc438ca9 and this patch with the disposable example in the PR. Median of nine after warmup for 24, 1,000 and 3,000 ID-only buttons fell from 44.7, 77,755 and 614,236 µs to 6.3, 241 and 733 µs. At 1,000 named buttons it fell from 1,196 to 699 µs. Five Android captures took 0.09 to 16.3 µs before and 0.10 to 13.6 µs after. No device timings.
+
+`cmp` matched all 1,015 complete finding lists across 1,000 seeded mixed trees, ten grids and five captures. `cargo test --locked -p phonedriver-core --lib --tests` passed 40 unit and two golden tests. Rustfmt passed after wrapping the clipping predicate.
+### 10WH list movement
+
+`moved` sorts matching offsets and counts distinct before rows in a sliding window. Original pair order decides equal scores and distances. Temporary space grows with matching pairs.
+
+On wh-fixrows, ran `bash ~/honey/wh-evidence/rows/run.sh` via stdin with the 200-row case omitted, before and after. Seven-sample medians for 32, 64 and 128 visible rows sharing one label fell from 2.0773, 32.3373 and 493.3312 ms to 0.0144, 0.0611 and 0.2649 ms. At 128 unique labels, 3.3678 ms fell to 0.0209 ms. These measure one call without a device.
+
+`rustc -O --edition 2024 /tmp/d.rs -o /tmp/d && /tmp/d` reported 50003 bitwise matches against b099af112. Blaze was absent. `cargo fmt --check` passed. The reach filter selected zero tests, so ran `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` with the snapshot target directory. All 62 passed.
+
+### 10WH bounded movement memory (supersedes the timings above)
+
+Shared sorted destinations by label and merged the offsets with one heap entry per matching source row. Three cursors track the candidate and both voting boundaries. Space grows linearly with visible rows. Repeated names can still take quadratic numbers of heap operations.
+
+Linux wh-fixrows, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` on identical labels measured process VmHWM of 100,492 KiB at fb39564f0 and 2,352 KiB now (170 vs 597 ms). `/tmp/rss 10000` returned zero displacement in 17.99 s at 3,696 KiB. `bash run.sh` medians at 128 rows were 1.8356 ms repeated and 0.0197 ms unique. Eight unique rows took 0.0014 ms vs 0.0011 originally.
+
+`rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. `cargo fmt --check` passed. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` passed all 63, including the new property test.
+
+### 10WH aligned list movement
+
+Return the last aligned offset when every pair agrees and adjacent cross-pairs lie outside the strict tolerance in opposite directions. A larger competing offset loses the last row and a smaller one loses the first. Dense or irregular layouts still use the linear-space heap and may process quadratically many matches.
+
+Linux wh-fixrows, 1043a679a vs this revision, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` took 592 ms vs 3.04 µs. `/tmp/rss 10000` took 18.35 s vs 14.38 µs with VmHWM 3,872 vs 2,652 KiB. Both use identical, evenly spaced snapshots. At 128 repeated labels `bash run.sh` gave 1.7700 vs 0.0004 ms. Moving one destination by half a point in `bash jitter.sh` took 1.7349 ms on the general path.
+
+`cargo fmt --check` passed. `rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. With the snapshot agent JAR and target, `cargo test --locked -p phonedriver --lib` passed all 63 and `PROPTEST_CASES=50000 cargo test --locked -p phonedriver --lib movement_matches` passed the expanded float and tie property.
+## 2026-12-24. Spelling suggestions use three rows
+
+On wh-fixsimilar (Linux, b099af112), `rustc -O measure.rs` and nine batches per case showed 4096 by 4096 exact scoring drop from 49.22 to 19.40 ms and peak RSS from 133344 to 2312 KiB. Rejecting impossible length gaps after lowercasing cut 100 comparisons of 24 by 2048 from 10.78 to 0.132 ms. Similar lengths still cost quadratic time.
+
+`rustc -O proof.rs && ./proof` compared the old matrix with exact and bounded scores at 0.1 and 0.3. All 619369 ordered pairs matched (all strings through length four over a, B, İ, Σ, 😀 plus six boundary and normalization examples). `cargo fmt --check` passed. Blaze was absent. The CLI dev dependency still builds Android with --no-default-features, so the library run used an existing agent JAR.
+
+`PHONEDRIVER_AGENT_JAR=$PWD/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. No device run.
+## 2026-12-24. Wake request replies when the packet log changes
+
+`Requests::settled` subscribes before scanning and waits until the newest eligible running TCP connection reaches its own deadline or the log changes. The daemon still reads the whole window with `since`. An earlier snapshot can miss later packets that polling happened to include. They remain in the log.
+
+Linux Instabox, temporary `cargo run --locked -p phonedriver-core --example settle`, 1,200 ms lag. Median return time across 11 trials with a 2 ms timer fell from 51.375 to 3.089 ms for TLS and 51.350 to 3.090 ms for reset. A 51 ms timer took 102.525 then 52.242 ms (five trials). Empty stayed below 1 µs and silent took 1,201 ms. No live iOS measurement.
+
+Blaze was absent on the snapshot. `cargo test --locked -p phonedriver-core -p phonedriver-ios --lib` passed 40 core and 54 iOS tests. Temporary paused-clock example `checkwake` passed overlapping starts, forget, unknown end, a 5,000-update burst, late TLS and a silent deadline under unrelated updates.
+## Buffer trace and recording lines
+
+On Linux at b099af112, the isolated release harness (`cargo run --offline --release`, five batches, /proc/self/io syscw) measured 156 writes per default tap, 2,663 per full tap with 500 labels and 37 per recording step. Formatting each line before write_all brought each to one. Median times fell from 29.17 to 3.24 µs, 462.24 to 19.43 µs and 7.27 to 1.33 µs respectively. Bytes matched after normalizing trace timestamps. Each write temporarily holds the encoded line.
+
+Blaze was absent on the snapshot. With its agent.jar, `cargo test --locked -p phonedriver --test all -- trace:: record::` passed seven existing tests including both secret paths and one temporary probe. The probe read a 1.5 MB escaped observation before close, then verified all 800 IDs from eight concurrent callers in the same session, masking and exact JSON formatting. No device timings.
+### 10WH (10x Win Hunt) | Merge rows after read
+
+Index positions in had by rendered row and skip the clipped text scan when no element of that role is tall enough. Keep insertion order and the original position and occurrence checks.
+
+Linux pd-10wh-reachmerge, b099af112 vs working tree. Blaze was absent. With PHONEDRIVER_AGENT_JAR=$HOME/agent.jar (SDK absent), cargo check --locked -p phonedriver --lib passed. cargo run --locked --release -p phonedriver-core --example hunt compared both extracted merge bodies in a disposable archive. Both ordered vectors matched in 10 fixtures and 1,000 seeded random cases. Harness and log live in ~/honey/wh-evidence/reachmerge.
+
+Median of nine, CPU merge only, two overlapping rows, no scrolling or offset estimation. 120 × 100 took 313.41 ms before and 10.50 ms after. At 60 × 40, unique rows took 12.71 to 2.03 ms, six repeating labels 11.54 to 2.03 ms, clipped rows 12.51 to 2.85 ms, alternating values and hints 16.07 to 11.06 ms, uncertain offsets with repeats 3.60 to 1.14 ms. One repeated label still took 5.55 ms. Identical rows and substring checks can still take quadratic time. At 2 × 20, unique rows rose from 28 to 31 µs and mixed uncertain reads from 45 to 49 µs.
+## 2026-12-24. Borrow the last screen for automatic pictures (D1422)
+
+The daemon borrows the reply screen through the picture check. A missing screen still takes a fresh read. On Linux, a temporary daemon probe with FakeDevice compared replies, tree reads and device calls against b099af112. All 36 rows matched byte for byte (24 and 25 buttons, small and large WebViews and five Android captures, each missing, cached, changed behind the cache or with touch marks). The small WebView took a screenshot during the preceding snapshot in cached cases. The full call order matched there too.
+
+Blaze was absent. With the snapshot's agent jar, `cargo test --locked -p phonedriver --lib` passed 62 and `cargo test --locked -p phonedriver --test all daemon::` passed 53 including the probe. The temporary `cargo run --release -p phonedriver-core --example hunt` measured median microseconds per 100 checks across nine batches. rn_list went from 159 to under 1, Honor Wikipedia from 118 to 1 and 1,000 named buttons from 4,278 to 48. This measures the check alone. RPC and device work are unchanged.
+## Broad text queries on b099af112
+
+Shared the core target iterator between exact and fallback searches. Each fallback pass collects refs without rescanning for each distinct label. IDs alone still cannot resolve through a label or hint.
+
+Linux without Blaze, using the snapshot's agent jar. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. Release examples with the extracted old and new find_text and respective core builds produced identical output for 17,280 queries on 120 synthetic trees. Cases included hint segments, field IDs, role filters, nested pressable ancestors, duplicate targets, quotes, Unicode, case and word limits.
+
+Median of nine runs for Tile across distinct Tile N buttons fell from 88,225 to 3,598 µs at 6,000 and 268,072 to 5,832 µs at 10,000. At 32 buttons, batches of 1,000 gave 41 ns per exact hit both ways and 14.57 to 14.88 µs per miss. No device measurements.
+## Web form sibling lookups
+
+Replaced repeated sibling scans in web_forms with sets of borrowed normalized names keyed by parent. Pages without labeled text take the scroll-bar path. The first version slowed a 10,000-button grid from 3.49 to 4.27 ms. Skipping the index there brought it to 3.29 ms.
+
+Linux wh-web3, b099af112 and this change. Blaze was absent. Ran cargo build --release -p phonedriver-core --examples with temporary wide and grid examples, then timed production prune (median of seven, parsed Android trees). With 10,000 alternating buttons and texts, overlapping bounds took 97.40 ms before and 4.89 ms after. A four-column grid of 260 by 44 cells at 270 by 48 spacing took 95.58 and 4.12 ms. At 5,000 grid cells it took 21.64 and 1.82 ms. At 50 it took 18 and 17 µs. The 10,000-text grid took 69.40 and 4.13 ms. Native grid times varied from 3.13 to 3.37 ms before and after. Synthetic trees only.
+
+cargo test --locked -p phonedriver-core passed 40 unit and 2 fixture tests. A temporary cargo test --release -p phonedriver-core --lib differential compared full node vectors against the original across 2,000 generated trees and four wide cases. All matched, including duplicate names, hints, radio states, nested parents and actionable text.
+
+cargo test --locked -p phonedriver --test all -- trace:: replay:: passed 19 tests. cargo clippy --locked -p phonedriver-core --lib -- -D warnings passed.
+## 10WH SQLite storage reads
+
+D454 still uses one process per database. Each table now shares one read transaction across its count and row query. SQLite skips row output if row 51 exists.
+
+On wh-fixsql, python3 whsql.py ran 15 alternating pairs of sqlite3 processes per case. SQLite 3.46.1 printed 3,342,551 then 20 bytes for 1,000 rows of 64 KiB each (median 4.487 then 1.890 ms). Versions 3.18.0 and 3.46.1 matched byte for byte at 0 and 50 rows and printed only marks and counts at 51 and one million. python3 whlock.py confirmed a WAL writer could commit between reads and a rollback journal writer could commit after the read transaction ended.
+
+Blaze was absent. cargo test --locked -p phonedriver-core passed 40 unit and 2 integration tests. A temporary Rust example ran table_statements twice in one readonly CLI process and parsed 1,000,000 rows from two 23-byte records. Linux shell quoting passed. No devices tested.
+
+### Android request limit follow-up
+
+The Pixel API 26 reproduction grew from 34,882 to 66,032 bytes for 350 query groups. D454 now permits splitting between tables because adb frames requests with four hex digits. The generator brackets plain names so keywords work and sends commit separately.
+
+On wh-fixsql with the snapshot's agent.jar, cargo test --locked -p phonedriver-android -p phonedriver-core --lib passed 38 Android and 40 core tests. A temporary cargo test live_batch ran the generated shell commands against SQLite 3.18.0 and 3.46.1. The wrapped requests measured 65,407 and 3,015 bytes. All 350 groups matched in order, starting with a table named select. Both CLIs exited 1 on a missing table, releasing the transaction but skipping later arguments. python3 whfinal.py confirmed 3,342,551 to 20 bytes and 4.671 to 2.318 ms on the wide case. No device run for this revision.
+
+### SQLite cancellation and writer contention
+
+On wh-fixsql, a temporary cargo test --locked -p phonedriver-ios --lib cancel_live_reader read a recursive view seeded from a real table through simsight::sqlite. Dropping the future after 100 ms left a rollback writer locked past its 100 ms timeout. With kill_on_drop(true) the same write succeeded. cargo fmt --check -p phonedriver-ios passed and cargo test --locked -p phonedriver-ios --lib passed all 54 tests. Linux SQLite 3.46.1, no Simulator run.
+
+python3 same.py alternated 50 base and 50 PR CLI reads per fixture and journal mode. A second connection updated an unrelated table before launch and attempted commit 1 ms after launch (4 ms for one million rows), polling busy commits every 100 µs. Rollback median commit ms, base to PR, were 1.307 to 1.197 for 50 short rows, 4.362 to 6.455 for 50 wide rows, 3.916 to 1.172 for 500 wide rows and 13.716 to 12.888 for one million short rows. WAL had zero busy commits. Both versions blocked rollback writes with stalled output at 50 wide rows. Killing the CLI released the lock. At 500 wide rows only base blocked. The probe examines at most 51 entries, but streaming small tables and counting have no hard time bound. Android batching is unchanged. The parent verified 350 distinct tables over two requests on API 26.
+### Foreground logs after dismissing the keyboard
+
+Unnamed logs skip the keyboard waits while keeping the fresh tree, slide checks, keyboard history and rendered app selection. Targeting still waits.
+
+On Linux, `cargo test --locked --offline -p phonedriver --test all -- set::keybench logs:: app_scope:: guard:: readiness:: settle:: --nocapture` passed 44 tests including temporary daemon probes in the exported checkout. With scripted Android trees and a focused field after dismissal, logs took 1,522 ms across 16 reads before and 0.265 ms in one read after. A delayed keyboard still blocked the tap after three reads. A 150 ms read returned the new app. Scope refusal, disconnection and missing package kept codes -32025, -32003 and -32011. No live device or iOS timing check.
+
+### Point taps after foreground logs
+
+At df6a4378f, a point tap reused the view from logs for up to a second. With no window event, Next became Pay €250.00 as the keyboard returned. Both successful and failed logs let the tap through at (180, 420). Foreground lookup now clears the guard view before returning its result.
+
+Linux `cargo test --locked --offline -p phonedriver --test all -- guard:: set::keybench logs:: app_scope:: readiness:: settle:: keyboard` passed 45 tests including temporary probes. Both Pay cases returned -32019 with zero gestures. Next received one gesture. Rerunning set::keybench with --nocapture measured 0.251 ms and one read after dismissal. The delayed keyboard still blocked a named tap after three reads. Scripted trees only.
+### Idle daemon accept loop
+
+On Linux at b099af112, the accept loop slept for a second whenever a connection or farm kept the daemon alive past idle expiry. The loop now schedules that recheck alongside accept, stop and prune. A disconnect records activity before publishing zero connections, and exit checks the latest activity.
+
+In an exported tree with only IDLE_EXIT shortened to 200 ms, ran `cargo test --offline --locked -p phonedriver --test all idle3_probe -- --nocapture`. Each case held a real local socket open and timed a second Client hello, with no deadline override. At 210, 300, 450, 700, 950 and 2200 ms, main took 992 ms, timeout, 751 ms, timeout, 251 ms and timeout (1.5 s cap). Fixed times were 0.815, 1.639, 0.650, 0.677, 0.759 and 0.778 ms. The final case stalled the runtime for another 140 ms before timing. The 20 ms control took 0.80 ms before and 1.04 ms after. After 32 immediate socket drops per case, fixed shutdown took 11–13 ms. These measurements cover handshake latency only.
+
+With the production timer, `cargo test --offline --locked -p phonedriver --test all a_held_connection` failed on main at the 500 ms timeout and passed in the fixed suite. The snapshot lacked blaze. The first full run hit the 1024 descriptor limit. With `ulimit -n 65536`, `cargo test --offline --locked -p phonedriver` passed 62 unit and 299 integration tests, 6 ignored. `cargo fmt --check` passed. Export-only `idle3_edges` advanced Tokio time through a disconnect at 899 s and verified a fresh idle interval and eventual exit. An offline farm member kept the daemon alive across four rechecks, an aged file was pruned during the first second, and shutdown took 35 µs.
+### API 26 spinner confirmation
+
+The menu row of ~/honey/wh-evidence/main4/phase26 had 1126.9, 1017.9 and 1039.8 ms in confirm for Pro, Free, Pro. The per-tap capture in probes showed what the summary omitted. After the 1741.767 ms Pro tap, @e19 Pro became the only child of @e13 Plan. The CheckedTextView still said off, so the driver suggested tapping again. The testbed logged Pro once.
+
+Pruning marks the only CheckedTextView child of a native Spinner. For a tap, the previous form must have a single menu whose selected row became the checked popup option. The same app and menu must return with the tapped ref and label as its selected child. Ambiguous taps keep the original confirmation behavior. For set, the original spinner must show the requested value after selection. Settle, fresh reads and timers are unchanged.
+
+On Linux instabox with the existing Android agent JAR, cargo test --locked -p phonedriver --test all a_spinner_confirms reproduced a false confirmation on the first implementation. Account inherited the tapped Pro ref from Plan. After the change cargo test --locked -p phonedriver --test all set:: passed all 10 tests, including the wrong owner and wrong value cases.
+
+Windows release validation compared b099af112 with 83248efe0 on the Android 8 API 26 emulator. The bench/speed MCP harness timed warm calls through the final reply with the form visible. PUTB events and a snapshot 1.1 seconds later were checked outside the timings. No physical devices were tested.
+
+In ~/honey/wh-evidence/main4, python3 ensurecheck.py ensure-main ensure-extra final-plan addendum confirmed that reapplying an already filled form (Ada, dark theme on, terms accepted, volume 40, Pro) took a median 1477.93 ms before and 61.02 ms after, 24.2× faster over six calls per version in two groups of three. Neither version emitted field events. Correcting only Bob to Ada in that request took 1600.89 ms before and 180.32 ms after over three calls each. Only Name changed.
+
+python3 plancheck.py menu-baseline plan-pre phase26 final-plan addendum verified three Pro, Free, Pro runs per version. Median time fell from 7386.31 to 4139.51 ms. All nine selections per version fired once. The new confirmation added 0 ms in the traces. A nonexistent option failed without a selection. Separate Plan and Pro taps in probes and final-plan took 2463.82 and 1407.17 ms respectively for the pair (three runs each). Main advised retrying all three successful selections. The fix confirmed each with one event. Legacy mobile-mcp 1.0.23 took 3233.72 ms using observed coordinates.
+## 2026-12-24. Set a native SeekBar from its reported integer range
+
+The Android 8 baseline in main4/form-first swept Volume through both ends to set 30. A unique Android node whose bounds and current number agree with the rendered slider now supplies the first drag and rejects impossible values before touch. Repeated endpoints need no gesture. A changed range loses the shortcut and corrections use observed motion. The lookup uses checked_node because raw_node requires long press.
+
+On pd-slider-a3ef with PHONEDRIVER_AGENT_JAR=~/agent.jar (Blaze unavailable), cargo test --locked -p phonedriver --test all a_known_slider failed on b099af112 because asking for 11 on a 0–10 track left 10 instead of 3. With the change, cargo test --locked -p phonedriver --test all -- set:: guard:: passed 36 tests, including repeated min, max and numeric goals. Paired Windows app logs and timing remain pending.
+
+## 2026-12-25. Match SeekBar bounds after fractional scaling
+
+On Windows API 26, 005057b77 still sent 19 writes for Volume 112. Pruning recomputes height from the edges, changing 47 / 2.625 points by a fraction of a pixel. Compare the rendered rectangle to the raw rectangle clipped against itself so a smaller visible frame still fails.
+
+On pd-slider-clip, cargo test --locked -p phonedriver --test all a_known_slider with that fractional height failed on 005057b77 (10 instead of 3). After the fix, cargo test --locked -p phonedriver --test all set:: passed all 10 tests. Windows remeasurement pending.
+
+## 2026-12-25. Verify the actual endpoint after a native drag
+
+Temporary Linux probes on pd-slider-neg reproduced five false successes on ef578ce93. Ignored min and max stayed at 3 on a 0–10 range, 10 accepted 9, a maximum changed to 20 while the slider stopped at 10, and displayed 10 disagreed with raw 3. Native endpoints now require the current range to confirm the endpoint. Native integer requests require the exact number and a valid final read.
+
+PHONEDRIVER_AGENT_JAR=~/agent.jar cargo test --locked -p phonedriver --test all -- set:: guard:: --nocapture passed 37 tests including the temporary probe. All five returned not_set. A dropped connection returned device_gone, and clipped and duplicate identities still took the old gesture path. These simulated reads do not establish device timing. Windows confirmation pending.
+
+## 2026-12-25. Android 8 emulator confirms the SeekBar change
+
+Windows API 26, release full-profile MCP, warm Form through reply. The paired run checked PUTB events and a screen 1.1 seconds later. From b099af112 to the production code in e7d88fc19, three-run medians fell from 5774.71 to 2087.10 ms for Volume 40 and Brightness 7, and from 6878.45 to 4949.51 ms for the five-field form. An extra interleaved main run took 5384.81 and 6798.32 ms. Legacy mobile-mcp 1.0.23 remained faster at 1907.95 and 4562.13 ms with precomputed insets and no numeric tree readback.
+
+One Volume 112 rejection fell from 1574.98 ms and 16 changes ending at 100 to 98.23 ms and zero changes, leaving 30. The max, max, min, min, 30 sequence took 3196.91 ms down from 8790.72 ms. Separate form26.py probes found zero changes on repeated max and min. Evidence in main4/pre, post, final-slide, form-first and final-moves from slidecheck.py and form26.py. Combined Linux run across 18 patches passed fmt, clippy and nextest (506 passed, 36 skipped). No physical phone tested.
+## 2026-12-24 · Clock search in do (D1423)
+
+Three of four b025 Clock runs tapped @e15 Tokyo and then looked for Add city in Settings. Reconstructed the later visible results as Android nodes. On wh-clock, `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test -p phonedriver --test all repeated_search -- --nocapture` at b099af112 sent a gesture after text entry and reported success (759 ms). With the fix, the same daemon request stopped at step 2 with -32008, the field and four matching buttons, and no gesture after typing (256 ms). These are single two-step replay timings. The original screen at tap time and whole-job savings remain unverified. Final `cargo test -p phonedriver --test all set::` with the same jar passed all 10 tests.
+
+A control with a button labeled exactly Tokyo caught a regression. The baseline tapped the button three times in three runs. The first patch refused all three. The guard now preserves targets the resolver finds outside the input. On wh-combined, three runs of `cargo test --locked --offline -p phonedriver --test all repeated_search_does_not_tap_the_focused_query` passed both cases each time. The exact button gets one gesture and an ambiguous search gets none. With all six 10WH code changes applied, fmt and Clippy passed and nextest passed 446 with 18 skipped.
+
+On wh-fold, added a lowercase tokyo trial to the same test. At 31e146aea, `cargo test --locked --offline -p phonedriver --test all repeated_search_does_not_tap_the_focused_query` failed at taps.is_empty(). Folding the query and button labels with core's text::fold fixed it. With timing around the daemon call, three passes recorded 257/256/254 ms for Tokyo and 256/255/255 ms for tokyo with no gestures. The exact Tokyo button got one tap at y=105 in each pass (760/760/758 ms). These timings measure simulated responses.
+
+At 19741f06d, the simulated daemon refused a field tap for “ear” because “Clear text” contained those letters (256 ms). On wh-clock2, sharing the resolver’s word boundaries and undo check restored one tap at y=35 (759 ms). Before and after, a ref and a text field role tapped y=35, the exact button and full result label tapped y=105 (757–759 ms), and Tokyo and tokyo returned choices without gestures (255–258 ms). These are single request trials. A repeated query alone still cannot signal an intentional field tap when matching results exist. Partial words can miss results.
+
+With the snapshot jar, `cargo test --locked --offline -p phonedriver --test all set::` passed 10 tests including the additional “text” / “Clear text” control. `cargo test --locked --offline -p phonedriver --lib daemon::session::` passed 6. The lowercase review case passed. Removed wh-clock2.
+
+**Compatibility with broad text lookup.** git merge-tree --write-tree 96084bb21 eabdefb9b found a conflict in find_text. The search guard now uses holds_as_words and undoes directly in its closure, leaving the normal resolver unchanged for #111. The code patches applied together with patch -F0 and passed cargo fmt --check and cargo clippy --locked --offline for all targets of the core, Android, iOS and CLI crates with warnings denied.
+
+**Only preserve ambiguity the resolver found.** On wh-clock3, replayed 13 daemon requests with `cargo test --locked --offline -p phonedriver --test all repeated_search -- --nocapture` and temporary timing around the batch. On main b099af112, “Oslo” with “Search for Oslo in all locations” tapped the field in 758 ms. PR head 2a3dd6ed5 stopped in 255 ms. The revised guard preserves the field tap (759 ms) and matches main on all ten controls including a result ref and unique short label. Reconstructed London, Tokyo and tokyo lists changed from field taps (759 ms) to choices without gestures (255–257 ms). Single simulated trials cannot establish whole-job savings. An intentional field tap amid genuinely ambiguous results still needs a ref or role.
+
+With the snapshot jar, `cargo test --locked --offline -p phonedriver --test all set::` passed all 10 tests and `cargo clippy --locked --offline -p phonedriver --lib --test all -- -D warnings` passed. Removed wh-clock3.
+## 2026-12-24 · 10WH reply masking
+
+Prepared escaped forms and separator-free characters once per reply, including error data. The spaced matcher reserves space for the exact character count. Nothing persists across replies.
+
+On wh-fixmask (Linux, no Blaze), ran the serial harness with `cargo build --locked --release -p phonedriver` and `WH_SERIAL=1` against b099af112 and the change. Median thread CPU for masking 500 structured elements with 20 synthetic placeholders fell from 14.445 to 1.167 ms. A 237-byte action fell from 16.10 to 6.31 µs. A 25,921-byte plain reply rose from 410 to 436 µs. These exclude device time and serialization.
+
+`cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 4 existing tests and a temporary differential probe. All 8,788 serialized comparisons matched across hide and hide_own, including errors, overlaps, escapes, spacing, cuts and exempt pixels. The probe caught separate mutations removing spaced, escaped and cut masking or the pixel exemption. No device used.
+
+### #103 follow-up · borrowed patterns and plain replies
+
+The raw form now borrows the original string. Spaced matching borrows its suffix and scans candidate starts in the reply, keeping only nonoverlapping byte ranges. This removes the normalized character copy and the full reply character buffer. Distinct escaped forms still occupy memory until masking returns. Dropping them does not guarantee erasure.
+
+On wh-maskrisk, reran the release harness above against b37293de2 and this revision with 20 synthetic placeholders. Median masking CPU fell from 450.49 to 119.70 µs for 25,921 plain bytes, 6.38 to 3.68 µs for 237 bytes and 1.211 to 0.823 ms for 500 elements. A repeat measured 118.43 µs, 3.60 µs and 0.844 ms.
+
+The same Cargo test commands passed 6 integration checks and 5 library checks including the temporary probe. Its 62,500 serialized comparisons against b099af112 matched byte for byte, including overlapping repeats, multibyte starts, Unicode whitespace, escaped controls, cuts, separator-only values and both sides of the spacing threshold. The first integration build lacked two SDK JSON fixtures in the remote copy. Restoring packaging/sdk from HEAD fixed the build.
+
+### 2026-12-25 · #103 adjacent spaced matches
+
+Both matchers restart after a failed prefix and resume exactly at the end of a successful match. Restoring the original character buffer would undo the memory savings. No production change. Extended the existing masking test with a failed multibyte prefix followed by two adjacent synthetic values containing a quote and backslash, across five separator choices.
+
+On wh-maskproof, a temporary mutant advanced one extra byte after recording a match. The old four unit tests passed the mutant. Only the extended case failed (12 passed, 1 failed across the original test group, both mutant groups and the comparison probe). On the unchanged matcher, `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 5, including 62,500 byte comparisons with b099af112. `cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. Deleted the box.
+## 10WH Android numbered scroll (base b099af112)
+
+D1424 adds one optional collection action to the guarded fling. The agent validates the live list and every direct row before dispatch. The search still settles, reads, and resolves the target. Explicit limits bypass the optimization.
+
+`rg -c 'collection 1000x1 jump=true' ~/honey/wh-evidence/round6/posrunlog` returned 10. This proves advertisement only. RecyclerView can omit item indices for rows bound before accessibility connected (crates/core/src/raw.rs), so a later fling can be the first eligible one. `rustfmt --edition 2024 --config skip_children=true --check` on the four edited Rust files and `git diff --check` passed. No local build or device run. Cloud validation still needs compilation, timed Row 400 and 999 searches through the immediate tap event, and explicit-limit and missing-index controls.
+
+### 10WH guarded forwarding
+
+Cloud Clippy (`round6/jchecklog`) caught two missing `fling_to_row` overrides. ScopedDevice now checks the named app and visible windows. Stoppable gates the request and uses its recorded gesture path when touch ripples are on. `rg 'impl .*DeviceInput for' -g '*.rs'` found eight implementations, including these two daemon wrappers, Android, two iOS devices and three test devices. Rustfmt with `--edition 2024 --config skip_children=true --check` passed on all six changed Rust files. `git diff --check` passed. Java unchanged. Cloud Clippy rerun and device verification pending.
+
+### 10WH release evidence for a6fb3946d
+
+In ~/honey/wh-evidence/round6, `python3 directscore.py 'trial*-*-main' 'fast*' repeatdirect` reported Row 999 medians of 37,328.87 ms (2/2) and 1,095.53 ms (6/6), with 4/4 repeats passing. Android 14 Redroid at 720×1280, 4 and 16 vCPUs. From Row 0 through the immediate MCP label tap reply, first runs took 3.189 and 3.219 s with one fling before positioning. Warm runs took 1.082 to 1.099 s. The app logged exactly the target and the label remained visible 1.1 s later. Two earlier main misses at 36.95 and 37.30 s are excluded. Row 400 fell from 15.67 s to 1.082 s median. Row 40 stayed on ordinary pulls and took 2.82/2.87 s versus 2.55/2.46 s earlier.
+
+`dcaps.out` and `dedge.out` show no tap for explicit limits 1 and 2, missing Row 1002 or an ADB drop. At 80 ms RTT Rows 400 and 999 passed in 2.06 and 2.00 s. Near-end and upward searches passed. `matrix.out` shows one jump and tap on a 100,000-item ListView, no jump for unordered labels, and one request then a correct tap after refusal or a short landing. A ListView without the metadata showed no gain. Linux fmt and Clippy passed with the tested jar. `dchecklog` reports 500 passed, 36 skipped. No physical phones tested. Windows pending.
+
+## 2026-12-25 · 29 pull requests merged as one tested set
+
+Merged together so CI ran once on the combination: #88 to #91, #93, #95 to #106, #108 to #118 and #121. Two fixes came out of the review:
+
+- **The client took a pushed event for a reply.** `read_reply` skipped only `progress` lines, so a `watch` event that arrived before the reply was returned as `Ok(null)`. The daemon had refused; the caller was told nothing. It failed `a_client_without_the_human_token_cannot_answer_a_question_it_watches` on macOS in two unrelated pull requests. A `watch` line followed by a refusal, fed to `read_reply`: `Ok(Null)` before, `Err(-32025)` after.
+- **A dropdown that moved was reported as not set** (#116). A choice that reveals a field above the dropdown moves it, and the check looked for it at its old place. The check now runs after the step that finds a moved control. The moved case is a row in `a_spinner_confirms_only_its_own_selected_row`: it failed before the change and passes after.
+
+`cargo clippy --locked --workspace --all-targets -- -D warnings`: clean. `cargo nextest run --locked --profile ci --workspace` on Linux: 487 passed, 34 skipped.

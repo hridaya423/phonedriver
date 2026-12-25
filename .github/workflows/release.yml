@@ -40,19 +40,36 @@ permissions:
 # will be marked as a prerelease.
 on:
   pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/release-build-setup.yml"
+      - "dist-workspace.toml"
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "CHANGELOG.md"
+      - "ios-runner/**"
   push:
     tags:
       - '**[0-9]+.[0-9]+.[0-9]+*'
+concurrency:
+  # Not `github.workflow`: ci.yml, called from here, takes that group, and a release would wait for itself.
+  group: release-run-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
+  agent-jar:
     if: github.ref_type == 'tag' && !github.event.deleted
+    uses: ./.github/workflows/agent-jar.yml
+
+  ci:
+    needs: agent-jar
     uses: ./.github/workflows/ci.yml
+    with:
+      jar-built: true
 
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
-    needs: ci
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.ci.result == 'success') }}
+    if: ${{ !github.event.deleted }}
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
@@ -148,6 +165,7 @@ jobs:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
     # Let the initial task tell us to not run (currently very blunt)
     needs:
+      - agent-jar
       - plan
     if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
     strategy:
@@ -163,7 +181,7 @@ jobs:
       # - 1 "global" task that builds universal installers
       # - N "local" tasks that build each platform's binaries and platform-specific installers
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15-intel' && 'macos-15' || matrix.runner }}
     container: ${{ matrix.container && matrix.container.image || null }}
     env:
       TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
@@ -213,6 +231,9 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${TAG_FLAG:+"$TAG_FLAG"} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      - name: The release binary stays within its size budget
+        if: contains(matrix.targets, 'aarch64-apple-darwin')
+        run: bash .github/scripts/size-budget.sh target/aarch64-apple-darwin/dist/phonedriver
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up

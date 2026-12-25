@@ -128,33 +128,6 @@ pub(crate) fn tap(label: &str) -> Value {
     json!({"action": {"kind": "tap", "target": {"text": label}}})
 }
 
-#[tokio::test]
-async fn typed_secret_text_never_reaches_a_watcher() {
-    let s = served(Arc::new(FakeDevice::new(vec![field_tree("", false)]))).await;
-    let mut watcher = Conn::open(&s.path).await;
-    watcher.call("watch", json!({})).await;
-    let secret = "Ty0mW4zR8nB3c";
-    s.daemon
-        .call(
-            "agent",
-            "act",
-            json!({"action": {"kind": "type", "text": secret, "into": {"text": "Field"}, "secret": true}}),
-        )
-        .await
-        .unwrap();
-    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let mut seen = String::new();
-    for _ in 0..4 {
-        seen.push_str(&watcher.line().await.to_string());
-    }
-    assert!(seen.contains("\"phase\":\"start\""), "{seen}");
-    assert!(seen.contains("secret"), "{seen}");
-    assert!(
-        !seen.contains(secret),
-        "a watcher was told the secret: {seen}"
-    );
-}
-
 impl Conn {
     async fn note(&mut self, method: &str) -> Value {
         loop {

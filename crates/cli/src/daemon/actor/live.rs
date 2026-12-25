@@ -133,7 +133,7 @@ impl Taping {
             .create(true)
             .append(true)
             .open(self.steps_path())
-            .and_then(|mut file| writeln!(file, "{line}"));
+            .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
         if written.is_ok() {
             self.steps += 1;
         }

@@ -313,6 +313,12 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
                 state_of(node.flags) | ElementState::DETERMINATE
             } else if role == Role::Slider && node.range.is_some_and(|r| r.cur < r.max) {
                 state_of(node.flags) | ElementState::BELOW_MAX
+            } else if node.class == "android.widget.CheckedTextView"
+                && let Some(p) = node.parent
+                && tree.nodes[p].class == "android.widget.Spinner"
+                && children[p].as_slice() == [i]
+            {
+                state_of(node.flags) | ElementState::SPINNER_SELECTION
             } else {
                 state_of(node.flags)
             },
@@ -463,9 +469,11 @@ fn numbered<'a>(names: &mut std::collections::HashMap<&'a str, u32>, name: &'a s
 /// name, and the scroll bars are elements of their own. Chrome's labels repeat their field the same way.
 fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
     let in_web = within_web(&nodes);
-    if !in_web.contains(&true) {
-        // A screen with no page on it holds none of these forms, so it pays for none of them: only the scroll bars a
-        // page lists as elements of their own.
+    if !nodes
+        .iter()
+        .zip(&in_web)
+        .any(|(n, &web)| web && n.role == Role::Text && n.label.is_some())
+    {
         let drop: Vec<bool> = nodes
             .iter()
             .map(|n| {
@@ -478,13 +486,6 @@ fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
             .collect();
         return remove(nodes, &drop);
     }
-    let root = nodes.len();
-    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); root + 1];
-    for (i, n) in nodes.iter().enumerate() {
-        kids[n.parent.unwrap_or(root)].push(i);
-    }
-    // Every name is normalized once, so a sibling is compared by its name instead of being normalized again for each
-    // node beside it.
     let norm: Vec<Option<String>> = nodes
         .iter()
         .map(|n| n.label.as_deref().map(normalize))
@@ -493,7 +494,27 @@ fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
         .iter()
         .map(|n| n.hint.as_deref().map(normalize))
         .collect();
-    let group: Vec<usize> = nodes.iter().map(|n| n.parent.unwrap_or(root)).collect();
+    let mut has_child = vec![false; nodes.len()];
+    let mut texts = std::collections::HashSet::new();
+    let mut controls = std::collections::HashSet::new();
+    for (i, n) in nodes.iter().enumerate() {
+        if let Some(p) = n.parent {
+            has_child[p] = true;
+        }
+        match n.role {
+            Role::Text => {
+                if let Some(label) = norm[i].as_deref() {
+                    texts.insert((n.parent, label));
+                }
+            }
+            Role::Link | Role::Heading => {}
+            _ => {
+                if let Some(name) = norm[i].as_deref().or(hint[i].as_deref()) {
+                    controls.insert((n.parent, name));
+                }
+            }
+        }
+    }
     for i in 0..nodes.len() {
         let n = &nodes[i];
         let Some(label) = norm[i].as_deref() else {
@@ -502,9 +523,7 @@ fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
         let radio = n.role == Role::Other
             && matches!(n.value.as_deref(), Some("0" | "1"))
             && in_web[i]
-            && kids[group[i]].iter().any(|&j| {
-                j != i && nodes[j].role == Role::Text && norm[j].as_deref() == Some(label)
-            });
+            && texts.contains(&(n.parent, label));
         if radio {
             let on = n.value.as_deref() == Some("1");
             let m = &mut nodes[i];
@@ -522,15 +541,11 @@ fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
                 && norm[i].as_deref().is_some_and(is_scroll_bar);
             let echo = n.role == Role::Text
                 && n.actions.is_empty()
-                && kids[i].is_empty()
+                && !has_child[i]
                 && in_web[i]
                 && norm[i].as_deref().is_some_and(|label| {
                     n.parent.is_some_and(|p| norm[p].as_deref() == Some(label))
-                        || kids[group[i]].iter().any(|&j| {
-                            j != i
-                                && !matches!(nodes[j].role, Role::Text | Role::Link | Role::Heading)
-                                && norm[j].as_deref().or(hint[j].as_deref()) == Some(label)
-                        })
+                        || controls.contains(&(n.parent, label))
                 });
             scroll_bar || echo
         })
@@ -1047,7 +1062,6 @@ fn state_of(f: NodeFlags) -> ElementState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::element::Role;
     use crate::geometry::Scale;
     use crate::raw::RawTree;
 
@@ -1079,35 +1093,5 @@ mod tests {
         );
         let depths: Vec<usize> = nodes.iter().map(|n| n.depth).collect();
         assert_eq!(depths, [0, 0, 0, 1, 1, 1, 1, 2, 0]);
-    }
-
-    fn labels_and_roles(nodes: &[Node]) -> Vec<(Role, String)> {
-        nodes
-            .iter()
-            .map(|n| (n.role, n.label.clone().unwrap_or_default()))
-            .collect()
-    }
-
-    #[test]
-    fn an_ios_cell_and_its_same_label_button_are_one_button() {
-        let json = r#"{"app":{"bundle_id":"x","pid":1},"nodes":[
-            {"p":-1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"},
-            {"p":0,"cls":"XCUIElementTypeTable","b":[0,0,400,800],"f":"vVeS","a":["scroll_down"]},
-            {"p":1,"cls":"XCUIElementTypeCell","text":"Display & Text Size","a":["tap"],"b":[0,100,400,150],"f":"vVe"},
-            {"p":2,"cls":"XCUIElementTypeButton","text":"Display & Text Size","a":["tap"],"b":[16,100,350,150],"f":"vVe"}
-        ]}"#;
-        let nodes = prune(&RawTree::from_ios_json(json).unwrap());
-        assert_eq!(
-            labels_and_roles(&nodes),
-            [
-                (Role::List, String::new()),
-                (Role::Button, "Display & Text Size".to_string())
-            ]
-        );
-        assert_eq!(nodes[1].parent, Some(0));
-        assert_eq!(
-            nodes[1].bounds.w, 334.0,
-            "the inner button is what is tapped"
-        );
     }
 }

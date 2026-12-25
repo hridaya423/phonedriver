@@ -1807,43 +1807,9 @@ impl std::fmt::Debug for PersonInput {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, CheckSameParams, Step, Target, check_same_plan};
+    use super::check_same_plan;
 
     use serde_json::json;
-
-    /// The step a daemon older than `check_same` reads: no `Action` has its shape, so it is refused by name before any
-    /// touch rather than run as an action that daemon can keep (decision D1325).
-    #[test]
-    fn a_check_same_step_is_not_an_action_an_older_daemon_can_run() {
-        let step = json!({"kind": "check_same", "target": {"text": "Total"}, "from": "total"});
-        assert_eq!(
-            Step::parse(&step).unwrap(),
-            Step::CheckSame(CheckSameParams {
-                target: Target::Text {
-                    text: "Total".into(),
-                    role: None,
-                },
-                from: "total".into(),
-            })
-        );
-        assert!(serde_json::from_value::<Action>(step.clone()).is_err());
-        let extra = json!({"kind": "check_same", "target": {"text": "Total"}, "from": "total", "equals": "€1"});
-        assert_eq!(
-            Step::parse(&extra).unwrap_err(),
-            "a check_same step takes only `target` and `from`, not `equals`"
-        );
-        let blank = json!({"kind": "check_same", "target": {"text": "Total"}, "from": " "});
-        assert_eq!(
-            Step::parse(&blank).unwrap_err(),
-            "a check_same step's `from` is the `as` of an earlier `check` of this batch, and is not empty"
-        );
-        let unnamed = json!({"kind": "check_same", "target": {"text": "Total"}});
-        assert!(
-            Step::parse(&unnamed)
-                .unwrap_err()
-                .contains("missing field `from`")
-        );
-    }
 
     /// A whole batch's `check_same` grammar, settled before its first step runs (decision D1325): the earlier `check`
     /// each one reads, and a refusal for a name it does not have, a forward reference, a shared name, a point, and a

@@ -36,6 +36,18 @@ pub trait DeviceInput: DeviceCore {
         Ok(())
     }
     async fn gesture(&self, g: Gesture) -> Result<()>;
+
+    /// Substitute a verified collection scroll for this fling. Send at most one input.
+    async fn fling_to_row(
+        &self,
+        g: Gesture,
+        _app: &str,
+        _list: &RawNode,
+        _prefix: &str,
+        _row: u32,
+    ) -> Result<()> {
+        self.gesture(g).await
+    }
     /// Performs the platform's own long click on `target`, a node of `app`'s screen that a caller resolved from a read
     /// it holds (decision D1328). No touch is sent and nothing falls back to one: a device that cannot ask its platform
     /// for a node refuses with `Unsupported` rather than tapping where the node is. The caller keeps the guards above

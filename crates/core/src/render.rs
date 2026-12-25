@@ -95,17 +95,25 @@ pub struct Rendered {
 /// The ids that name one element of a screen and no other, which are the only ones a line can name a control by
 /// (decision D245). Telling them takes one walk of the screen, so a pass that prints many lines walks it once, the
 /// first time it has an id to tell, and a pass whose lines name no control by its id never walks it at all.
-struct Names<'a> {
+pub(crate) struct Names<'a> {
     screen: &'a Rendered,
     once: OnceCell<HashSet<&'a str>>,
 }
 
 impl<'a> Names<'a> {
-    fn of(screen: &'a Rendered) -> Self {
+    pub(crate) fn of(screen: &'a Rendered) -> Self {
         Self {
             screen,
             once: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn line(&self, e: &Element) -> String {
+        self.screen.line_upto(e, MAX_TEXT, self)
+    }
+
+    pub(crate) fn shown_id<'e>(&self, e: &'e Element) -> Option<&'e str> {
+        self.screen.shown_id_in(e, self)
     }
 
     /// Whether `id` names one element of the screen and no other.
@@ -727,7 +735,7 @@ impl Rendered {
 
     /// One element line: `@eN role "label" ["value"] [state…]`.
     pub fn line(&self, e: &Element) -> String {
-        self.line_upto(e, MAX_TEXT, &Names::of(self))
+        Names::of(self).line(e)
     }
 
     fn line_upto(&self, e: &Element, max: usize, names: &Names<'_>) -> String {
@@ -806,23 +814,9 @@ impl Rendered {
 
     /// Resolves a text target to the element an action should hit (architecture 4.4).
     pub fn resolve_text(&self, text: &str, role: Option<Role>) -> TextMatch {
-        let mut hits: Vec<usize> = Vec::new();
-        for (i, e) in self.elements.iter().enumerate() {
-            let in_hint = e
-                .hint
-                .as_deref()
-                .is_some_and(|h| h.split(" · ").any(|p| p == text));
-            if e.label.as_deref() != Some(text) && !in_hint {
-                continue;
-            }
-            let target = if pressable(e) {
-                i
-            } else {
-                self.ancestors(i)
-                    .find(|&a| pressable(&self.elements[a]) && !holds_rows(&self.elements[a]))
-                    .unwrap_or(i)
-            };
-            if role.is_none_or(|r| self.elements[target].role == r) && !hits.contains(&target) {
+        let mut hits = Vec::new();
+        for target in self.text_targets(role, |part| part == text) {
+            if !hits.contains(&target) {
                 hits.push(target);
             }
         }
@@ -837,6 +831,34 @@ impl Rendered {
             }
             many => TextMatch::Many(many.iter().map(|&i| self.elements[i].r#ref).collect()),
         }
+    }
+
+    /// Yields target indices for matching labels and hint segments in screen order.
+    /// Several matching children can yield the same pressable ancestor.
+    pub fn text_targets(
+        &self,
+        role: Option<Role>,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> impl Iterator<Item = usize> {
+        self.elements.iter().enumerate().filter_map(move |(i, e)| {
+            if !e.label.as_deref().is_some_and(&mut matches)
+                && !e
+                    .hint
+                    .as_deref()
+                    .is_some_and(|h| h.split(" · ").any(&mut matches))
+            {
+                return None;
+            }
+            let target = if pressable(e) {
+                i
+            } else {
+                self.ancestors(i)
+                    .find(|&a| pressable(&self.elements[a]) && !holds_rows(&self.elements[a]))
+                    .unwrap_or(i)
+            };
+            role.is_none_or(|r| self.elements[target].role == r)
+                .then_some(target)
+        })
     }
 }
 

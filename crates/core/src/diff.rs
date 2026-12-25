@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::element::{Element, ElementState, Ref, Role};
 use crate::render::{
-    Plan, Rendered, list_size, quote, shown_hint, shown_value, state_words, unlabeled_hint,
+    Names, Plan, Rendered, list_size, quote, shown_hint, shown_value, state_words, unlabeled_hint,
 };
 
 /// Above this share of changed refs the agent is on a new screen and gets a full snapshot.
@@ -426,6 +426,7 @@ impl DiffOrFull {
             }
         }
         let plan = next.inline_plan(&added);
+        let names = Names::of(next);
         let mut bare = 0;
         for c in changes {
             match c {
@@ -463,11 +464,11 @@ impl DiffOrFull {
                 }
                 Change::Added(r) => {
                     if let Some(i) = next.index_of(*r) {
-                        if next.is_unlabeled(i) && next.shown_id(&next.elements[i]).is_none() {
+                        if next.is_unlabeled(i) && names.shown_id(&next.elements[i]).is_none() {
                             bare += 1;
                         }
                         match &plan[i] {
-                            Plan::Own => lines.push(format!("+ {}", next.line(&next.elements[i]))),
+                            Plan::Own => lines.push(format!("+ {}", names.line(&next.elements[i]))),
                             Plan::Line(l) => lines.push(format!("+ {l}")),
                             Plan::Skip => {}
                         }
@@ -504,7 +505,7 @@ impl DiffOrFull {
                     }
                     if fields.get(r#ref).is_some_and(|n| *n > 1) && !is_secure(e) {
                         if told.insert(*r#ref) {
-                            lines.push(format!("~ {}", next.line(e).trim_start()));
+                            lines.push(format!("~ {}", names.line(e).trim_start()));
                         }
                         removing = false;
                         continue;

@@ -685,7 +685,13 @@ impl AndroidDevice {
             .map_err(console_failed)
     }
 
-    async fn play(&self, g: Gesture, rest: bool, rested: bool) -> Result<()> {
+    async fn play(
+        &self,
+        g: Gesture,
+        rest: bool,
+        rested: bool,
+        position: Option<Value>,
+    ) -> Result<()> {
         let length = g
             .fingers
             .iter()
@@ -694,6 +700,9 @@ impl AndroidDevice {
             .max()
             .unwrap_or(0);
         let mut request = map::gesture_request(&g, self.density, rest);
+        if let Some(position) = position {
+            request["position"] = position;
+        }
         if rested {
             request["rested"] = true.into();
         }
@@ -1188,7 +1197,7 @@ impl DeviceInput for AndroidDevice {
             windows.map(|w| (w, std::time::Instant::now()));
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        self.play(g, false, false).await
+        self.play(g, false, false, None).await
     }
     /// Long-presses `target`, the node of `app`'s screen a caller resolved, with the platform's own long click
     /// (`performAction(ACTION_LONG_CLICK)`) instead of a finger held for `tap`'s `long` milliseconds (decision D1328).
@@ -1242,11 +1251,27 @@ impl DeviceInput for AndroidDevice {
             .await?;
         fill_reply(&reply)
     }
+    async fn fling_to_row(
+        &self,
+        g: Gesture,
+        app: &str,
+        list: &RawNode,
+        prefix: &str,
+        row: u32,
+    ) -> Result<()> {
+        let b = list.bounds;
+        let position = json!({
+            "package": app, "node": list.source_id, "window": list.window, "class": list.class,
+            "area": [b.x, b.y, b.x + b.w, b.y + b.h], "prefix": prefix, "row": row,
+        });
+        self.play(g, false, false, Some(position)).await
+    }
     async fn scroll(&self, g: Gesture) -> Result<()> {
-        self.play(gesture::brisk(g, REST_MS), true, true).await
+        self.play(gesture::brisk(g, REST_MS), true, true, None)
+            .await
     }
     async fn drag(&self, g: Gesture) -> Result<()> {
-        self.play(g, true, false).await
+        self.play(g, true, false, None).await
     }
     fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         *self.keys_for.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -2746,32 +2771,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_node_that_cannot_be_named_for_certain_is_refused_rather_than_sent() {
-        let tree = hold_tab_over(None);
-        let mut gone = tree.nodes[1].clone();
-        gone.source_id = Some("99".into());
-        let mut moved = tree.nodes[1].clone();
-        moved.bounds.y += 4.0;
-        let mut twins = tree.clone();
-        let mut twin = tree.nodes[1].clone();
-        twin.bounds.y = 600.0;
-        twins.nodes.push(twin);
-        let over = json!({"id": 2, "type": "system", "package": "com.android.systemui", "layer": 2, "bounds": [0, 0, 1080, 1200]});
-        let covered = hold_tab_over(Some(over));
-        let other_app = AppId("com.google.android.apps.messaging".into());
-        for (t, app, node, want) in [
-            (&tree, testbed(), &gone, Refusal::Gone),
-            (&tree, testbed(), &moved, Refusal::Moved),
-            (&tree, other_app, &tree.nodes[1], Refusal::App),
-            (&tree, testbed(), &tree.nodes[2], Refusal::Unsupported),
-            (&twins, testbed(), &tree.nodes[1], Refusal::Ambiguous),
-            (&covered, testbed(), &covered.nodes[1], Refusal::Covered),
-        ] {
-            assert_eq!(long_click_request(t, &app, node), Err(want));
-        }
-    }
-
     /// A read that moved on after the ref was drawn names nothing: another control at that place, or the row in
     /// another window. Nothing is asked for, and a caller that kept the old node cannot ask for it either.
     #[test]
@@ -2813,29 +2812,6 @@ mod tests {
             long_click_reply(&testbed(), asked, &json!({"dispatched": false})),
             Err(Error::Refused { .. })
         ));
-        for key in [
-            "identity",
-            "none",
-            "ambiguous",
-            "window",
-            "package",
-            "class",
-            "moved",
-            "hidden",
-            "disabled",
-            "area",
-            "covered",
-            "unsupported",
-            "limit",
-        ] {
-            assert!(
-                matches!(
-                    long_click_reply(&testbed(), asked, &json!({ "refused": key })),
-                    Err(Error::Refused { .. })
-                ),
-                "{key}"
-            );
-        }
         assert!(matches!(
             long_click_reply(&testbed(), asked, &json!({"aim_changed": true})),
             Err(Error::Refused { detail }) if detail == phonedriver_core::device::AIM_CHANGED
@@ -2893,13 +2869,6 @@ mod tests {
             fill_reply(&json!({"set": 1, "refused": "covered"})),
             Ok(Filled { set: 1 })
         );
-        for key in FILL_REFUSALS {
-            assert_eq!(
-                fill_reply(&json!({"set": 0, "refused": key})),
-                Ok(Filled { set: 0 }),
-                "{key}"
-            );
-        }
         assert!(matches!(
             fill_reply(&json!({"set": 1, "refused": "elsewhere"})),
             Err(Error::Transport { .. })

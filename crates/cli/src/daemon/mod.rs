@@ -129,7 +129,7 @@ const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const PRUNE_EVERY: Duration = Duration::from_secs(6 * 3600);
 
-fn prune(home: &std::path::Path) {
+fn prune(home: PathBuf) {
     trace::clean_older_than(&home.join("tmp"), TMP_MAX_AGE);
     trace::clean_older_than(&home.join("traces"), TRACE_MAX_AGE);
 }
@@ -488,6 +488,7 @@ pub struct Daemon {
     greeted: AtomicUsize,
     farm: farm::Farm,
     last_activity: Mutex<Instant>,
+    sweep: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     prune_every_ms: AtomicU64,
     stop: Notify,
     human: String,
@@ -529,7 +530,14 @@ impl Daemon {
         policy: policy::Policy,
         app_scope: Option<AppScope>,
     ) -> Arc<Daemon> {
-        prune(&config.home);
+        let home = config.home.clone();
+        let startup_sweep = match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => Some(runtime.spawn_blocking(move || prune(home))),
+            Err(_) => {
+                prune(home);
+                None
+            }
+        };
         let source = Arc::new(policy::Gated::new(source, policy));
         let secrets = Arc::<secrets::Secrets>::default();
         let notices = notify::Desk::new(source.clone(), secrets.clone(), config.home.clone());
@@ -566,6 +574,7 @@ impl Daemon {
             greeted: AtomicUsize::new(0),
             farm: farm::Farm::default(),
             last_activity: Mutex::new(Instant::now()),
+            sweep: tokio::sync::Mutex::new(startup_sweep),
             prune_every_ms: AtomicU64::new(PRUNE_EVERY.as_millis() as u64),
             stop: Notify::new(),
             human,
@@ -588,6 +597,16 @@ impl Daemon {
     pub fn prune_every(&self, every: Duration) {
         self.prune_every_ms
             .store(every.as_millis() as u64, Ordering::SeqCst);
+    }
+
+    async fn finish_sweep(&self) {
+        let mut sweep = self.sweep.lock().await;
+        if let Some(task) = sweep.as_mut() {
+            if let Err(e) = task.await {
+                eprintln!("cannot finish cleaning temporary files and traces: {e}");
+            }
+            *sweep = None;
+        }
     }
 
     pub fn shutdown(&self) {
@@ -937,6 +956,7 @@ impl Daemon {
             "shutdown" => {
                 let mut reply = self.end_profiles().await;
                 reply["pid"] = json!(std::process::id());
+                self.finish_sweep().await;
                 self.shutdown();
                 Ok(reply)
             }
@@ -1804,10 +1824,11 @@ impl Daemon {
 
     async fn accept(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
         use interprocess::local_socket::traits::tokio::Listener as _;
+        let idle_deadline =
+            || *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) + IDLE_EXIT;
         let mut pruned = Instant::now();
+        let mut recheck = pruned;
         loop {
-            let deadline =
-                *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) + IDLE_EXIT;
             tokio::select! {
                 conn = listener.accept() => {
                     let Ok(stream) = conn else { continue };
@@ -1816,26 +1837,29 @@ impl Daemon {
                     me.connections.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(async move {
                         me.clone().connection(stream).await;
-                        me.connections.fetch_sub(1, Ordering::SeqCst);
                         me.touch();
+                        me.connections.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
                 () = self.stop.notified() => break,
                 () = tokio::time::sleep_until(
                     pruned + Duration::from_millis(self.prune_every_ms.load(Ordering::SeqCst))
                 ) => {
-                    prune(&self.home);
+                    self.finish_sweep().await;
+                    let home = self.home.clone();
+                    *self.sweep.lock().await = Some(tokio::task::spawn_blocking(move || prune(home)));
                     pruned = Instant::now();
                 }
-                () = tokio::time::sleep_until(deadline) => {
+                () = tokio::time::sleep_until(idle_deadline().max(recheck)) => {
                     let idle = self.connections.load(Ordering::SeqCst) == 0
                         && !self.farm.is_up()
-                        && Instant::now() >= deadline;
+                        && Instant::now() >= idle_deadline();
                     if idle { break }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    recheck = Instant::now() + Duration::from_secs(1);
                 }
             }
         }
+        self.finish_sweep().await;
         self.end_profiles().await;
         let until = Instant::now() + SHUTDOWN_GRACE;
         while self.connections.load(Ordering::SeqCst) > 0 && Instant::now() < until {

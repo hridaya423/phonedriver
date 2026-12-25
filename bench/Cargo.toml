@@ -8,6 +8,8 @@ publish = false
 [[bin]]
 name = "phonedriver-bench"
 path = "src/main.rs"
+# No unit tests here, so no second link for an empty harness. Remove this line before adding one, or it never runs.
+test = false
 
 [dependencies]
 phonedriver = { version = "0.2.1", path = "../crates/cli" }

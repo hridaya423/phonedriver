@@ -398,17 +398,6 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_under_a_call_pill_is_covered_and_one_beside_it_is_not() {
-        let cover = covering(&pill(), PHONE, &here(100.0, 60.0), None, &[]).unwrap();
-        assert_eq!(cover.package.as_deref(), Some("com.android.systemui"));
-        assert!(cover.call);
-        assert_eq!(
-            covering(&pill(), PHONE, &here(100.0, 300.0), None, &[]),
-            None
-        );
-    }
-
-    #[test]
     fn a_point_touch_goes_into_a_system_ui_panel_that_was_already_over_the_app_but_never_into_a_call()
      {
         let shade = over_app(

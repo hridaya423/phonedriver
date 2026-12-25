@@ -1385,6 +1385,29 @@ impl Actor {
         Ok((result, Some(tapped), Some(e.r#ref), Some(now)))
     }
 
+    fn seekbar_range(&self, s: &Session, now: &Rendered, r: Ref) -> Option<(f32, f32)> {
+        let e = &now.elements[now.index_of(r)?];
+        let tree = self.read_tree()?;
+        let node = s.refs.checked_node(now, &tree, r).ok()?;
+        let range = node.range?;
+        (node.class == "android.widget.SeekBar"
+            && node.role == Role::Slider
+            // Pruning recomputes width and height from the edges. At 2.625 px/pt even an unclipped 47 px
+            // SeekBar changes height by a few ulps. Compare the full frame with the same arithmetic.
+            && node.bounds.clip(node.bounds) == Some(e.bounds)
+            && node.own_width.is_none()
+            && e.bounds.w >= 2.0 * e.bounds.h
+            && e.bounds.h > 0.0
+            && range.kind == phonedriver_core::raw::RangeKind::Int
+            && [range.min, range.cur, range.max]
+                .iter()
+                .all(|v| v.fract() == 0.0 && v.abs() < 16_777_216.0)
+            && range.min < range.max
+            && (range.min..=range.max).contains(&range.cur)
+            && reading(e) == Some((range.cur, false)))
+        .then_some((range.min, range.max))
+    }
+
     async fn set_slider(
         &mut self,
         s: &mut Session,
@@ -1414,6 +1437,29 @@ impl Actor {
             Goal::Share(p) if e.value.is_none() => Goal::Number(p),
             goal => goal,
         };
+        let mut native = if percent || matches!(goal, Goal::Share(_)) {
+            None
+        } else {
+            self.seekbar_range(s, seen, e.r#ref)
+        };
+        let outside = |low, high, n| Error::NotSet {
+            detail: format!(
+                "{label} runs from {} to {}, and {} is outside it",
+                amount(low),
+                amount(high),
+                amount(n)
+            ),
+        };
+        if let (Some((low, high)), Goal::Number(n)) = (native, &goal)
+            && !(low..=high).contains(n)
+        {
+            return Err(outside(low, high, *n));
+        }
+        let endpoint = |(low, high)| match goal {
+            Goal::Most => Some(high),
+            Goal::Least => Some(low),
+            _ => None,
+        };
         let met = |got: f32, percent: bool| match goal {
             Goal::Most | Goal::Least => false,
             Goal::Share(p) => percent && (got - p).abs() < 0.5,
@@ -1425,7 +1471,7 @@ impl Actor {
             true => " (not its largest: that is `max`)",
             false => "",
         };
-        if met(shown, percent) {
+        if met(shown, percent) || native.and_then(endpoint) == Some(shown) {
             let more = if shown == 100.0 { more(&e) } else { "" };
             let result = FieldResult {
                 field: label.to_string(),
@@ -1505,7 +1551,9 @@ impl Actor {
         let inset = (track.h / 2.0).min(width / 4.0);
         let track = width - 2.0 * inset;
         let place = |share: f32| left + inset + share.clamp(0.0, 100.0) / 100.0 * track;
-        let mut at = if percent {
+        let mut at = if let Some((low, high)) = native {
+            place(100.0 * (shown - low) / (high - low))
+        } else if percent {
             place(shown)
         } else {
             left + width / 2.0
@@ -1552,16 +1600,24 @@ impl Actor {
             let up = matches!(goal, Goal::Most);
             let edge = if up { left + width - 1.0 } else { left + 1.0 };
             let mut got = (shown, percent);
+            let mut reached = false;
             for _ in 0..3 {
                 let before = got.0;
                 let (moved, read) = slide(self, s, edge, &mut at, &mut end).await?;
                 last = Some(moved);
                 got = read;
-                if got.0 == before {
+                if native.is_some() {
+                    reached = end
+                        .as_ref()
+                        .and_then(|now| self.seekbar_range(s, now, e.r#ref))
+                        .and_then(endpoint)
+                        == Some(got.0);
+                }
+                if reached || got.0 == before {
                     break;
                 }
             }
-            if up && got.0 < shown || !up && got.0 > shown {
+            if (native.is_some() && !reached) || up && got.0 < shown || !up && got.0 > shown {
                 return Err(Error::NotSet {
                     detail: format!("{label} went to {} instead", say(got.0, got.1)),
                 });
@@ -1579,24 +1635,24 @@ impl Actor {
             Goal::Share(p) => (place(p), None),
             Goal::Number(n) if percent => (place(n), None),
             Goal::Number(n) => {
-                let (_, (low, _)) = slide(self, s, left + 1.0, &mut at, &mut end).await?;
-                let (moved, (high, _)) =
-                    slide(self, s, left + width - 1.0, &mut at, &mut end).await?;
-                last = Some(moved);
+                let (low, high) = if let Some(range) = native {
+                    range
+                } else {
+                    let (_, (low, _)) = slide(self, s, left + 1.0, &mut at, &mut end).await?;
+                    let (moved, (high, _)) =
+                        slide(self, s, left + width - 1.0, &mut at, &mut end).await?;
+                    last = Some(moved);
+                    (low, high)
+                };
                 if high <= low || n < low - 0.5 || n > high + 0.5 {
-                    return Err(Error::NotSet {
-                        detail: format!(
-                            "{label} runs from {} to {}, and {} is outside it",
-                            amount(low),
-                            amount(high),
-                            amount(n)
-                        ),
-                    });
+                    return Err(outside(low, high, n));
                 }
-                (
-                    left + inset + (n - low) / (high - low) * track,
-                    Some((low, high)),
-                )
+                let target = match native {
+                    Some(_) if n == low => left + 1.0,
+                    Some(_) if n == high => left + width - 1.0,
+                    _ => left + inset + (n - low) / (high - low) * track,
+                };
+                (target, Some((low, high)))
             }
         };
         let mut to = target;
@@ -1612,18 +1668,23 @@ impl Actor {
         let (mut zone, mut seen) = (0.0, None::<(f32, f32)>);
         let toward =
             |at: f32, off: f32, gain: f32, zone: f32| at + off.signum() * (zone + off.abs() / gain);
+        let exact = native.is_some() && want.fract() == 0.0;
         let close = |got: (f32, bool)| match goal {
+            Goal::Number(n) if exact => got == (n, false),
             Goal::Share(p) => got.1 && (got.0 - p).abs() <= 1.0,
             Goal::Number(n) => (got.0 - n).abs() <= 1.0,
             Goal::Most | Goal::Least => false,
         };
         for tries in 0..8 {
-            let mut to_now =
-                (at + (to - at).clamp(-SLIDE_MAX, SLIDE_MAX)).clamp(left + 1.0, left + width - 1.0);
+            let mut to_now = if native.is_some() && tries == 0 {
+                to
+            } else {
+                (at + (to - at).clamp(-SLIDE_MAX, SLIDE_MAX)).clamp(left + 1.0, left + width - 1.0)
+            };
             // The iOS 26 slider ignores a drag shorter than about 12 pt (73% stayed 73% under a 10 pt drag and went
             // to 68% under 20 pt, iPhone 17 Simulator), so a short correction backs the thumb off first.
             let short = to_now - at;
-            if short != 0.0 && short.abs() < DEAD_ZONE {
+            if native.is_none() && short != 0.0 && short.abs() < DEAD_ZONE {
                 let back =
                     (at - 2.0 * DEAD_ZONE * short.signum()).clamp(left + 1.0, left + width - 1.0);
                 let (_, read) = slide(self, s, back, &mut at, &mut end).await?;
@@ -1634,6 +1695,14 @@ impl Actor {
             let (moved, read) = slide(self, s, to_now, &mut at, &mut end).await?;
             last = Some(moved);
             got = read;
+            if native.is_some()
+                && end
+                    .as_ref()
+                    .and_then(|now| self.seekbar_range(s, now, e.r#ref))
+                    != native
+            {
+                native = None;
+            }
             if matches!(goal, Goal::Share(_)) && !got.1 {
                 break;
             }
@@ -1684,7 +1753,14 @@ impl Actor {
             }
             to = toward(at, want - got.0, gain, zone);
         }
-        if !met(got.0, got.1) && !close(got) && !(matches!(goal, Goal::Share(_)) && !got.1) {
+        if exact
+            && (!close(got)
+                || end
+                    .as_ref()
+                    .and_then(|now| self.seekbar_range(s, now, e.r#ref))
+                    .is_none())
+            || !met(got.0, got.1) && !close(got) && !(matches!(goal, Goal::Share(_)) && !got.1)
+        {
             return Err(Error::NotSet {
                 detail: format!(
                     "{label} shows {} after it was moved to {}",
@@ -1843,7 +1919,11 @@ impl Actor {
         seen: &Rendered,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
-        let held = read_back_on(s, f, &e, seen)?;
+        let spinner = super::press::spinner_row(seen, &e);
+        let held = match spinner {
+            Some(row) => row.label.clone(),
+            None => read_back_on(s, f, &e, seen)?,
+        };
         let same = |shown: &str| {
             check::Reading {
                 name: String::new(),
@@ -2013,6 +2093,14 @@ impl Actor {
             if let (Some(twin), None) = (twins.next(), twins.next()) {
                 e = twin.clone();
                 held = read_back_on(s, f, &e, &now)?;
+            }
+        }
+        if spinner.is_some() {
+            held = super::press::spinner_row(&now, &e).and_then(|row| row.label.clone());
+            if seen.header.app != now.header.app || !held.as_deref().is_some_and(same) {
+                return Err(Error::NotSet {
+                    detail: format!("could not confirm {} on {label}", quote(&f.value)),
+                });
             }
         }
         let left_open = now.index_of(e.r#ref).is_none() && now.index_of(option.r#ref).is_some();

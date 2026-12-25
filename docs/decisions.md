@@ -6134,7 +6134,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 ## D454. Databases are read with the device's `sqlite3`, and without one a database is a file size (2026-12-02)
 
-**Choice.** Where the device has `sqlite3` the tables, counts and small tables are read with it, one call a database, table names that are not plain letters, digits or underscores refused rather than quoted. Without it the database's size and time show in the `file` lines and the reply says `no sqlite3 on this device, so its tables are not read`. Android's `room_master_table` and `android_metadata` are left out.
+**Choice.** Where the device has `sqlite3` the tables, counts and small tables are read with it, one call per database unless the Android shell request exceeds 65,535 bytes. Android splits larger requests between tables because adb uses four hex digits for the byte length. Only letters, digits and underscores pass the name filter. SQLite brackets let a table name match a keyword. Without it the database's size and time show in the `file` lines and the reply says `no sqlite3 on this device, so its tables are not read`. Android's `room_master_table` and `android_metadata` are left out.
 
 ## D455. A value that names or looks like a secret is shown as `•••(n)` (2026-12-02)
 
@@ -13753,3 +13753,65 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1430. CI builds the workspace without debug info on Windows (2026-12-24, amends D138)
+
+**What.** The Windows `Test` and `Doc tests` steps set `CARGO_PROFILE_DEV_DEBUG=0`. macOS and Linux keep `line-tables-only`. Panic messages keep their file and line; a `RUST_BACKTRACE` from a Windows CI run no longer has them.
+
+**Measured** (2026-12-24, `windows-latest`, warm dependency cache): building the tests took 570 s and 537 s with line tables, 284 s and 335 s without. `rust-lld` alone made no difference; macOS gained nothing from either.
+
+## D1438. CI tests an unoptimized workspace on macOS and Windows (2026-12-24, amends D1114)
+
+**What.** The macOS and Windows `Test` and `Doc tests` steps build phonedriver's four own crates at `opt-level = 0` (`.github/unoptimized.toml`) with `RUST_MIN_STACK` at 32 MiB. Dependencies keep their levels, so the dependency cache is the same. Linux keeps level 1 and the default stacks, and so does every build outside CI.
+
+**Measured** (2026-12-24, Linux, 4 cores, dependencies built, only the workspace's crates rebuilt, two builds each): 147 s and 146 s at level 1, 55 s and 54 s at level 0. 481 of 481 tests pass both ways.
+
+**What it costs.** Level 1 is what keeps stack frames small (D1114). A frame that outgrows its stack only on macOS or Windows is no longer caught by CI; one that does so everywhere still fails on Linux.
+## D1431. A release builds its archives while CI runs (2026-12-24)
+
+**What.** The agent jar is its own reusable workflow. `release.yml` calls it first, then `ci` (told the jar exists) and the dist builds side by side. `host`, the only job that publishes, still needs `ci`, so a red `ci` publishes nothing. The shipped jar is still the one the tests ran with.
+
+**Why.** v0.2.1 took 40 min: `ci` 21 min, then the builds 17 min.
+
+## D1433. The size budget is checked when its inputs change, daily, and on the shipped binary (2026-12-24, amends D1210)
+
+**What.** The `size` job left `ci` for its own workflow: pushes and pull requests that touch a manifest, `Cargo.lock`, the agent or the iOS runner, and once a day on `main`. A release checks the Apple Silicon binary it is about to ship, before `host`.
+
+**Why.** It was 560 s of fat-LTO build on every code push, as long as the slowest test job. The binary was 33.6 MB of 36 MB at v0.2.1.
+
+**Lost.** A commit that only changes code and crosses the budget is reported up to a day later instead of on its own run. A release cannot ship over budget.
+## D1432. The Intel Mac release archive is cross-compiled on Apple Silicon (2026-12-24)
+
+**What.** `release.yml` runs the `macos-15-intel` entry of dist's matrix on `macos-15`; dist adds the Rust target and passes `--target`.
+
+**Measured** (2026-12-24): the build step took 980 s on `macos-15-intel` (v0.2.1) and `dist build` took 10 min 10 s of compile on `macos-15`; the binary is x86_64 and answered `--version` under Rosetta. Neither runner has `nasm`, so openh264 is built without assembly on both, as before.
+
+**Limit.** The archive is no longer run on Intel hardware while it is built (it never was tested there). `install-check` runs the published one on `macos-15-intel`.
+
+**Reopen if** a released Intel binary fails where the Apple Silicon one works.
+## D1439. A pull request dry-runs a release only when it changes what a release reads (2026-12-25)
+
+**What.** `release.yml` runs on a pull request only when the workflow, its build setup, dist's config, a `Cargo.toml`, `Cargo.lock`, the changelog or `ios-runner/` changes, and a new push to the pull request cancels the older run. A tag runs it as before and is never cancelled.
+
+**Why.** On a pull request it plans the release and builds the iOS runner on a macOS machine, about 30 seconds that a change to any other file cannot alter. The plan allows five macOS jobs at a time, and on 2026-12-24 and 25 jobs waited up to 90 minutes for one; three of the queued runs belonged to commits already replaced.
+## D1470. The agent waits 50 ms on a quiet encoder, not 10 ms (2026-12-24)
+
+**Problem.** The frame writer asked the encoder for output every 10 ms for as long as a daemon was attached. Each ask is a round trip to the codec's threads, and on a still screen, where nothing comes out, the agent used 2.0% of a core.
+
+**Choice.** Once nothing has been written for 1 s and no barrier is held, the wait is 50 ms. An output still ends the wait at once, so no frame is later for it. A keyframe request, a size change or a newer connection is seen up to 40 ms later than before.
+
+**Evidence.** Android 14 in a Linux container, software encoder, testbed on a still tab, release build, old and new in turn, 4 runs of 90 s each: the agent 1.6, 1.7, 2.3, 2.3% of a core before and 1.1, 1.1, 1.2, 1.1% after. `record start`, median of 8, 138 to 178 ms before and 146 to 185 ms after; `screenshot` 10 to 15 ms and 10 to 12 ms.
+
+**Rejected.** 100 ms: `record start` answered about 90 ms later (283, 136, 141 ms before; 249, 213, 239 ms after).
+## D1423. A search can match its own input (2026-12-24)
+
+After `Search = Tokyo`, the next `Tokyo` in a `do` matched the focused textbox exactly. The buttons included both “Tokyo, Japan” and “Tama, Tokyo, Japan”. Tapping the field left the picker open, so the next step looked elsewhere for Add city.
+
+When a plain tap repeats the value just set in a single public Search field and the focused input still holds it, keep the normal tap resolver’s ambiguity if every match is an enabled, tappable button and at least two labels differ after normalization. Include the input ref so the caller can choose it too. Explicit targets and standalone taps keep their usual meaning.
+
+A separate scan of button labels stopped a valid field tap for “Oslo” when “Search for Oslo in all locations” was visible. The resolver treats that label as too long. Reusing its choices preserves unique matches and leaves missing targets to the existing recovery path.
+## D1424. A distant numbered search can spend one fling on a collection scroll (10WH)
+
+On Android 14 the 1,000-row testbed advertised `ACTION_SCROLL_TO_POSITION` in ten reads. Reaching and tapping Row 999 took 36.32 and 38.34 seconds on b099af112. The first eligible fling carries the list identity and row in the same guarded request. Explicit limits keep the original gestures.
+
+The agent checks the live node as in D1328. A changed identity or covered window stops the request. Without the action or a matching sequence of at least three single-column items, the agent plays the original fling. Once it asks Android, even a false answer consumes the input. Only the settled screen can establish that the label was reached.

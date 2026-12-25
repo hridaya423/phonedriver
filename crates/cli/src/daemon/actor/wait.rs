@@ -15,6 +15,38 @@ use phonedriver_core::taken::{self, Took};
 /// for this long. A screen that keeps a spinner, a video or a countdown never goes quiet; `until` is for those.
 const HANDOFF_QUIET: Duration = Duration::from_secs(3);
 
+fn check_search_tap(
+    s: &Session,
+    previous: &serde_json::Value,
+    action: &Action,
+) -> Result<(), Error> {
+    if let Action::Tap {
+        target: target @ Target::Text { text, role: None },
+        count: None,
+        long: None,
+        select: None,
+    } = action
+        && let Ok(Step::Act(Action::Set { fields, .. })) = Step::parse(previous)
+        && let [field] = fields.as_slice()
+        && !field.secret
+        && !field.rows
+        && field.value == *text
+        && matches!(&field.field, Target::Text { text, .. } if text.eq_ignore_ascii_case("search"))
+        && let Some(now) = &s.last
+        && let Some(input) = now.elements.iter().find(|e| {
+            e.role.is_text_entry()
+                && e.state.contains(ElementState::FOCUSED)
+                && e.value.as_ref() == Some(text)
+        })
+        && let Err(Error::Ambiguous { query, mut matches }) = s.resolve_tap(target, now)
+        && crate::daemon::session::distinct_search_buttons(now, text)
+    {
+        matches.insert(0, now.line(input));
+        return Err(Error::Ambiguous { query, matches });
+    }
+    Ok(())
+}
+
 impl Call {
     /// Takes the time already spent off a wait that is run again after a lost connection, so that it ends when it
     /// was asked to, and leaves it a second to look over the new one. Gives what was taken off.
@@ -397,6 +429,9 @@ impl Actor {
                 (Err(stopped), _) => Err(stopped),
                 // An error on the way to a step is that step's, so the reply still says what the ones before it did.
                 (Ok(()), Step::Act(action)) => Box::pin(async {
+                    if p.reach && i > 0 && sets(i - 1) {
+                        check_search_tap(s, &p.steps[i - 1], &action)?;
+                    }
                     let next = p
                         .steps
                         .get(i + 1)

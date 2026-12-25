@@ -350,27 +350,98 @@ pub(super) fn told(e: &Element) -> String {
 /// How far the rows of a list went between two reads of it: the way that brings most of them onto a row of the same
 /// words and, where rows alike leave a choice, the one nearest to how far they were meant to go.
 fn moved(before: &[(Ref, String, Rect)], after: &[(Ref, String, Rect)], meant: f32) -> Option<f32> {
-    let ways = before.iter().flat_map(|(_, name, at)| {
-        after
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+
+    let by = after.last()?.2.y - before.last()?.2.y;
+    if by.is_finite()
+        && before.len() == after.len()
+        && before
             .iter()
-            .filter(move |(_, n, _)| n == name)
-            .map(move |(_, _, to)| to.y - at.y)
-    });
-    let agree = |by: f32| {
-        before
+            .zip(after)
+            .all(|((_, name, at), (_, n, to))| name == n && to.y - at.y == by)
+        && before
+            .windows(2)
+            .zip(after.windows(2))
+            .all(|(a, b)| (b[1].2.y - a[0].2.y) - by >= 2.0 && by - (b[0].2.y - a[1].2.y) >= 2.0)
+    {
+        return Some(by);
+    }
+
+    let mut targets = HashMap::new();
+    for (index, (_, name, to)) in after.iter().enumerate() {
+        targets
+            .entry(name)
+            .or_insert_with(Vec::new)
+            .push((to.y, index));
+    }
+    for rows in targets.values_mut() {
+        rows.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    let runs: Vec<_> = before
+        .iter()
+        .filter_map(|(_, name, at)| Some((at.y, targets.get(name)?)))
+        .collect();
+
+    let runs = runs.as_slice();
+    let next = |row: usize, start: usize| {
+        let (y, targets) = runs[row];
+        targets
             .iter()
-            .filter(|(_, name, at)| {
-                after
-                    .iter()
-                    .any(|(_, n, to)| n == name && (to.y - at.y - by).abs() < 2.0)
+            .enumerate()
+            .skip(start)
+            .find_map(|(i, &(to, _))| {
+                let by = to - y;
+                let bits = by.to_bits();
+                let key = if by.is_sign_negative() {
+                    !bits
+                } else {
+                    bits ^ (1 << 31)
+                };
+                by.is_finite().then_some(Reverse((key, row, i)))
             })
-            .count()
     };
-    ways.max_by(|a, b| {
-        agree(*a)
-            .cmp(&agree(*b))
-            .then((b - meant).abs().total_cmp(&(a - meant).abs()))
-    })
+    let mut heap: BinaryHeap<_> = (0..runs.len()).filter_map(|row| next(row, 0)).collect();
+    let nearest = |a: f32, b: f32| (b - meant).abs().total_cmp(&(a - meant).abs());
+    if heap.is_empty() {
+        return runs
+            .iter()
+            .enumerate()
+            .flat_map(|(row, (y, targets))| {
+                targets.iter().map(move |&(to, index)| (to - y, row, index))
+            })
+            .max_by(|a, b| nearest(a.0, b.0).then((a.1, a.2).cmp(&(b.1, b.2))))
+            .map(|(by, _, _)| by);
+    }
+    let offsets = std::iter::from_fn(move || {
+        let Reverse((_, row, i)) = heap.pop()?;
+        heap.extend(next(row, i + 1));
+        let (y, targets) = runs[row];
+        Some((targets[i].0 - y, row, targets[i].1))
+    });
+
+    let mut left = offsets.clone().peekable();
+    let mut right = offsets.clone().peekable();
+    let mut hits = vec![0usize; runs.len()];
+    let mut agree = 0usize;
+    offsets
+        .map(|(by, row, index)| {
+            while let Some((_, r, _)) = right.next_if(|w| w.0 - by < 2.0) {
+                agree += usize::from(hits[r] == 0);
+                hits[r] += 1;
+            }
+            while let Some((_, r, _)) = left.next_if(|w| by - w.0 >= 2.0) {
+                hits[r] -= 1;
+                agree -= usize::from(hits[r] == 0);
+            }
+            (agree, by, (row, index))
+        })
+        .max_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| nearest(a.1, b.1))
+                .then(a.2.cmp(&b.2))
+        })
+        .map(|(_, by, _)| by)
 }
 
 /// How far a page went between two reads of it, told by the edges of the rows that each read has once: a row whole in
@@ -5224,7 +5295,15 @@ impl Actor {
                 .chain([&ends])
                 .flat_map(|p| p.elements.iter().map(|e| (e.role, told(e), e.bounds.h)))
                 .collect();
+            let mut tallest = HashMap::new();
+            for (role, _, h) in &full {
+                let max = tallest.entry(*role).or_insert(*h);
+                *max = max.max(*h);
+            }
             let piece = |e: &Element| {
+                if tallest[&e.role] <= e.bounds.h + NUDGE {
+                    return false;
+                }
                 let said = told(e);
                 full.iter().any(|(role, all, tall)| {
                     *role == e.role
@@ -5233,6 +5312,10 @@ impl Actor {
                         && all.contains(&said)
                 })
             };
+            let mut by_row: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, (_, row, ..)) in had.iter().enumerate() {
+                by_row.entry(row.clone()).or_default().push(i);
+            }
             for (page, top) in pages.iter().zip(tops) {
                 let mut here: HashMap<String, usize> = HashMap::new();
                 for e in &page.elements {
@@ -5247,17 +5330,18 @@ impl Actor {
                     let near = |a: f32, b: f32| (a - b).abs() < NUDGE;
                     let nth = here.entry(row.clone()).or_default();
                     *nth += 1;
-                    let had_all = had.iter().filter(|(_, r, ..)| *r == row).count() >= *nth;
-                    let again = had.iter().any(|(was, r, b, t)| {
-                        *r == row
-                            && (*was == e.r#ref
-                                || floats.contains(r)
-                                || !sure && had_all
-                                || sure
-                                    && (near(at.y + top, b.y + t)
-                                        || near(at.y + at.h + top, b.y + b.h + t)))
+                    let matches = by_row.entry(row.clone()).or_default();
+                    let again = matches.iter().any(|&i| {
+                        let (was, _, b, t) = &had[i];
+                        *was == e.r#ref
+                            || floats.contains(&row)
+                            || !sure && matches.len() >= *nth
+                            || sure
+                                && (near(at.y + top, b.y + t)
+                                    || near(at.y + at.h + top, b.y + b.h + t))
                     });
                     if !again {
+                        matches.push(had.len());
                         below.push((e.r#ref, row.clone()));
                         had.push((e.r#ref, row, at, top));
                     }
@@ -5547,5 +5631,48 @@ impl Actor {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn coordinate() -> impl Strategy<Value = f32> {
+        prop_oneof![
+            5 => (-16..17i8).prop_map(|n| f32::from(n) / 2.),
+            2 => prop::sample::select(vec![-0., 2.0f32.next_down(), 2.0f32.next_up(), f32::MAX, f32::MIN]),
+            1 => any::<u32>().prop_map(f32::from_bits),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn movement_matches_one_vote_per_row_and_last_tie(
+            before in prop::collection::vec((0..3u8, coordinate()), 0..10),
+            after in prop::collection::vec((0..3u8, coordinate()), 0..10),
+            meant in coordinate(),
+            shift in prop::option::of(coordinate()),
+        ) {
+            let rows = |list: Vec<(u8, f32)>| list.into_iter().map(|(label, y)| {
+                (Ref(0), label.to_string(), Rect { x: 0., y, w: 1., h: 1. })
+            }).collect::<Vec<_>>();
+            let after = match shift {
+                Some(by) => before.iter().map(|&(n, y)| (n, y + by)).collect(),
+                None => after,
+            };
+            let (before, after) = (rows(before), rows(after));
+            let offsets = |name: &String, y: f32| after.iter()
+                .filter(|(_, n, _)| n == name)
+                .map(|(_, _, to)| to.y - y)
+                .collect::<Vec<_>>();
+            let votes: Vec<_> = before.iter().map(|(_, n, at)| offsets(n, at.y)).collect();
+            let expected = votes.iter().flatten().copied().max_by_key(|by| {
+                let count = votes.iter().filter(|row| row.iter().any(|d| (d - by).abs() < 2.)).count();
+                (count, std::cmp::Reverse((by - meant).abs().to_bits()))
+            });
+            prop_assert_eq!(moved(&before, &after, meant).map(f32::to_bits), expected.map(f32::to_bits));
+        }
     }
 }

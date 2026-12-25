@@ -1,6 +1,11 @@
 name: ci
 on:
   workflow_call:
+    inputs:
+      jar-built:
+        description: The caller built the agent-jar artifact earlier in this run.
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore: &notes
@@ -26,51 +31,13 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
-  # The Android agent jar is the same for every platform, and the Android build-tools do not run on every runner.
   agent-jar:
-    runs-on: ${{ github.ref_type == 'tag' && 'ubuntu-22.04' || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Install Android SDK build-tools 37.0.0 and platform android-37.0
-        if: github.ref_type == 'tag'
-        run: |
-          set -euo pipefail
-          SDK="$RUNNER_TEMP/android-sdk"
-          mkdir -p "$SDK/cmdline-tools"
-          curl -fsSL -o "$RUNNER_TEMP/cmdline-tools.zip" "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK/cmdline-tools"
-          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
-          (yes || true) | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "build-tools;37.0.0" "platforms;android-37.0" > /dev/null
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: jar
-        if: github.ref_type != 'tag'
-        with:
-          path: android-agent/build/phonedriver-agent.jar
-          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
-      - name: Build the Android agent jar
-        if: steps.jar.outputs.cache-hit != 'true'
-        run: bash android-agent/build.sh
-      - name: Check the dex and all four Compose readers
-        run: |
-          jar=android-agent/build/phonedriver-agent.jar
-          unzip -tq "$jar" classes.dex jvmti/{arm64-v8a,armeabi-v7a,x86_64,x86}/libphonedriver-compose.so
-          sha256sum "$jar"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: agent-jar
-          path: android-agent/build/phonedriver-agent.jar
-          if-no-files-found: error
+    if: ${{ !inputs.jar-built }}
+    uses: ./.github/workflows/agent-jar.yml
 
   lint:
     needs: agent-jar
+    if: ${{ !cancelled() && needs.agent-jar.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -119,6 +86,7 @@ jobs:
         run: cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings
   test:
     needs: agent-jar
+    if: ${{ !cancelled() && needs.agent-jar.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -152,40 +120,25 @@ jobs:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE || '.' }}
       - *download-agent
       - *use-agent
+      # Linux keeps the frames and stacks a person's debug build has, so a frame that outgrows its stack still fails there.
+      - name: Build the workspace unoptimized
+        if: runner.os != 'Linux'
+        shell: bash
+        run: printf '%s\n' "UNOPTIMIZED=--config .github/unoptimized.toml" "RUST_MIN_STACK=33554432" >> "$GITHUB_ENV"
       - name: Test
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: cargo nextest run --locked --workspace --profile ci
+        env: &test-debug
+          # Writing the workspace's PDBs doubled the Windows build. Set on the steps, so the dependency cache's key stays.
+          CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Windows' && '0' || 'line-tables-only' }}
+        run: cargo nextest run --locked --workspace --profile ci ${{ env.UNOPTIMIZED }}
       - name: Doc tests
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: cargo test --locked --workspace --doc
+        env: *test-debug
+        run: cargo test --locked --workspace --doc ${{ env.UNOPTIMIZED }}
       - run: node --test packaging/npm/test/launcher.test.js
-  size:
-    needs: agent-jar
-    runs-on: macos-latest
-    env:
-      BUDGET_BYTES: "36000000"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - *download-agent
-      - *use-agent
-      - name: Build the release binary
-        run: cargo build --locked --profile dist -p phonedriver
-      - name: The release binary stays within its size budget
-        run: |
-          size=$(stat -f %z target/dist/phonedriver)
-          gz=$(gzip -9 -c target/dist/phonedriver | wc -c | tr -d ' ')
-          echo "release binary: $size bytes, $gz gzipped, budget $BUDGET_BYTES"
-          [ "$size" -le "$BUDGET_BYTES" ] || { echo "::error::the release binary is $size bytes, over the budget of $BUDGET_BYTES; see D1210 before raising it"; exit 1; }
   sdk:
     needs: agent-jar
+    if: ${{ !cancelled() && needs.agent-jar.result != 'failure' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -315,6 +315,7 @@ impl Actor {
             RecordAction::Start => {
                 let named = p.path.is_some();
                 let path = p.path.unwrap_or_else(|| self.tmp_file("mp4"));
+                let _opening = crate::daemon::trace::opening(&path);
                 if let Some(dir) = path.parent() {
                     if named {
                         std::fs::create_dir_all(dir)
@@ -569,7 +570,7 @@ impl Actor {
         let app = match p.app {
             Some(name) => self.find_app(&device.apps().await?, &name)?.id.clone(),
             None => {
-                let now = self.fresh(s).await?;
+                let now = self.fresh_for_logs(s).await?;
                 let front = now.header.app.as_ref().map(|a| a.id.clone());
                 AppId(front.ok_or(Error::Unsupported {
                     op: Op::Logs,
@@ -1397,26 +1398,25 @@ impl Actor {
             });
         }
         let device = self.device()?;
+        let fresh;
         let now = if p.drawn && s.last.is_some() {
-            s.last.clone()
+            s.last.as_ref()
         } else if p.marks || p.within.is_some() || p.unlabeled || p.unexplained || p.drawn {
-            Some(self.fresh(s).await?)
+            fresh = self.fresh(s).await?;
+            Some(&fresh)
         } else {
             None
         };
         // A map or a game in a web page can be a few marks on one color.
         let page = p.drawn
-            && now
-                .as_ref()
-                .and_then(Rendered::unlisted_page)
-                .is_some_and(|e| {
-                    let screen = self.screen_size();
-                    e.bounds.area() > DRAWN * screen.w * screen.h
-                });
-        if p.drawn && !page && now.as_ref().is_some_and(|now| now.elements.len() > LISTED) {
+            && now.and_then(Rendered::unlisted_page).is_some_and(|e| {
+                let screen = self.screen_size();
+                e.bounds.area() > DRAWN * screen.w * screen.h
+            });
+        if p.drawn && !page && now.is_some_and(|now| now.elements.len() > LISTED) {
             return Ok(no_picture());
         }
-        let part = match (&p.within, &now) {
+        let part = match (&p.within, now) {
             (Some(target), Some(now)) => {
                 let found = s.resolve_read(target, now)?;
                 let Some(e) = found.element else {
@@ -1428,7 +1428,7 @@ impl Actor {
             }
             _ => None,
         };
-        let controls: Option<Vec<Element>> = match (p.unlabeled, &now) {
+        let controls: Option<Vec<Element>> = match (p.unlabeled, now) {
             (true, Some(now)) => {
                 let root = part.map(|(r, _)| r);
                 let found = now.unlabeled(root).map_err(|r| Error::Refused {
@@ -1467,7 +1467,7 @@ impl Actor {
             Vec::new()
         };
         if p.unexplained || p.drawn {
-            let mut explained = now.as_ref().map(Rendered::explained).unwrap_or_default();
+            let mut explained = now.map(Rendered::explained).unwrap_or_default();
             let bar = self
                 .shown
                 .lock()
@@ -1605,6 +1605,7 @@ impl Actor {
             false => String::new(),
             true => {
                 let path = self.tmp_file("png");
+                let _opening = crate::daemon::trace::opening(&path);
                 path.parent()
                     .map_or(Ok(()), crate::private::dir)
                     .and_then(|()| crate::private::write(&path, &image.bytes))
@@ -1738,6 +1739,7 @@ impl Actor {
                 false => String::new(),
                 true => {
                     let path = self.tmp_file("png");
+                    let _opening = crate::daemon::trace::opening(&path);
                     path.parent()
                         .map_or(Ok(()), crate::private::dir)
                         .and_then(|()| crate::private::write(&path, &bytes))

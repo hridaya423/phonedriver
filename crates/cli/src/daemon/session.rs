@@ -6,7 +6,7 @@ use phonedriver_core::error::{Category, Direction, Error};
 use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
 use phonedriver_core::render::{Rendered, TextMatch, quote, shown_value};
-use phonedriver_core::similar::{SUGGEST_WITHIN, normalized_distance};
+use phonedriver_core::similar::{SUGGEST_WITHIN, distance_within};
 use phonedriver_core::text::fold;
 
 use super::verify::same_phone_number;
@@ -285,13 +285,16 @@ impl Session {
         self.whole = self.whole && whole;
     }
 
+    pub(super) fn covered_by(&self, now: &Rendered) -> Option<&Rendered> {
+        self.below
+            .as_ref()
+            .filter(|b| b.covering == refs_of(now))
+            .map(|b| &b.screen)
+    }
+
     fn reply_diff(&mut self, now: &Rendered, deep: bool) -> Option<DiffOrFull> {
         let prev = self.last.as_ref()?;
-        let below = self
-            .below
-            .as_ref()
-            .filter(|b| b.covering == refs_of(prev))
-            .map(|b| &b.screen);
+        let below = self.covered_by(prev);
         let had_below = below.is_some();
         // A turn or a fold. A diff names no size, and a screen that turned with its elements alike was told as
         // unchanged (decision D847).
@@ -1063,14 +1066,13 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         .iter()
         .filter_map(|e| {
             parts(e)
-                .map(|p| {
+                .filter_map(|p| {
                     let p = normalize(p);
                     let contained = holds_as_words(&p, &q, Some(SUGGEST_EXTRA_WORDS))
                         || holds_as_words(&q, &p, Some(SUGGEST_EXTRA_WORDS));
-                    let d = normalized_distance(text, &p);
-                    if contained { d.min(SUGGEST_WITHIN) } else { d }
+                    distance_within(text, &p, SUGGEST_WITHIN)
+                        .or(contained.then_some(SUGGEST_WITHIN))
                 })
-                .filter(|d| *d <= SUGGEST_WITHIN)
                 .min_by(f32::total_cmp)
                 .map(|d| (d, e))
         })
@@ -1245,28 +1247,17 @@ fn find_text(
     }
     let q = normalize(text);
     for pass in [Pass::Whole, Pass::Line, Pass::Words] {
-        let mut labels: Vec<&str> = Vec::new();
-        for e in &now.elements {
-            for l in parts(e) {
+        let mut refs: Vec<_> = now
+            .text_targets(role, |l| {
                 let l_norm = normalize(l);
-                let hit = match pass {
+                match pass {
                     Pass::Whole => l_norm == q,
                     Pass::Line => l_norm.split(" · ").any(|line| line == q),
                     Pass::Words => holds_as_words(&l_norm, &q, extra_words) && !undoes(&l_norm, &q),
-                };
-                if hit && !labels.contains(&l) {
-                    labels.push(l);
                 }
-            }
-        }
-        let mut refs = Vec::new();
-        for l in labels {
-            match now.resolve_text(l, role) {
-                TextMatch::One { r#ref, .. } => refs.push(r#ref),
-                TextMatch::Many(many) => refs.extend(many),
-                TextMatch::None => {}
-            }
-        }
+            })
+            .map(|i| now.elements[i].r#ref)
+            .collect();
         refs.sort();
         refs.dedup();
         match refs.as_slice() {
@@ -1349,6 +1340,30 @@ pub(crate) fn undoes(label: &str, query: &str) -> bool {
         && !query
             .split(|c: char| !c.is_alphanumeric())
             .any(|w| UNDO.contains(&w.to_lowercase().as_str()))
+}
+
+pub(super) fn distinct_search_buttons(now: &Rendered, text: &str) -> bool {
+    let TextMatch::Many(refs) = find_text(now, text, None, Some(EXTRA_WORDS)) else {
+        return false;
+    };
+    let mut first = None;
+    let mut distinct = false;
+    for r in refs {
+        let Some(i) = now.index_of(r) else {
+            return false;
+        };
+        let e = &now.elements[i];
+        if e.role != Role::Button
+            || !e.state.contains(ElementState::ENABLED)
+            || !e.actions.contains(Actions::TAP)
+        {
+            return false;
+        }
+        let Some(label) = &e.label else { return false };
+        let label = normalize(label);
+        distinct |= first.get_or_insert_with(|| label.clone()) != &label;
+    }
+    distinct
 }
 
 fn holds_as_words(label: &str, query: &str, extra_words: Option<usize>) -> bool {

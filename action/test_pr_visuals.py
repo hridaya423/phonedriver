@@ -8,7 +8,6 @@ import json
 import os
 import re
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -18,47 +17,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pr_visuals
 
 PNG = b"\x89PNG\r\n\x1a\n not really"
-ACTION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "action.yml")
-
-REPLAY = """#!%s
-import os, sys
-if sys.argv[1] == "screenshot":
-    open(sys.argv[2], "w").write("a picture")
-if sys.argv[1] == "replay":
-    print(" ".join(sys.argv[2:]))
-    if not os.path.exists(sys.argv[2]):
-        print("error: no such file")
-        sys.exit(1)
-    if "stops" in sys.argv[2]:
-        print('error: step 2 of 3 failed: no element matches "Pay"')
-        sys.exit(1)
-    print("replayed 3 steps")
-"""
-
-
-def step(name):
-    """One step of action.yml: its `if:` line and its script."""
-    with open(ACTION, encoding="utf-8") as f:
-        text = f.read()
-    here = text.split(f"    - name: {name}\n", 1)[1].split("\n    - name: ", 1)[0]
-    condition = re.search(r"^      if: (.*)$", here, re.M)
-    script = here.split("      run: |\n", 1)[1] if "      run: |\n" in here else ""
-    return condition and condition[1], "\n".join(line[8:] for line in script.split("\n"))
-
 FAKE = """#!%s
 import os, sys
 args = sys.argv[1:]
 flow, out = args[1], args[args.index("--out") + 1]
 open(os.environ["FAKE_CALLS"], "a").write(" ".join(args) + "\\n")
 said = os.environ.get("FAKE_SAID", "button \\"Pay\\" now reads \\"Pay now\\"")
-if os.environ.get("FAKE_BROKEN"):
-    print("error: step 1 of 3 failed: ```@octocat <img src=x>")
-    sys.exit(2)
 os.makedirs(out, exist_ok=True)
 open(os.path.join(out, "step-2.png"), "wb").write(%r + flow.encode())
 open(os.path.join(out, "summary.md"), "w").write(
-    "1 difference\\n\\n#### Step 2\\n\\n![step 2: old build left, new build right](step-2.png)\\n\\n```text\\n" + said + "\\n```\\n"
-    + ("\\n#### Step 7\\n\\n![step 7: old build left, new build right](step-7.png)\\n" if os.environ.get("FAKE_MISSING") else ""))
+    "1 difference\\n\\n#### Step 2\\n\\n![step 2: old build left, new build right](step-2.png)\\n\\n```text\\n" + said + "\\n```\\n")
 sys.exit(1)
 """
 
@@ -238,40 +206,6 @@ class PrVisuals(unittest.TestCase):
             call = f.read()
         self.assertIn(f"--old {self.path('old.apk')} --new {self.path('new.apk')}", call)
         self.assertIn("--var user=ada", call)
-
-    def flow(self, name):
-        path = self.path(name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").close()
-        return path
-
-    def replay(self, runs, into="replayed", **env):
-        """The replay step's own script, and the folder it keeps its outputs in."""
-        bin = os.path.join(self.dir.name, "replay-bin")
-        os.makedirs(bin, exist_ok=True)
-        with open(os.path.join(bin, "phonedriver"), "w") as f:
-            f.write(REPLAY % sys.executable)
-        os.chmod(os.path.join(bin, "phonedriver"), 0o755)
-        _, script = step("Replay the runs")
-        env = {
-            "PATH": bin + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
-            "GITHUB_ACTION_PATH": os.path.dirname(ACTION),
-            "RUNNER_TEMP": self.path(into),
-            "RUNNER_OS": "test",
-            "HOME": self.dir.name,
-            "GITHUB_OUTPUT": self.path(f"{into}.output"),
-            "GITHUB_STEP_SUMMARY": self.path(f"{into}.summary"),
-            "RUNS": runs,
-            "RECORD": "false",
-            "SCREENS": "",
-            "VARS": "",
-            "COMMENTED": "false",
-            "PYTHONDONTWRITEBYTECODE": "1",
-            **env,
-        }
-        ran = subprocess.run(["/bin/bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
-        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-        return ran, os.path.join(self.path(into), "phonedriver-runs")
 
     def test_a_pull_request_from_a_fork_writes_only_the_job_summary_and_passes(self):
         for head in ("someone/r", None):

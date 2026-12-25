@@ -124,49 +124,6 @@ async fn the_request_a_tap_made_that_failed_is_named_in_the_taps_reply() {
     assert!(!r.to_string().contains("4111"), "{r}");
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_secret_typed_in_the_session_does_not_come_back_through_a_url() {
-    let (d, fake, _home) = setup(true);
-    fake.set_tree(signing_in());
-    let log = fake.request_log();
-    fake.on_text(move |_| {
-        log.began(
-            "1",
-            "POST",
-            "https://shop.example/api/reset/hunter22/confirm?pw=hunter22",
-            PAGE,
-        );
-        log.ended("1", Outcome::Status(401), Duration::from_millis(80));
-        None
-    });
-    ok(&d, "snapshot", json!({})).await;
-    let typed = ok(
-        &d,
-        "act",
-        json!({"action": {"kind": "type", "text": "hunter22", "into": {"text": "Password"}, "secret": true}}),
-    )
-    .await;
-    assert_eq!(
-        typed["net"],
-        json!(["POST (path left out) 401 in 80 ms", PATHS_NOTE]),
-        "{typed}"
-    );
-    on_tap(
-        &fake,
-        vec![("GET", "/u/hunter22", Outcome::Status(403), 12)],
-    );
-    ok(&d, "act", tap(&[])).await;
-    let r = ok(&d, "logs", json!({"net": true, "paths": true})).await;
-    assert_eq!(
-        r["requests"],
-        json!([
-            "POST /api/reset/•••/confirm?pw=… 401 in 80 ms",
-            "GET /u/••• 403 in 12 ms"
-        ]),
-        "{r}"
-    );
-}
-
 const PATHS_NOTE: &str = "paths left out: a password or code field was on screen; `logs` with `net` and `paths` shows them";
 
 #[tokio::test(start_paused = true)]

@@ -3,7 +3,7 @@
 
 use crate::element::{Actions, Element, Role};
 use crate::geometry::Rect;
-use crate::render::Rendered;
+use crate::render::{Names, Rendered};
 
 /// Apple's Human Interface Guidelines ask for 44 by 44 points.
 const IOS_TARGET: f32 = 44.0;
@@ -48,14 +48,16 @@ pub fn audit(r: &Rendered) -> Vec<Finding> {
         w: d.screen.w,
         h: d.screen.h,
     });
+    let names = Names::of(r);
+    let named = named_subtrees(r);
     let mut out = Vec::new();
     for (i, e) in r.elements.iter().enumerate() {
         if !acts(e) || e.bounds.w <= 0.0 || e.bounds.h <= 0.0 {
             continue;
         }
-        if !named(r, i) {
+        if !named[i] {
             out.push(Finding::Unnamed(
-                format!("{}: no name a screen reader can say", r.line(e)),
+                format!("{}: no name a screen reader can say", names.line(e)),
                 i,
             ));
         } else if (e.bounds.w < target || e.bounds.h < target)
@@ -65,7 +67,7 @@ pub fn audit(r: &Rendered) -> Vec<Finding> {
             out.push(Finding::SmallTarget(
                 format!(
                     "{}: {:.0}x{:.0}pt, under {target:.0}x{target:.0}pt",
-                    r.line(e),
+                    names.line(e),
                     e.bounds.w,
                     e.bounds.h
                 ),
@@ -94,24 +96,17 @@ fn acts(e: &Element) -> bool {
 }
 
 /// A screen reader says an element's label, its hint, or the text inside it.
-fn named(r: &Rendered, i: usize) -> bool {
-    let says = |e: &Element| {
-        [&e.label, &e.hint]
+fn named_subtrees(r: &Rendered) -> Vec<bool> {
+    let mut named = vec![false; r.elements.len()];
+    for (i, e) in r.elements.iter().enumerate().rev() {
+        named[i] |= [&e.label, &e.hint]
             .iter()
-            .any(|t| t.as_deref().is_some_and(|t| !t.trim().is_empty()))
-    };
-    says(&r.elements[i])
-        || (i + 1..r.elements.len()).any(|j| inside(r, j, i) && says(&r.elements[j]))
-}
-
-fn inside(r: &Rendered, mut j: usize, i: usize) -> bool {
-    while let Some(p) = r.parents[j] {
-        if p == i {
-            return true;
+            .any(|t| t.as_deref().is_some_and(|t| !t.trim().is_empty()));
+        if let Some(p) = r.parents[i] {
+            named[p] |= named[i];
         }
-        j = p;
     }
-    false
+    named
 }
 
 /// An element at the edge of the screen or of a list around it may be larger than the part on screen.
@@ -124,9 +119,7 @@ fn cut_off(r: &Rendered, i: usize, screen: Option<Rect>) -> bool {
             || b.y + b.h >= c.y + c.h - 0.5
     };
     screen.is_some_and(at_edge)
-        || (0..r.elements.len()).any(|a| {
-            r.elements[a].actions.intersects(Actions::SCROLL)
-                && inside(r, i, a)
-                && at_edge(r.elements[a].bounds)
+        || r.ancestors(i).any(|a| {
+            r.elements[a].actions.intersects(Actions::SCROLL) && at_edge(r.elements[a].bounds)
         })
 }

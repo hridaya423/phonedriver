@@ -1,0 +1,11 @@
+[profile.dev.package.phonedriver]
+opt-level = 0
+
+[profile.dev.package.phonedriver-core]
+opt-level = 0
+
+[profile.dev.package.phonedriver-android]
+opt-level = 0
+
+[profile.dev.package.phonedriver-ios]
+opt-level = 0

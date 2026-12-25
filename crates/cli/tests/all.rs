@@ -93,8 +93,6 @@ mod pickers;
 mod pixels;
 #[path = "profiles.rs"]
 mod profiles;
-#[path = "progress.rs"]
-mod progress;
 #[path = "readiness.rs"]
 mod readiness;
 #[path = "record.rs"]

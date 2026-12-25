@@ -449,7 +449,8 @@ impl Client {
     }
 }
 
-/// Reads lines until the reply to request `id`, handing each progress line to `progress`. A reply with an earlier id
+/// Reads lines until the reply to request `id`, handing each progress line to `progress`. Any other notification, such
+/// as a `watch` event pushed while the call ran, is no reply and is skipped. A reply with an earlier id
 /// belongs to a call whose caller stopped waiting (an MCP client cancelled the tool call after the request went out),
 /// and is skipped, so it is never taken for this call's.
 async fn read_reply<R: tokio::io::AsyncBufRead + Unpin>(
@@ -473,8 +474,10 @@ async fn read_reply<R: tokio::io::AsyncBufRead + Unpin>(
                 Value::Null,
             )
         })?;
-        if reply["method"] == "progress" {
-            if let Some(message) = reply["params"]["message"].as_str() {
+        if let Some(method) = reply["method"].as_str() {
+            if method == "progress"
+                && let Some(message) = reply["params"]["message"].as_str()
+            {
                 progress(message);
             }
             continue;

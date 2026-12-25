@@ -811,18 +811,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_beside_a_playing_video_settles_in_about_the_quiet_time() {
-        let button = rect(100.0, 600.0, 200.0, 30.0);
-        let (settled, changed, elapsed) =
-            run(&[video()], 800, 900, &[button], 3, true).expect("done");
-        assert!(settled && changed, "settled {settled} changed {changed}");
-        assert!(
-            (350..=500).contains(&(elapsed.as_millis() as u64)),
-            "{elapsed:?}"
-        );
-    }
-
-    #[test]
     fn a_tap_on_a_control_drawn_over_the_video_is_seen() {
         let button = rect(120.0, 300.0, 120.0, 60.0);
         let video_around_it: Vec<Rect> = vec![

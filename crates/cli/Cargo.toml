@@ -11,6 +11,8 @@ description.workspace = true
 [[bin]]
 name = "phonedriver"
 path = "src/main.rs"
+# No unit tests here, so no second link for an empty harness. Remove this line before adding one, or it never runs.
+test = false
 
 [features]
 default = ["android"]
