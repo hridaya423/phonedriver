@@ -16208,3 +16208,26 @@ Reused #98's lazy Names for all findings. Propagated labels and hints from child
 On wh-audit-2540 (Linux, Rust 1.101.0, no blaze), ran `cargo run --release -p phonedriver-core --example hunt` against 2fc438ca9 and this patch with the disposable example in the PR. Median of nine after warmup for 24, 1,000 and 3,000 ID-only buttons fell from 44.7, 77,755 and 614,236 µs to 6.3, 241 and 733 µs. At 1,000 named buttons it fell from 1,196 to 699 µs. Five Android captures took 0.09 to 16.3 µs before and 0.10 to 13.6 µs after. No device timings.
 
 `cmp` matched all 1,015 complete finding lists across 1,000 seeded mixed trees, ten grids and five captures. `cargo test --locked -p phonedriver-core --lib --tests` passed 40 unit and two golden tests. Rustfmt passed after wrapping the clipping predicate.
+### 10WH list movement
+
+`moved` sorts matching offsets and counts distinct before rows in a sliding window. Original pair order decides equal scores and distances. Temporary space grows with matching pairs.
+
+On wh-fixrows, ran `bash ~/honey/wh-evidence/rows/run.sh` via stdin with the 200-row case omitted, before and after. Seven-sample medians for 32, 64 and 128 visible rows sharing one label fell from 2.0773, 32.3373 and 493.3312 ms to 0.0144, 0.0611 and 0.2649 ms. At 128 unique labels, 3.3678 ms fell to 0.0209 ms. These measure one call without a device.
+
+`rustc -O --edition 2024 /tmp/d.rs -o /tmp/d && /tmp/d` reported 50003 bitwise matches against b099af112. Blaze was absent. `cargo fmt --check` passed. The reach filter selected zero tests, so ran `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` with the snapshot target directory. All 62 passed.
+
+### 10WH bounded movement memory (supersedes the timings above)
+
+Shared sorted destinations by label and merged the offsets with one heap entry per matching source row. Three cursors track the candidate and both voting boundaries. Space grows linearly with visible rows. Repeated names can still take quadratic numbers of heap operations.
+
+Linux wh-fixrows, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` on identical labels measured process VmHWM of 100,492 KiB at fb39564f0 and 2,352 KiB now (170 vs 597 ms). `/tmp/rss 10000` returned zero displacement in 17.99 s at 3,696 KiB. `bash run.sh` medians at 128 rows were 1.8356 ms repeated and 0.0197 ms unique. Eight unique rows took 0.0014 ms vs 0.0011 originally.
+
+`rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. `cargo fmt --check` passed. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver --lib` passed all 63, including the new property test.
+
+### 10WH aligned list movement
+
+Return the last aligned offset when every pair agrees and adjacent cross-pairs lie outside the strict tolerance in opposite directions. A larger competing offset loses the last row and a smaller one loses the first. Dense or irregular layouts still use the linear-space heap and may process quadratically many matches.
+
+Linux wh-fixrows, 1043a679a vs this revision, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` took 592 ms vs 3.04 µs. `/tmp/rss 10000` took 18.35 s vs 14.38 µs with VmHWM 3,872 vs 2,652 KiB. Both use identical, evenly spaced snapshots. At 128 repeated labels `bash run.sh` gave 1.7700 vs 0.0004 ms. Moving one destination by half a point in `bash jitter.sh` took 1.7349 ms on the general path.
+
+`cargo fmt --check` passed. `rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. With the snapshot agent JAR and target, `cargo test --locked -p phonedriver --lib` passed all 63 and `PROPTEST_CASES=50000 cargo test --locked -p phonedriver --lib movement_matches` passed the expanded float and tie property.
