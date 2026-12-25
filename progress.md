@@ -16278,3 +16278,22 @@ Linux wh-web3, b099af112 and this change. Blaze was absent. Ran cargo build --re
 cargo test --locked -p phonedriver-core passed 40 unit and 2 fixture tests. A temporary cargo test --release -p phonedriver-core --lib differential compared full node vectors against the original across 2,000 generated trees and four wide cases. All matched, including duplicate names, hints, radio states, nested parents and actionable text.
 
 cargo test --locked -p phonedriver --test all -- trace:: replay:: passed 19 tests. cargo clippy --locked -p phonedriver-core --lib -- -D warnings passed.
+## 10WH SQLite storage reads
+
+D454 still uses one process per database. Each table now shares one read transaction across its count and row query. SQLite skips row output if row 51 exists.
+
+On wh-fixsql, python3 whsql.py ran 15 alternating pairs of sqlite3 processes per case. SQLite 3.46.1 printed 3,342,551 then 20 bytes for 1,000 rows of 64 KiB each (median 4.487 then 1.890 ms). Versions 3.18.0 and 3.46.1 matched byte for byte at 0 and 50 rows and printed only marks and counts at 51 and one million. python3 whlock.py confirmed a WAL writer could commit between reads and a rollback journal writer could commit after the read transaction ended.
+
+Blaze was absent. cargo test --locked -p phonedriver-core passed 40 unit and 2 integration tests. A temporary Rust example ran table_statements twice in one readonly CLI process and parsed 1,000,000 rows from two 23-byte records. Linux shell quoting passed. No devices tested.
+
+### Android request limit follow-up
+
+The Pixel API 26 reproduction grew from 34,882 to 66,032 bytes for 350 query groups. D454 now permits splitting between tables because adb frames requests with four hex digits. The generator brackets plain names so keywords work and sends commit separately.
+
+On wh-fixsql with the snapshot's agent.jar, cargo test --locked -p phonedriver-android -p phonedriver-core --lib passed 38 Android and 40 core tests. A temporary cargo test live_batch ran the generated shell commands against SQLite 3.18.0 and 3.46.1. The wrapped requests measured 65,407 and 3,015 bytes. All 350 groups matched in order, starting with a table named select. Both CLIs exited 1 on a missing table, releasing the transaction but skipping later arguments. python3 whfinal.py confirmed 3,342,551 to 20 bytes and 4.671 to 2.318 ms on the wide case. No device run for this revision.
+
+### SQLite cancellation and writer contention
+
+On wh-fixsql, a temporary cargo test --locked -p phonedriver-ios --lib cancel_live_reader read a recursive view seeded from a real table through simsight::sqlite. Dropping the future after 100 ms left a rollback writer locked past its 100 ms timeout. With kill_on_drop(true) the same write succeeded. cargo fmt --check -p phonedriver-ios passed and cargo test --locked -p phonedriver-ios --lib passed all 54 tests. Linux SQLite 3.46.1, no Simulator run.
+
+python3 same.py alternated 50 base and 50 PR CLI reads per fixture and journal mode. A second connection updated an unrelated table before launch and attempted commit 1 ms after launch (4 ms for one million rows), polling busy commits every 100 µs. Rollback median commit ms, base to PR, were 1.307 to 1.197 for 50 short rows, 4.362 to 6.455 for 50 wide rows, 3.916 to 1.172 for 500 wide rows and 13.716 to 12.888 for one million short rows. WAL had zero busy commits. Both versions blocked rollback writes with stalled output at 50 wide rows. Killing the CLI released the lock. At 500 wide rows only base blocked. The probe examines at most 51 entries, but streaming small tables and counting have no hard time bound. Android batching is unchanged. The parent verified 350 distinct tables over two requests on API 26.

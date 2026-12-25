@@ -6134,7 +6134,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 ## D454. Databases are read with the device's `sqlite3`, and without one a database is a file size (2026-12-02)
 
-**Choice.** Where the device has `sqlite3` the tables, counts and small tables are read with it, one call a database, table names that are not plain letters, digits or underscores refused rather than quoted. Without it the database's size and time show in the `file` lines and the reply says `no sqlite3 on this device, so its tables are not read`. Android's `room_master_table` and `android_metadata` are left out.
+**Choice.** Where the device has `sqlite3` the tables, counts and small tables are read with it, one call per database unless the Android shell request exceeds 65,535 bytes. Android splits larger requests between tables because adb uses four hex digits for the byte length. Only letters, digits and underscores pass the name filter. SQLite brackets let a table name match a keyword. Without it the database's size and time show in the `file` lines and the reply says `no sqlite3 on this device, so its tables are not read`. Android's `room_master_table` and `android_metadata` are left out.
 
 ## D455. A value that names or looks like a secret is shown as `•••(n)` (2026-12-02)
 
