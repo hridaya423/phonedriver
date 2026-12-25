@@ -2,7 +2,7 @@
 
 use super::aim::{exit_of, only_the_signal};
 use super::content::Scrolled;
-use super::look::Skip;
+use super::look::{Skip, differs, usual_wait};
 use super::ops::SYSTEM_UI;
 use super::typing::{
     Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, may_replace, no_adding, no_erasing,
@@ -3914,6 +3914,7 @@ impl Actor {
                 .finish(s, settle, cfg, started, summary, None, None)
                 .await;
         };
+        let (quick, late) = usual_wait(cfg);
         let mut gestures = 0u32;
         let mut idle = 0u32;
         let mut moved_any = false;
@@ -4100,12 +4101,16 @@ impl Actor {
                     at_the_end: false,
                 }
             } else {
-                self.scrolled(s, cfg, g).await?
+                self.scrolled(s, quick, g).await?
             };
             gestures += 1;
             last = Some(done.st);
             let mut next = Box::new(done.now);
-            let moved = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
+            let mut moved = differs(&now, &next);
+            if !moved && !fling && !done.at_the_end && idle == 0 {
+                *next = self.shown_late(s, cfg, late, *next).await?;
+                moved = differs(&now, &next);
+            }
             cut_short = holder
                 .and_then(|h| super::look::shifted(&now, &next, h, dir))
                 .zip(finger)

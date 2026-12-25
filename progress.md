@@ -16648,6 +16648,77 @@ A tap by ref, on a list of 30 rows with an `Add` button each: a field focused, t
 The middle row was this branch's first version. The ref is now held by Chromium's id for the control until the press. With it, on `main` at 8f1f689ef, 5 runs per build and case: the four cases of the first table 0 of 20 right on `main`, all told as `ok`, and 20 of 20 right with the change (medians 3,016 and 2,934, 3,064 and 3,963, 1,153 and 952, 593 and 3,058 ms); the checkbox on the page that does not scroll and the `do` 5 of 5 on both, 508 and 528, 5,060 and 5,731 ms. A button in sight one scroll down was right on both; it takes about 0.6 s longer (550 and 1,194 ms, 10 runs) because the keyboard is hidden first.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` with them; approval guard break B7 fails it.
+## 2026-12-25 · A search right after a launch waits 2 s once at a list's end, not at every drag (D1510)
+
+Android 14 in a Linux container, animation scales set and read back before every run, release builds in turn on the same device, `do` or `tap` with one step right after a launch. The first version gave every drag 0.5 s.
+
+A list in a web view that draws 1.0 to 1.5 s after a drag, 10 runs per build, the page's own log for what was pressed:
+
+| Name | `main`, right / median s | first version | this change |
+|---|---|---|---|
+| two drags down | 10 / 4.4 | 3 / 1.3 | 10 / 4.8 |
+| four drags down | 10 / 7.1 | 1 / 1.2 | 10 / 7.9 |
+| not there | 10 / 9.4 | 10 / 1.2 | 10 / 12.0 |
+
+Every miss of the first version was a wrong "no element matches". No run on any build pressed a wrong button.
+
+Fossify Calendar, `main` at 8f1f689ef against the change on it, load 2.3 at the median:
+
+| Search | Runs | `main`, median / slowest s | change, median / slowest s |
+|---|---|---|---|
+| `Start week on`, found | 10, 11 | 12.6 / 13.4 | 9.6 / 11.3 |
+| a name that is not there | 10, 11 | 16.5 / 20.8 | 12.8 / 14.1 |
+| another | 10, 10 | 15.1 / 16.6 | 12.2 / 13.1 |
+
+Same answers on both builds and no setting changed. The first version did these in 6.6, 9.8 and 9.1 s; the difference is the wait that finds a late list.
+
+The first version was also run on ten other searches in five apps (4 or 12 runs per build) and was neither faster nor slower beyond the spread; the change waits no less than it did.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+## 2026-12-25 · `do` writes field lines that follow each other in one request (D1495)
+
+Android 14 in a Linux container, animations on and read back before every run, release builds without and with the change in turn on the same device, 10 runs each. The probe app logs what it holds; the real apps are read from their own data.
+
+| `do` with its fields and the button | Right without | Right with | Median ms without | Median ms with | Slowest without | Slowest with |
+|---|---|---|---|---|---|---|
+| Date formatted when the field is left | 10 | 10 | 3,792 | 2,653 | 5,863 | 3,061 |
+| Button on once each field was left | 10 | 10 | 3,883 | 2,685 | 4,366 | 3,052 |
+| Second field filled from the first | 10 | 10 | 3,377 | 2,749 | 3,999 | 2,964 |
+| A field that appears when one is left | 10 | 10 | 3,925 | 2,757 | 4,427 | 3,154 |
+| A picker opened by a click | 10 | 10 | 4,112 | 2,861 | 4,822 | 3,514 |
+| A dropdown that covers the next field | 0 | 10 | error | 2,662 | error | 2,900 |
+| Next field turned on by the first | 10 | 10 | 3,866 | 3,857 | 4,237 | 4,104 |
+| A password among them | 10 | 10 | 3,993 | 4,008 | 4,249 | 4,614 |
+| The same field written twice in a long form | 10 | 10 | 2,618 | 3,097 | 2,821 | 3,332 |
+| Contacts, three fields and `Save` | 10 | 10 | 2,554 | 1,815 | 3,648 | 2,177 |
+| Contacts from the home screen | 10 | 10 | 5,978 | 6,000 | 6,814 | 7,858 |
+| Broccoli, a new recipe | 10 | 10 | 5,775 | 5,508 | 6,738 | 6,432 |
+| Notally, a new note | 10 | 10 | 7,832 | 7,794 | 8,606 | 9,165 |
+| SplitSmart, a new bill | 10 | 10 | 7,239 | 7,789 | 8,357 | 9,136 |
+
+Text given as a secret was in no reply, file or logcat line in 20 runs per build.
+
+Again on `main` with #126, #129 and #130 (dea33cb51), medians without and with the change. The first five rows and the dropdown, 3 runs each: 3,968 and 2,635, 3,792 and 2,689, 3,871 and 2,648, 3,766 and 2,710, 4,230 and 2,817, an error and 2,841 ms. A field written twice 4,876 and 4,745 ms, so the loss above is gone. Contacts with three fields and `Save`, 6 runs, 2,832 and 2,026 ms; OpenOdo 3,629 and 3,272; SplitSmart 7,913 and 7,685; Contacts from the home screen 6,804 and 6,759. Every end state was right with the change, 51 of 51.
+
+When no field of the request landed, the first version went past the first field: a date field given letters, then a phone number and `Submit`, 10 runs per build: `main` stopped with the error 10 of 10, the first version left the date empty, tapped `Submit` and answered `ok 2 steps` 10 of 10, and the fixed one stops with the error 10 of 10. `a_do_stops_at_the_field_that_was_not_written` fails on the first version (`left: 2, right: 1`, 11 passed and 1 failed) and passes on the fix (12 passed). A late crash was also named on the wrong step after a run of fields; each step now keeps its own entry.
+
+The ordinary forms again, `main` at 8f1f689ef against the fixed build, 3 runs each on one box, animations read back as on: blur 4.0 to 2.7 s, touched 3.9 to 2.8 s, autofill 3.9 to 2.8 s, a field that appears 3.8 to 2.8 s, a picker 4.0 to 2.7 s, a covering dropdown from an error to 2.6 s, password 4.0 and 4.0 s, secret 3.9 and 4.0 s. All right, and the secret in no reply, file or logcat line. A field named again further down the same `do` is slower, 4.3 to 5.1 s, and ends right.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` and the secrets property with them; approval guard break B7 fails it.
+## 2026-12-25 · A web page's `<label>` is not taken for a page bar (D1590)
+
+Android 14 in a Linux container, Chromium WebView 125, animation scales set and read back before every run, `main` at 8f1f689ef and the change in turn, right by the page's own events:
+
+| Tap | Runs per build | `main`, right / median ms | change, right / median ms |
+|---|---|---|---|
+| a button above the keyboard, next to a `<label>` | 10 | 0 (refused) / 614 | 10 / 510 |
+| a row under a fixed `<nav>`, to be refused | 10 | 10 / 645 | 10 / 708 |
+| the same, the bar with padding | 10 | 10 / 561 | 10 / 591 |
+| a button in the bar | 10 | 10 / 523 | 10 / 516 |
+| a checkbox | 5 | 5 / 536 | 5 / 540 |
+| a link | 5 | 5 / 556 | 5 / 563 |
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
 ## 2026-12-25 · Reads of long web pages take a fraction of the time (D1535)
 

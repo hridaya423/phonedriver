@@ -118,6 +118,26 @@ fn rows(now: &Rendered, holder: Ref, direction: Direction) -> Option<([f32; 2], 
     Some((edges(now.elements[top].bounds, direction), rows))
 }
 
+pub(super) fn differs(before: &Rendered, now: &Rendered) -> bool {
+    !matches!(diff(before, now), DiffOrFull::Diff(c) if c.is_empty())
+}
+
+pub(super) fn usual_wait(cfg: Config) -> (Config, Duration) {
+    let usual = Config::action().expect_change;
+    let late = cfg
+        .expect_change
+        .unwrap_or_default()
+        .saturating_sub(usual.unwrap_or_default());
+    let expect_change = cfg.expect_change.min(usual);
+    (
+        Config {
+            expect_change,
+            ..cfg
+        },
+        late,
+    )
+}
+
 fn extent(area: Rect, direction: Direction) -> f32 {
     match direction {
         Direction::Down | Direction::Up => area.h,
@@ -248,6 +268,24 @@ impl Leg {
 }
 
 impl Actor {
+    pub(super) async fn shown_late(
+        &mut self,
+        s: &mut Session,
+        cfg: Config,
+        late: Duration,
+        now: Rendered,
+    ) -> Result<Rendered, Error> {
+        if late.is_zero() {
+            return Ok(now);
+        }
+        let cfg = Config {
+            expect_change: Some(late),
+            ..cfg
+        };
+        self.settle(cfg, self.now()).await;
+        self.fresh(s).await
+    }
+
     /// Moves `target`, a row under a bar at the foot of the screen, out from under it with one drag as long as it needs,
     /// and finds it again (decision D1378). A row the screen's edge cuts is taken to be as tall as the one above it, and
     /// moved once more when it was taller (decision D1391). `None` where nothing that scrolls down holds it or the drags
@@ -325,6 +363,7 @@ impl Actor {
         cfg: Config,
         target: &Target,
     ) -> Result<(Resolved, String), Error> {
+        let (quick, late) = usual_wait(cfg);
         let held = s.refs.clone();
         let mut now = self.fresh(s).await?;
         let mut looked = Vec::new();
@@ -394,11 +433,15 @@ impl Actor {
                 self.guard_touch(s, consent, &drag, false, Some(&now), None)
                     .await?;
                 let Scrolled {
-                    now: next,
+                    now: mut next,
                     at_the_end,
                     ..
-                } = self.scrolled(s, cfg, drag).await?;
-                let changed = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
+                } = self.scrolled(s, quick, drag).await?;
+                let mut changed = differs(&now, &next);
+                if !changed && !at_the_end && idle == 0 {
+                    next = self.shown_late(s, cfg, late, next).await?;
+                    changed = differs(&now, &next);
+                }
                 // A sheet that springs back shows again what it showed before, every time; a form that returns to
                 // its focused field does it once or twice and then goes on.
                 repeats += u32::from(changed && leg.screens.iter().any(|b| alike(b, &next)));

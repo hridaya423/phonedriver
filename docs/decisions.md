@@ -13938,6 +13938,43 @@ On a list of 30 rows that each have an `Add` button, scrolled down and tapped by
 **Rejected.** Hiding the keyboard for every web tap (a tap beside the focused field works and would pay for a hide). Tapping again when the click is lost (input is never sent twice).
 
 **Reopen if.** A WebView pulls the page back with the field wholly in view, or with the keyboard down.
+## D1510. A search right after a launch waits the long wait once at a list's end, not at every drag (2026-12-25, amends D140)
+
+**Found.** For 30 s after a `launch`, an action that draws nothing is watched for 2,000 ms where a warm one is watched for 500 (`COLD_CHANGE_WAIT`). The drags that look for a name took the same wait. A drag that draws nothing is usually the end of a list, or a view that says it scrolls and does not (a month of Fossify Calendar, a Settings page), and a search makes two such drags each way, so one search spent 8 s watching.
+
+**Choice.** A drag of a search waits 500 ms. The first in a row that shows nothing, in a list that does not say it is at its end, is watched for the rest of the 2,000 ms and the screen is read again; if it changed, the search goes on as if it had answered in time. The second in a row is not. The same holds for `scroll` with `until`. The way back, a plain `scroll`, a `tap` and an `expect_change_ms` below 500 are unchanged.
+
+**Shown by.** Android 14 in a Linux container, animations on and read back before every run, builds in turn. A list in a web view that draws 1.0 to 1.5 s after each drag, opened by the `launch` before the search, 10 runs per build: a name two drags down was found and tapped 10 of 10 on `main` and with this, a name four drags down 10 of 10 on both. With 500 ms for every drag, which this change first had, they were found 3 and 1 times of 10 and the answer was a wrong "no element matches". A name that is not there was found by none. Fossify Calendar right after a launch, 10 or 11 runs per build: a name in its settings 12.6 to 9.6 s, two that are not there 16.5 to 12.8 s and 15.1 to 12.2 s, with the same answers and no setting changed.
+
+**Rejected.** 500 ms for every drag: 3 s faster still in the calendar, and wrong on a late list. Dropping the long wait for good once the app answered a drag in time: no faster in the calendar.
+
+**Limits.** A list that needs more than 500 ms after the second drag in a row, when the first showed nothing in 2,000 ms, reads as ended. On the late list above the search is slower than before, because it waits in two parts: 4.8 against 4.4 s and 7.9 against 7.1 s for the two names, and 12.0 against 9.4 s for the one that is not there.
+## D1495. A `do` writes consecutive `Field = value` lines in one request (2026-12-25)
+
+**Problem.** `do` turns each `Field = value` line into its own one-field `set`, and a one-field `set` taps the field, waits for focus and the keyboard, types, and settles. Four such lines and a button took 2.5 s on Android 14, while one `set` of the same four fields took 0.33 s through D1357's single write.
+
+**Choice.** In the batch loop of a `do`, a run of one-field `set` steps that D1357 could write together is written that way. The reply still answers each step on its own line, and a field the one write did not land is set by its own step. A field written this way takes no focus and brings no keyboard, so the last field of the run is typed as before unless the next step taps or sets something the screen already shows, or there is no next step. Secrets, rows, passwords, search fields, web fields, repeated fields, guarded fields and steps with `expect` are not merged.
+
+**What made it safe.** The first version (same code, on an agent that focused no field) lost end states that were right without it: a date formatted on blur stayed raw, a button enabled by a blur stayed disabled, and a model updated only `if (hasFocus())` stayed empty under an `ok` reply. Since D1542 the one request gives each field the focus before it writes it, and those three cases are right.
+
+**Shown by.** Android 14 in a Linux container, animations on, this change and the tree without it in turn, 10 runs each, counted from a probe app's own log or the app's own data. A date formatted on blur, a button enabled once each field was left, an autofill on blur, inserted fields and a picker opened by a click: the same right end state on both, 0.6 to 1.3 s less at the median. A dropdown that covers the next field: an error in 10 of 10 without this, right in 10 of 10 with it. A contact with three fields and `Save` went from 2.55 to 1.81 s. A secret among the fields reached the app and no reply, trace or logcat line in 20 runs. Before that, 5 runs each of a field that opens a picker on focus, one that takes text only with the focus, one that enables the next and a Compose form ended the same on both.
+
+A field that rejects its value (a date given letters), first in the run: the first version went past it, tapped `Submit` and answered `ok 2 steps`, because the loop had already moved on when no field of the request landed. The loop now goes back to the first field that was not written, whichever it is, and the `do` stops there as it does without this. `a_do_stops_at_the_field_that_was_not_written` holds that.
+
+**Limits.** Where nothing can be merged the time is the same. A field that takes the focus back while its value is invalid no longer stops the `do`: every field is written and the button is tapped, as with one `set` of those fields. A merged field gets no touch and no key presses. An app that needs either sees only the focus and the text change. `batch` and the CLI are unchanged.
+## D1590. A web page's `<label>` is not a page bar (Android, 2026-12-25)
+
+**Found.** Chromium WebView 125, a form with the keyboard up: `tap "Above button"` was refused `under the page's bar` 10 of 10, with no bar on the page. The keyboard shortened the web view, whose edge then cut the `<label>` of the next field, so the block ended flush with the foot like a fixed bar. A label's bounds are the union of its inline pieces, which took in the button on the line above.
+
+**Choice.** The agent marks a node whose `chromeRole` is `labelText` (`l`), and `prune` does not keep it as a fixed bar. A label wraps a field's name; it is not a bar.
+
+**Rejected.** A block that Chromium says is cut (`unclippedBottom` past its bounds) is no bar: a fixed footer or sheet that peeks past the edge is cut too, and a tap would go to it.
+
+**Shown by.** The same form, `main` and the change in turn, animations on, counted from the page's own events, 10 runs per build: refused 10 of 10 on `main`, pressed 10 of 10 with the change. A row under a fixed `<nav>` of two buttons is refused 10 of 10 on both, as is one under a `<nav>` with padding, and a button in the bar is pressed 10 of 10 on both.
+
+**Limits.** Another inline element that wraps a block (`<span>`, `<a>`) and is cut at an edge is still taken for a bar, which refuses and presses nothing. A fixed `<div>` with one button in it is not in Chromium's tree at all, so a tap under it presses the bar and reads `ok`, with and without this change.
+
+**Reopen if.** A page's bar is a `<label>`.
 
 ## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
 

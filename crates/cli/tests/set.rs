@@ -933,6 +933,37 @@ async fn a_field_the_one_request_refuses_or_did_not_write_is_set_the_way_it_alwa
     assert_eq!(misread.taps(), ["email"], "the field that read back empty");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_do_stops_at_the_field_that_was_not_written() {
+    for written in [0, 1] {
+        let mut form = Form::new();
+        form.identities = true;
+        form.refuses_text = true;
+        let rig = rig(form);
+        rig.filling(Some(written));
+        rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+        let steps = [
+            pairs(&[("Name", "Ada Lovelace")]),
+            pairs(&[("Email", "ada@example.com")]),
+            json!({"kind":"tap","target":{"text":"Accept terms"}}),
+        ];
+        let r = rig
+            .daemon
+            .call("s", "batch", json!({"reach": true, "steps": steps}))
+            .await
+            .unwrap();
+        assert!(
+            rig.fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::Fill(_, 2)))
+        );
+        assert_eq!(r["failed"]["step"], written + 1, "{r}");
+        assert_eq!(r["steps"].as_array().unwrap().len(), written, "{r}");
+        assert!(!rig.form.lock().unwrap().terms, "{r}");
+    }
+}
+
 /// D1357: a field marked secret is never in the one request, and its text is in no reply and in nothing the device was
 /// sent.
 #[tokio::test(start_paused = true)]
