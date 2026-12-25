@@ -13873,6 +13873,25 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** The agent sends `ACTION_FOCUS` before each `ACTION_SET_TEXT`, so a field is left the way it is when a person goes to the next one. It then reads the field back before the next takes the focus and says how many did (`read`). The host takes a field as set when it holds the text, wherever the focus is now, or when it read back at that moment and holds other text since: the app's own way to write it, which the reply shows. An empty field is never taken as set. After such a request no keyboard is waited for (D1506).
 
 **Limits.** Still no touch and no key presses. The last field keeps the focus, as after typing, so what the app does when that one is left has not happened when `set` replies.
+## D1515. A tap waits out the stretch a drag left at the end of a list (2026-12-25)
+
+**Found.** `do ["tap More fields"]` in Contacts scrolls to the button, answers `tapped … new screen` and opens nothing, 10 of 10 runs. In OpenOdo the same happens to `Save` at the end of a form: the vehicle was not saved in 10 of 10 runs and the reply said `ok`. A drag that takes a list past its end stretches it (Android 12 and later). A touch that lands while the stretch goes back stops the stretch and is not a click. The tree shows the list at rest by then. `input tap` on such a screen opened the page 1 of 20 times up to 0.2 s after the lift and 20 of 20 from 0.3 s.
+
+**Choice.** A drag or bare scroll that leaves no node able to scroll one way, which one could before, is answered once the screen has drawn nothing for 100 ms: the stretch draws until it is gone. The wait ends 600 ms after the lift whatever draws, and is all of the 600 ms on a device with no frames. A drag that ends in the middle of a list waits for nothing.
+
+**Shown by.** `main` and the change in turn, animations on. `More fields` opened 0 of 10 and 10 of 10 times, OpenOdo's vehicle was saved 0 of 10 and 10 of 10 times. `About phone`, the last row of Settings, by `tap` or by a bare `scroll` and then `tap`: 17 of 20 and 20 of 20. A call that drags into the end takes 100 to 200 ms more at the median. One that stops in the middle of the list takes the same time (1,105 and 1,097 ms).
+
+**Limits.** With two lists that scroll the same way, the end of one is not seen while the other can still scroll. Fewer scroll actions is not the sign: the header of Settings hands its own to the list as it folds, which is no end. A phone that draws the stretch with gaps over 100 ms could be tapped early.
+
+**Rejected.** A fixed wait after every drag. A second tap when nothing changes: an input is never sent twice.
+
+## D1516. A tap that scrolled is judged against the screen it was aimed on (2026-12-25)
+
+**Found.** A `tap` that scrolled to its target compared its result with the screen from before the scroll. A tap the app never took then answered `new screen`: the scroll was told as the effect of the tap. It also skipped the wait for late content that a tap which changes nothing gets.
+
+**Choice.** Where the call scrolled or hid the keyboard before the touch, the tap is judged against the screen it was aimed on. A tap that changes nothing there says `no change after …`. The lines under it still say what changed from the screen the agent had, as a full listing when that is most of it, so what the scroll brought is not lost, and a tap that fails leaves that screen as the agent's. A tap after which something drew while no element changed is not told as no change, because an agent that reads that may tap again: an icon may have changed its picture. The reply says `something drew after the tap, but no element changed` (`unlisted`) and names a screenshot. It does not say that the icon drew (D222): the list's scrollbar fades out after the scroll, and the last frame of the scroll can come after the tap begins, so a button that drew nothing was told as drawn in 4 of 6 runs of a build that did. Waiting for the video before the touch would let the aim grow old.
+
+**Shown by.** With D1515 left out, the Settings case answers `no change after 1457ms`, 3 of 3, where `main` answers `new screen`. `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` fails on `main` with `changed: true` for a tap that changed nothing.
 
 ## D1530. One line of the page before is enough to wait for its end (2026-12-25, amends D1405 and D1505)
 

@@ -1185,7 +1185,16 @@ impl Actor {
         }
     }
 
+    /// The action, its reply told against the screen the agent has where it was judged against a later one.
     async fn act_once(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
+        let done = Box::pin(self.act_aimed(s, p)).await;
+        match self.made_way.take() {
+            Some(seen) => since(s, seen, done),
+            None => done,
+        }
+    }
+
+    async fn act_aimed(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
         if let Some(c) = &self.stuck {
             return Err(faults::left_unread(c));
         }
@@ -1405,6 +1414,15 @@ impl Actor {
                     }
                     false => None,
                 };
+                // A tap this call scrolled or hid the keyboard for is judged against the screen it was aimed on, so
+                // that what made way for it is not told as its effect (decision D1516).
+                if p.settle
+                    && (hid || !looked.is_empty())
+                    && let Some(aimed) = self.guard_view.as_ref().map(|(_, aimed)| aimed.clone())
+                {
+                    self.made_way = s.last.clone();
+                    s.set_last(Some(aimed));
+                }
                 let press = Press::of(
                     s,
                     self.aimed_on.as_ref(),
@@ -4090,6 +4108,39 @@ impl Actor {
             now = *next;
         }
     }
+}
+
+/// A reply judged against the screen its tap was aimed on, its lines told against `seen`, the one the agent has.
+/// A tap that failed leaves the agent with `seen`.
+fn since(
+    s: &mut Session,
+    seen: Rendered,
+    done: Result<ActionResult, Error>,
+) -> Result<ActionResult, Error> {
+    let mut r = match done {
+        Ok(r) => r,
+        Err(e) => {
+            s.set_last(Some(seen));
+            return Err(e);
+        }
+    };
+    if let Some(now) = s.last.as_ref().filter(|_| r.observation.kind == Kind::Diff) {
+        if r.changed
+            && r.observation.text.is_empty()
+            && r.verified.is_none()
+            && r.nochange.is_none()
+        {
+            r.nochange = Some(nochange::NoChange::Unlisted);
+        }
+        (r.observation.kind, r.observation.text) = match diff(&seen, now) {
+            DiffOrFull::Full => (
+                Kind::Full,
+                now.text(&Filters::default()).unwrap_or_default(),
+            ),
+            changes => (Kind::Diff, changes.text(now)),
+        };
+    }
+    Ok(r)
 }
 
 struct Launched<'a> {
