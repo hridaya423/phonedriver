@@ -16648,6 +16648,33 @@ A tap by ref, on a list of 30 rows with an `Add` button each: a field focused, t
 The middle row was this branch's first version. The ref is now held by Chromium's id for the control until the press. With it, on `main` at 8f1f689ef, 5 runs per build and case: the four cases of the first table 0 of 20 right on `main`, all told as `ok`, and 20 of 20 right with the change (medians 3,016 and 2,934, 3,064 and 3,963, 1,153 and 952, 593 and 3,058 ms); the checkbox on the page that does not scroll and the `do` 5 of 5 on both, 508 and 528, 5,060 and 5,731 ms. A button in sight one scroll down was right on both; it takes about 0.6 s longer (550 and 1,194 ms, 10 runs) because the keyboard is hidden first.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` with them; approval guard break B7 fails it.
+## 2026-12-25 · A search right after a launch waits 2 s once at a list's end, not at every drag (D1510)
+
+Android 14 in a Linux container, animation scales set and read back before every run, release builds in turn on the same device, `do` or `tap` with one step right after a launch. The first version gave every drag 0.5 s.
+
+A list in a web view that draws 1.0 to 1.5 s after a drag, 10 runs per build, the page's own log for what was pressed:
+
+| Name | `main`, right / median s | first version | this change |
+|---|---|---|---|
+| two drags down | 10 / 4.4 | 3 / 1.3 | 10 / 4.8 |
+| four drags down | 10 / 7.1 | 1 / 1.2 | 10 / 7.9 |
+| not there | 10 / 9.4 | 10 / 1.2 | 10 / 12.0 |
+
+Every miss of the first version was a wrong "no element matches". No run on any build pressed a wrong button.
+
+Fossify Calendar, `main` at 8f1f689ef against the change on it, load 2.3 at the median:
+
+| Search | Runs | `main`, median / slowest s | change, median / slowest s |
+|---|---|---|---|
+| `Start week on`, found | 10, 11 | 12.6 / 13.4 | 9.6 / 11.3 |
+| a name that is not there | 10, 11 | 16.5 / 20.8 | 12.8 / 14.1 |
+| another | 10, 10 | 15.1 / 16.6 | 12.2 / 13.1 |
+
+Same answers on both builds and no setting changed. The first version did these in 6.6, 9.8 and 9.1 s; the difference is the wait that finds a late list.
+
+The first version was also run on ten other searches in five apps (4 or 12 runs per build) and was neither faster nor slower beyond the spread; the change waits no less than it did.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
 ## 2026-12-25 · Reads of long web pages take a fraction of the time (D1535)
 

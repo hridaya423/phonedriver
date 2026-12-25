@@ -13938,6 +13938,17 @@ On a list of 30 rows that each have an `Add` button, scrolled down and tapped by
 **Rejected.** Hiding the keyboard for every web tap (a tap beside the focused field works and would pay for a hide). Tapping again when the click is lost (input is never sent twice).
 
 **Reopen if.** A WebView pulls the page back with the field wholly in view, or with the keyboard down.
+## D1510. A search right after a launch waits the long wait once at a list's end, not at every drag (2026-12-25, amends D140)
+
+**Found.** For 30 s after a `launch`, an action that draws nothing is watched for 2,000 ms where a warm one is watched for 500 (`COLD_CHANGE_WAIT`). The drags that look for a name took the same wait. A drag that draws nothing is usually the end of a list, or a view that says it scrolls and does not (a month of Fossify Calendar, a Settings page), and a search makes two such drags each way, so one search spent 8 s watching.
+
+**Choice.** A drag of a search waits 500 ms. The first in a row that shows nothing, in a list that does not say it is at its end, is watched for the rest of the 2,000 ms and the screen is read again; if it changed, the search goes on as if it had answered in time. The second in a row is not. The same holds for `scroll` with `until`. The way back, a plain `scroll`, a `tap` and an `expect_change_ms` below 500 are unchanged.
+
+**Shown by.** Android 14 in a Linux container, animations on and read back before every run, builds in turn. A list in a web view that draws 1.0 to 1.5 s after each drag, opened by the `launch` before the search, 10 runs per build: a name two drags down was found and tapped 10 of 10 on `main` and with this, a name four drags down 10 of 10 on both. With 500 ms for every drag, which this change first had, they were found 3 and 1 times of 10 and the answer was a wrong "no element matches". A name that is not there was found by none. Fossify Calendar right after a launch, 10 or 11 runs per build: a name in its settings 12.6 to 9.6 s, two that are not there 16.5 to 12.8 s and 15.1 to 12.2 s, with the same answers and no setting changed.
+
+**Rejected.** 500 ms for every drag: 3 s faster still in the calendar, and wrong on a late list. Dropping the long wait for good once the app answered a drag in time: no faster in the calendar.
+
+**Limits.** A list that needs more than 500 ms after the second drag in a row, when the first showed nothing in 2,000 ms, reads as ended. On the late list above the search is slower than before, because it waits in two parts: 4.8 against 4.4 s and 7.9 against 7.1 s for the two names, and 12.0 against 9.4 s for the one that is not there.
 
 ## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
 
