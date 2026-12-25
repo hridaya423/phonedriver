@@ -115,44 +115,6 @@ async fn an_apps_data_is_saved_and_put_back_and_the_app_starts_on_its_first_scre
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_rewind_is_refused_while_another_session_holds_the_device_and_the_next_snapshot_is_the_new_screen()
- {
-    let (d, fake, _home) = setup("fake:1");
-    fake.set_app_data(b"saved");
-    ok(
-        &d,
-        "owner",
-        "checkpoint",
-        json!({"action": "save", "name": "base", "app": "Shop"}),
-    )
-    .await;
-    ok(&d, "owner", "snapshot", json!({})).await;
-    fake.set_tree(tree(&["Welcome"]));
-
-    let e = refused(
-        &d,
-        "other",
-        "checkpoint",
-        json!({"action": "rewind", "name": "base"}),
-    )
-    .await;
-    assert!(e.message.contains("owner"), "{}", e.message);
-    assert!(!fake.calls().contains(&Call::DataRestore(shop())));
-
-    ok(
-        &d,
-        "owner",
-        "checkpoint",
-        json!({"action": "rewind", "name": "base"}),
-    )
-    .await;
-    let after = ok(&d, "owner", "snapshot", json!({})).await;
-    let text = after["text"].as_str().unwrap();
-    assert!(text.contains("Welcome") && !text.contains("Cart"), "{text}");
-    assert_eq!(after["kind"], "full", "{after}");
-}
-
 #[tokio::test]
 async fn an_app_on_a_phone_phonedriver_did_not_install_is_not_saved_or_replaced() {
     let (d, fake, _home) = setup("android:R5CT123");

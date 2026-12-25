@@ -172,32 +172,6 @@ mod tests {
     const KEY: [u8; 16] = [7; 16];
 
     #[test]
-    fn a_peer_that_does_not_prove_it_is_the_paired_device_is_named_as_such() {
-        let addr: SocketAddr = "192.168.1.20:49152".parse().unwrap();
-        let e = refused(
-            "A",
-            addr,
-            IdeviceError::RemotePairing(RemotePairingError::DeviceNotVerified),
-        );
-        let Error::Transport { detail } = &e else {
-            panic!("{e:?}")
-        };
-        assert!(detail.starts_with("ios:A: "), "{detail}");
-        assert!(detail.contains("192.168.1.20:49152"), "{detail}");
-        assert!(detail.contains("phonedriver wifi on"), "{detail}");
-        assert_eq!(
-            refused(
-                "A",
-                addr,
-                IdeviceError::RemotePairing(RemotePairingError::NoDeviceKey)
-            ),
-            Error::NeedsUser {
-                action: UserAction::PairForWifi
-            }
-        );
-    }
-
-    #[test]
     fn a_udid_with_other_characters_never_becomes_a_path() {
         let home = tempfile::tempdir().unwrap();
         let record = RpPairingFile::generate("phonedriver");

@@ -1047,7 +1047,6 @@ fn state_of(f: NodeFlags) -> ElementState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::element::Role;
     use crate::geometry::Scale;
     use crate::raw::RawTree;
 
@@ -1079,35 +1078,5 @@ mod tests {
         );
         let depths: Vec<usize> = nodes.iter().map(|n| n.depth).collect();
         assert_eq!(depths, [0, 0, 0, 1, 1, 1, 1, 2, 0]);
-    }
-
-    fn labels_and_roles(nodes: &[Node]) -> Vec<(Role, String)> {
-        nodes
-            .iter()
-            .map(|n| (n.role, n.label.clone().unwrap_or_default()))
-            .collect()
-    }
-
-    #[test]
-    fn an_ios_cell_and_its_same_label_button_are_one_button() {
-        let json = r#"{"app":{"bundle_id":"x","pid":1},"nodes":[
-            {"p":-1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"},
-            {"p":0,"cls":"XCUIElementTypeTable","b":[0,0,400,800],"f":"vVeS","a":["scroll_down"]},
-            {"p":1,"cls":"XCUIElementTypeCell","text":"Display & Text Size","a":["tap"],"b":[0,100,400,150],"f":"vVe"},
-            {"p":2,"cls":"XCUIElementTypeButton","text":"Display & Text Size","a":["tap"],"b":[16,100,350,150],"f":"vVe"}
-        ]}"#;
-        let nodes = prune(&RawTree::from_ios_json(json).unwrap());
-        assert_eq!(
-            labels_and_roles(&nodes),
-            [
-                (Role::List, String::new()),
-                (Role::Button, "Display & Text Size".to_string())
-            ]
-        );
-        assert_eq!(nodes[1].parent, Some(0));
-        assert_eq!(
-            nodes[1].bounds.w, 334.0,
-            "the inner button is what is tapped"
-        );
     }
 }

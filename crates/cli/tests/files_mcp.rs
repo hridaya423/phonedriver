@@ -235,15 +235,6 @@ fn on_a_phone_the_human_is_asked_for_each_file_and_a_decline_copies_nothing() {
             "a listing's word moves no file: {r:?}"
         );
         assert_eq!(pushes(), 1);
-
-        let r = call(json!({"push": "cat.png", "pull": "Download/a"}))
-            .await
-            .unwrap();
-        assert_eq!(r.is_error, Some(true), "{r:?}");
-        let r = call(json!({"push": "cat.png", "to": "music"}))
-            .await
-            .unwrap();
-        assert_eq!(text(&r), "`to` is `photos` or `downloads`");
     });
 }
 

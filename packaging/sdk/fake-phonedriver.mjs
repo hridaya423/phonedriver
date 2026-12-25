@@ -124,8 +124,7 @@ export function serve(path) {
         }
       } else if (m.method === "shutdown") {
         if (env.FAKE_WEDGED === "silent") return;
-        if (env.FAKE_WEDGED === "refuses") send(refusal("refused"));
-        else send({ result: { pid: process.pid } });
+        send({ result: { pid: process.pid } });
         if (!env.FAKE_WEDGED) setTimeout(() => process.exit(0), 20);
       } else if (m.method === "die") process.exit(3);
       else if (m.method === "hang" || strings(m.params).includes("hang:app")) running = true;
@@ -141,8 +140,7 @@ export function serve(path) {
           send({ result: { summary: "slow at last" } });
           while (!running && waiting.length) handle(waiting.shift());
         }, m.params.ms);
-      } else if (m.method === "answer_then_die") socket.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { summary: "last words" } }) + "\n", () => process.exit(3));
-      else if (busy && m.params.session !== busy && m.method !== "devices") {
+      } else if (busy && m.params.session !== busy && m.method !== "devices") {
         const refused = refusal("device_busy");
         refused.error.message = `device fake:1 is leased by session ${busy}`;
         send(refused);

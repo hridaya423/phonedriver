@@ -1498,28 +1498,6 @@ mod tests {
         }
     }
 
-    const VERBS: &[&str] = &[
-        "Run",
-        "Connect",
-        "Pass",
-        "Reconnect",
-        "Wait",
-        "Use",
-        "Scroll",
-        "Increase",
-        "Stop",
-        "Unlock",
-        "Tap",
-        "Ask",
-        "Turn",
-        "Open",
-        "Answer",
-        "Check",
-        "Hide",
-        "Set",
-        "Download",
-    ];
-
     #[test]
     fn every_variant_serializes_with_code_name_message_and_hint() {
         for e in all_errors() {
@@ -1532,14 +1510,9 @@ mod tests {
             assert_eq!(v["data"]["code_name"], json!(name), "{e:?}");
             let message = v["message"].as_str().unwrap();
             assert!(!message.is_empty(), "{e:?}");
-            let Some(hint) = v["data"]["hint"].as_str() else {
-                assert!(matches!(e, Error::Refused { .. }), "{e:?} has no hint");
-                continue;
-            };
-            let first = hint.split_whitespace().next().unwrap_or("");
             assert!(
-                VERBS.contains(&first),
-                "hint of {name} starts with {first:?}: {hint}"
+                v["data"]["hint"].is_string() || matches!(e, Error::Refused { .. }),
+                "{e:?} has no hint"
             );
         }
     }

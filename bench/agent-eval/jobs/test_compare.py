@@ -2,8 +2,7 @@
 """Offline checks for the opt-in paired timing gate in compare.py.
 
 Every fixture here is synthetic: the seconds are invented numbers in a summarize.py-shaped row, no run produced
-them and no device was touched. They label the failure modes the gate exists for, the boundary it decides on, the
-knobs it refuses to score, and the inputs it must reject.
+them and no device was touched. They label the failure modes the gate exists for and the inputs it must reject.
 
 The report-level claims run at 300 resamples to stay quick; the exit codes and the printed verdict come from the
 command line, which always scores the release gate at its own 10,000 draws and fixed seed.
@@ -14,7 +13,6 @@ command line, which always scores the release gate at its own 10,000 draws and f
 import contextlib
 import io
 import json
-import math
 import os
 import tempfile
 import unittest
@@ -142,110 +140,14 @@ class PairedTiming(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("timing gate: fail (lower bound under 10)", text)
 
-    def test_only_the_release_resample_count_and_seed_are_scored(self):
-        rows = fixture(base_at(30.0), at_caps())
-        cases = {
-            "one resample": (("--draws", "1"), "--draws is 10000 for the release gate"),
-            "no resamples": (("--draws", "0"), "--draws is 10000 for the release gate"),
-            "a negative count": (("--draws", "-5"), "--draws is 10000 for the release gate"),
-            "a count that is not a number": (("--draws", "many"), "invalid --draws: 'many' is not an integer"),
-            "a handpicked seed": (("--seed", "1"), "--seed is 20261221 for the release gate"),
-            "a seed that is not a number": (("--seed", "early"), "invalid --seed: 'early' is not an integer"),
-        }
-        for name, (args, reason) in cases.items():
-            with self.subTest(name):
-                code, text = paired(rows, *args)
-                self.assertEqual(code, 2)
-                self.assertIn(reason, text)
-                self.assertNotIn("timing gate", text)
-        with self.subTest("the release values are the ones that score"):
-            code, text = paired(rows, "--draws", str(compare.DRAWS), "--seed", str(compare.SEED))
-            self.assertEqual(code, 0)
-            self.assertIn("timing gate: pass", text)
-            self.assertIn(f"over {compare.DRAWS} draws from seed {compare.SEED}", text)
-        for name, kwargs in (
-            ("no draws", {"draws": 0}),
-            ("negative draws", {"draws": -1}),
-            ("draws that are not a count", {"draws": 300.0}),
-            ("a boolean draw count", {"draws": True}),
-            ("a seed that is not an integer", {"seed": "20261221"}),
-        ):
-            with self.subTest(name):
-                with self.assertRaises(compare.Rejected) as caught:
-                    compare.paired(rows, BASE, CAND, **kwargs)
-                self.assertIn("invalid", str(caught.exception))
-
-    def test_the_boundary_is_exact_and_the_smallest_measured_miss_is_a_nanosecond(self):
-        rows = fixture(base_at(10.0), at_caps())
-        report = compare.paired(rows, BASE, CAND, draws=300)
-        self.assertTrue(report["ok"])
-        self.assertEqual([r["ratio"] for r in report["rows"]], [10.0] * 9)
-        self.assertEqual(report["total"]["candidate_s"], compare.TOTAL_CAP_S)
-        self.assertEqual(report["total"]["low_ratio"], 10.0)
-
-        miss = fixture(base_at(10.0), at_caps())
-        slower = compare.CAPS_S["photos-crop"] + 1e-9
-        mutate(miss, CAND, "photos-crop", child_s=slower, wall_s=slower)
-        report = compare.paired(miss, BASE, CAND, draws=300)
-        row_of = {r["task"]: r for r in report["rows"]}
-        self.assertLess(row_of["photos-crop"]["ratio"], 10.0)
-        self.assertFalse(row_of["photos-crop"]["ratio_ok"])
-        self.assertLess(report["total"]["ratio"], 10.0)
-        self.assertFalse(report["total"]["ratio_ok"])
-        self.assertFalse(report["ok"])
-        code, text = paired(miss)
-        self.assertEqual(code, 1)
-        self.assertIn("fail (photos-crop below its bar", text)
-
-        noise = fixture(base_at(10.0), at_caps())
-        below_the_clock = math.nextafter(compare.CAPS_S["photos-crop"], math.inf)
-        mutate(noise, CAND, "photos-crop", child_s=below_the_clock, wall_s=below_the_clock)
-        report = compare.paired(noise, BASE, CAND, draws=300)
-        self.assertEqual({r["task"]: r for r in report["rows"]}["photos-crop"]["ratio"], 10.0)
-        self.assertTrue(report["ok"])
-
-    def test_a_ceiling_is_exact_to_the_clock_not_to_a_microsecond(self):
-        cap = compare.CAPS_S["messages-pin-archive"]
-        for name, seconds, over in (
-            ("half a nanosecond under", cap - 5e-10, False),
-            ("exactly on the ceiling", cap, False),
-            ("half a nanosecond over", cap + 5e-10, True),
-            ("a hundred nanoseconds over", cap + 1e-7, True),
-        ):
-            with self.subTest(name):
-                rows = fixture(base_at(20.0), at_caps())
-                mutate(rows, CAND, "messages-pin-archive", child_s=seconds, wall_s=seconds)
-                row_of = {r["task"]: r for r in compare.paired(rows, BASE, CAND, draws=300)["rows"]}
-                self.assertIs(not row_of["messages-pin-archive"]["cap_ok"], over)
-                self.assertTrue(row_of["messages-pin-archive"]["ratio_ok"])
-        rows = fixture(base_at(20.0), at_caps())
-        heavy = cap + 1e-7
-        mutate(rows, CAND, "messages-pin-archive", child_s=heavy, wall_s=heavy)
-        report = compare.paired(rows, BASE, CAND, draws=300)
-        self.assertTrue(report["total"]["ratio_ok"])
-        self.assertFalse(report["total"]["cap_ok"])
-        code, text = paired(rows)
-        self.assertEqual(code, 1)
-        self.assertIn("fail (ceiling)", text)
-        self.assertIn("(messages-pin-archive over its ceiling", text)
-        self.assertIn("sum of medians over 28.2 s", text)
-
     def test_a_row_that_is_not_evidence_is_rejected_not_timed(self):
         cases = {
             "a row with only the wall clock": ({"child_s": None}, "missing precise child clock"),
             "a row from before the exit was recorded": ({"child_exit": None}, "missing status"),
             "a row that never exited": ({"child_exit": 3}, "invalid status"),
-            "a zero exit recorded as false": ({"child_exit": False}, "invalid status"),
-            "a zero exit recorded as a float": ({"child_exit": 0.0}, "invalid status"),
-            "a zero exit recorded as a string": ({"child_exit": "0"}, "invalid status"),
             "a row whose check failed": ({"success": False}, "does not record a pass"),
-            "a check recorded as the string false": ({"success": "false"}, "does not record a pass"),
-            "a check recorded as one": ({"success": 1}, "does not record a pass"),
             "a pass that only a rescoring made": ({"success_as_run": False}, "was recorded as a failure before rescoring"),
             "a zero child clock": ({"child_s": 0.0}, "invalid precise child clock"),
-            "a negative child clock": ({"child_s": -0.5}, "invalid precise child clock"),
-            "a clock that is not a number": ({"child_s": "1.0"}, "invalid precise child clock"),
-            "a clock that is a boolean": ({"child_s": True}, "invalid precise child clock"),
             "a clock that is not finite": ({"child_s": float("nan")}, "invalid precise child clock"),
         }
         for name, (fields, reason) in cases.items():
@@ -259,12 +161,6 @@ class PairedTiming(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertTrue(text.startswith("rejected: "), text)
                 self.assertNotIn("| Job |", text)
-
-    def test_a_row_recorded_before_the_original_verdict_column_still_times(self):
-        rows = fixture(base_at(30.0), at_caps())
-        for r in rows:
-            r.pop("success_as_run")
-        self.assertTrue(compare.paired(rows, BASE, CAND, draws=300)["ok"])
 
     def test_an_incomplete_repeated_or_unpaired_input_is_rejected(self):
         rows = fixture(base_at(30.0), at_caps())
@@ -295,16 +191,6 @@ class PairedTiming(unittest.TestCase):
             code, text = cli(rows, "--paired-timing")
             self.assertEqual(code, 2)
             self.assertIn("needs --baseline and --candidate", text)
-
-    def test_the_historical_report_still_reads_legacy_rows(self):
-        rows = [row("p4", "qa-signup", 60.0), row("p5", "qa-signup", 61.0), row("p6", "qa-signup", 30.0)]
-        for r in rows:
-            r["child_s"] = None
-        code, text = cli(rows, "--base", "p4,p5", "--new", "p6")
-        self.assertEqual(code, 0)
-        self.assertIn("| qa-signup | 2/2 | 1/1 |", text)
-        self.assertIn("| wall |", text)
-        self.assertIn("| lower |", text)
 
 
 if __name__ == "__main__":

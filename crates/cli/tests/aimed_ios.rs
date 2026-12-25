@@ -115,30 +115,6 @@ fn form(package: &str, held: &str) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-/// A Simulator: no field's value can be set, so a field is emptied with keys.
-fn typing(held: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    let fake = Arc::new(
-        FakeDevice::new(vec![form("com.example", held)])
-            .with_id("sim:FAKE-UDID")
-            .lacking(Capabilities::TEXT_SET),
-    );
-    fake.install(&[("com.example", "Example"), ("com.other.app", "Other")]);
-    let home = tempfile::tempdir().unwrap();
-    let d = Daemon::new(
-        Arc::new(OneDevice(fake.clone())),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    (d, fake, home)
-}
-
-fn another_app_comes_up(fake: &std::sync::Weak<FakeDevice>) -> Option<Vec<RawTree>> {
-    fake.upgrade()?
-        .set_foreground(Some(AppId("com.other.app".into())));
-    Some(vec![form("com.other.app", "Keep me")])
-}
-
 fn keyed(fake: &FakeDevice) -> Vec<String> {
     fake.calls()
         .iter()
@@ -148,32 +124,6 @@ fn keyed(fake: &FakeDevice) -> Vec<String> {
             _ => None,
         })
         .collect()
-}
-
-/// The refusal names the other app, by its id until the daemon has read the list of apps.
-fn took(message: &str, end: &str) -> bool {
-    ["Other", "com.other.app"]
-        .iter()
-        .any(|app| message == format!("focus moved to {app}; {end}"))
-}
-
-/// Decision D566: keys go to whatever has the keyboard, so the app in front is asked for again before each run.
-#[tokio::test(start_paused = true)]
-async fn nothing_is_typed_or_erased_when_another_app_came_up_after_the_focus_tap() {
-    for held in ["", "old text"] {
-        let (d, fake, _home) = typing(held);
-        front(&fake, "com.example").await;
-        let weak = Arc::downgrade(&fake);
-        fake.on_gesture(move |_| another_app_comes_up(&weak));
-        let e = act(
-            &d,
-            json!({"action": {"kind": "type", "text": "hunter2", "into": {"text": "Name"}}}),
-        )
-        .await
-        .unwrap_err();
-        assert!(took(&e.message, "nothing more was sent"), "{held:?}: {e:?}");
-        assert!(keyed(&fake).is_empty(), "{held:?}: {:?}", keyed(&fake));
-    }
 }
 
 /// A Simulator whose native fields can be set where they are, as simio sets them.

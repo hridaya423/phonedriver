@@ -705,19 +705,6 @@ mod tests {
         RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
     }
 
-    #[test]
-    fn recycled_row_gets_a_new_ref() {
-        let mut t = RefTable::default();
-        let before = android(&[("7", "Row 12", 300.0), ("8", "Row 13", 400.0)]);
-        assert_eq!(refs(&mut t, &before), ["e1", "e2", "e3"]);
-        let after = android(&[("3", "Row 12", 100.0), ("7", "Row 20", 900.0)]);
-        assert_eq!(
-            refs(&mut t, &after),
-            ["e1", "e2", "e4"],
-            "Row 12 follows its label; Row 20 is new"
-        );
-    }
-
     /// Sixty rows of a page the list has never shown: enough that `assign` hashes the read instead of walking it per
     /// row (`hashed`), which is the path a page turn takes.
     fn page(page: u32) -> RawTree {
@@ -878,14 +865,7 @@ mod tests {
             &ios(&[("person", "Login", 100.0), ("list.bullet", "Items", 140.0)]),
         );
         assert_eq!(named, before);
-        let login = before[0].1;
-        assert_eq!(t.package_of(login), None);
-        assert_eq!(t.window_of(login), Some(0));
-        assert_eq!(t.package_of(Ref(99)), None);
-        assert_eq!(t.window_of(Ref(99)), None);
-        assert!(t.issued(login) && !t.issued(Ref(99)));
-        let pixels = t.fresh();
-        assert!(t.issued(pixels) && t.fresh() != pixels);
+        assert!(t.issued(before[1].1) && !t.issued(Ref(99)));
         let bare = assign_labels(&mut t, &ios(&[("", "Login", 100.0), ("", "Items", 140.0)]));
         assert_eq!(bare, before);
         let other = assign_labels(

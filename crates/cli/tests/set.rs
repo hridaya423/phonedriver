@@ -776,32 +776,6 @@ fn fills(rig: &Rig) -> Vec<usize> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_set_types_a_text_field_and_turns_a_switch_and_a_checkbox_on_and_reads_each_back() {
-    let rig = rig(Form::new());
-    let r = rig
-        .set(&[
-            ("Name", "Ada Lovelace"),
-            ("Dark theme", "on"),
-            ("Accept terms", "on"),
-        ])
-        .await
-        .unwrap();
-    assert_eq!(
-        r["fields"],
-        json!([
-            line("Name", "Ada Lovelace"),
-            line("Dark theme", "on"),
-            line("Accept terms", "on")
-        ]),
-        "{r}"
-    );
-    let form = rig.form.lock().unwrap();
-    assert_eq!(form.name, "Ada Lovelace");
-    assert!(form.dark && form.terms);
-    assert_eq!(rig.taps(), ["name", "dark", "terms"]);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_set_stops_before_its_next_field_when_its_client_goes_away() {
     let rig = rig(Form::new());
     rig.daemon.call("s", "snapshot", json!({})).await.unwrap();

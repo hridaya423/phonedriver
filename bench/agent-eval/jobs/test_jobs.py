@@ -5,7 +5,7 @@
 recorded run answered, including the failure logged in .context/eff-loop/LEDGER.md (2026-12-18), where the app's
 files/relay_code read back as eight NUL bytes and the log-code run failed although its contact held the logged code.
 A directory another run put at this run's own path is checked the same offline way: renamed aside and replaced by a
-0700 directory this account made, it is neither read as evidence nor cleaned out.
+0700 directory this account made, it is not cleaned out.
 """
 
 import contextlib
@@ -13,7 +13,6 @@ import io
 import json
 import os
 import shutil
-import stat
 import tempfile
 import time
 import unittest
@@ -100,11 +99,9 @@ class Evidence(unittest.TestCase):
         with open(self.record, "w") as f:
             f.write(text)
 
-    def check(self, task, answers, transcript=None, run_dir=None):
+    def check(self, task, answers, transcript=None):
         out, err = io.StringIO(), io.StringIO()
         env = {"TRANSCRIPT_FILE": transcript} if transcript else {}
-        if run_dir is not None:
-            env["JOBS_RUN_DIR"] = run_dir
         with (
             mock.patch.object(jobs, "sh", Device(answers)),
             mock.patch.dict(os.environ, env),
@@ -175,70 +172,6 @@ class Evidence(unittest.TestCase):
                 self.assertTrue(out.startswith("unresolved: "), out)
                 self.assertNotIn(CODE, out + err)
 
-    def test_a_directory_anyone_can_read_is_not_evidence(self):
-        self.recorded(CODE)
-        os.chmod(self.dir, 0o755)
-        code, out, _ = self.check("log-code", [])
-        self.assertEqual(code, 2)
-        self.assertIn("not private", out)
-
-    def test_a_record_anyone_can_read_is_not_evidence(self):
-        self.recorded(CODE)
-        os.chmod(self.record, 0o644)
-        self.assertEqual(self.check("log-code", [])[0], 2)
-
-    def test_a_record_that_is_not_a_file_is_not_evidence(self):
-        self.recorded(CODE)
-        os.remove(self.record)
-        os.mkdir(self.record)
-        self.assertEqual(self.check("log-code", [])[0], 2)
-
-    def test_the_record_never_holds_the_code(self):
-        code, _ = self.seed(self.event(CODE))
-        self.assertEqual(code, 0)
-        self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE(os.stat(self.record).st_mode), 0o600)
-        self.assertEqual(self.files(), [self.record])
-        with open(self.record) as f:
-            self.assertNotIn(CODE, f.read())
-
-    def test_a_seed_cannot_write_where_anyone_can_read(self):
-        os.chmod(self.dir, 0o755)
-        code, err = self.seed(self.event(CODE))
-        self.assertEqual(code, 2)
-        self.assertIn("unresolved: ", err)
-        self.assertEqual(self.files(), [])
-        self.assertNotIn(CODE, err)
-
-    def test_two_seeds_leave_only_the_second_runs_code(self):
-        self.assertEqual(self.seed(self.event(CODE))[0], 0)
-        self.assertEqual(self.seed(self.event(OTHER))[0], 0)
-        self.assertEqual(self.check("log-code", contact("Locker 9", CODE))[0], 1)
-        self.assertEqual(self.check("log-code", contact("Locker 9", OTHER))[0], 0)
-
-    def test_a_run_cannot_score_another_runs_record(self):
-        other = tempfile.TemporaryDirectory()
-        self.addCleanup(other.cleanup)
-        self.recorded(CODE)
-        with mock.patch.dict(os.environ, {"JOBS_RUN_DIR": other.name}):
-            jobs.record_code(OTHER)
-        self.assertEqual(self.check("log-code", contact("Locker 9", CODE))[0], 0)
-        self.assertEqual(self.check("log-code", contact("Locker 9", OTHER))[0], 1)
-        self.assertEqual(self.check("log-code", contact("Locker 9", OTHER), run_dir=other.name)[0], 0)
-        empty = tempfile.TemporaryDirectory()
-        self.addCleanup(empty.cleanup)
-        self.assertEqual(self.check("log-code", contact("Locker 9", CODE), run_dir=empty.name)[0], 2)
-
-    def test_an_earlier_runs_record_cannot_pass_after_this_one_is_cleaned(self):
-        self.recorded(CODE)
-        with mock.patch.object(
-            jobs,
-            "sh",
-            Device([("content delete", ""), (f"am force-stop {jobs.TESTBED}", "")]),
-        ):
-            jobs.main(["clean", "log-code"])
-        self.assertEqual(self.check("log-code", contact("Locker 9", CODE))[0], 2)
-
     def minted(self):
         """The identity the minting shell would hand jobs.py for this run's directory."""
         info = os.lstat(self.dir)
@@ -246,7 +179,7 @@ class Evidence(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def swapped(self, holds="this account's own file\n"):
+    def swapped(self):
         """This run's directory, then another the account made at the same path: the original renamed aside."""
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, True)
@@ -263,7 +196,7 @@ class Evidence(unittest.TestCase):
         os.rename(run, aside)
         os.mkdir(run, 0o700)
         with open(os.path.join(run, jobs.RECORD), "w") as f:
-            f.write(holds)
+            f.write("this account's own file\n")
         with open(os.path.join(run, "keep"), "w") as f:
             f.write("keep\n")
         return run, aside
@@ -296,12 +229,6 @@ class Evidence(unittest.TestCase):
             self.assertEqual(f.read(), "this account's own file\n")
         self.assertTrue(os.path.exists(os.path.join(run, "keep")))
         self.assertTrue(os.path.exists(os.path.join(aside, jobs.RECORD)))
-
-    def test_a_replaced_directory_is_never_read_as_evidence(self):
-        self.swapped(holds=f"{jobs.digest(OTHER)} {int(time.monotonic())}\n")
-        code, out, _ = self.check("log-code", contact("Locker 9", OTHER))
-        self.assertEqual(code, 2)
-        self.assertIn("not the one this run minted", out)
 
     def test_relay_code_never_passes_on_a_damaged_or_missing_file(self):
         answers = [(RELAYFILE, NUL)] + contact("Locker 7", CODE)

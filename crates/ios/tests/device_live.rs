@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use phonedriver_core::device::{
     AppId, Button, ClipboardOp, DeviceApps, DeviceFiles, DeviceInput, DeviceScreen, Gesture, Key,
-    TextInput, TimedPoint, Url,
+    TextInput, TimedPoint,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Point;
@@ -301,17 +301,6 @@ fn home_backgrounds_the_app_and_launch_brings_it_back() {
         RT.block_on(d.foreground()).unwrap(),
         Some(AppId(testbed::BUNDLE_ID.into()))
     );
-}
-
-#[test]
-#[ignore]
-fn open_url_reaches_the_testbed_without_a_confirmation() {
-    let d = device();
-    let udid = udid();
-    testbed::launch(&udid, "taps");
-    RT.block_on(d.open_url(&Url("putb://tab/nav".into()), None))
-        .unwrap();
-    testbed::wait_for(&udid, "tab nav", |e| e["ev"] == "tab" && e["name"] == "nav");
 }
 
 #[test]

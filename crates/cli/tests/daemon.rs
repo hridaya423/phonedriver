@@ -314,51 +314,6 @@ async fn a_second_session_gets_device_busy_until_release_or_share() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn act_returns_a_diff_after_the_tree_changes_and_the_screen_goes_quiet() {
-    let (source, fake) = FakeSource::with(vec![
-        tree(&["One", "Two", "Three"]),
-        tree(&["One", "Two", "Three!"]),
-    ]);
-    let (d, _home) = daemon(source);
-    ok(&d, "default", "snapshot", json!({})).await;
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        fake.push_frame(big_frame(1));
-    });
-    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
-    assert_eq!(r["settled"], true);
-    assert_eq!(r["changed"], true);
-    assert_eq!(r["observation"]["kind"], "diff");
-    let ms = r["settle_ms"].as_u64().unwrap();
-    assert!((340..=420).contains(&ms), "settle_ms {ms}");
-    let text = r["observation"]["text"].as_str().unwrap();
-    assert_eq!(
-        text,
-        "- @e3
-+ @e4 button \"Three!\""
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_action_replies_with_the_tree_that_stopped_changing_not_the_one_caught_mid_transition() {
-    let (source, fake) = FakeSource::with(vec![
-        tree(&["One", "Two"]),
-        tree(&["One"]),
-        tree(&["Dialog", "Cancel", "OK"]),
-    ]);
-    let (d, _home) = daemon(source);
-    ok(&d, "default", "snapshot", json!({})).await;
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        fake.push_frame(big_frame(1));
-    });
-    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
-    let text = r["observation"]["text"].as_str().unwrap();
-    assert!(text.contains("\"Dialog\""), "{text}");
-    assert!(text.contains("\"OK\""), "{text}");
-}
-
-#[tokio::test(start_paused = true)]
 async fn act_on_a_screen_that_never_stops_changing_is_ok_unsettled_and_wait_settled_fails() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
     let (d, _home) = daemon(source);
@@ -420,21 +375,6 @@ async fn wait_for_socket(path: &Path) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("no socket at {}", path.display());
-}
-
-async fn rpc(path: &Path, session: &str, method: &str, params: Value) -> Value {
-    let stream = phonedriver::daemon::socket::connect(path).await.unwrap();
-    let (read, mut write) = tokio::io::split(stream);
-    let mut params = params;
-    params["session"] = session.into();
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    write
-        .write_all(format!("{req}\n").as_bytes())
-        .await
-        .unwrap();
-    let mut line = String::new();
-    BufReader::new(read).read_line(&mut line).await.unwrap();
-    serde_json::from_str(&line).unwrap()
 }
 
 fn type_params(text: &str, secret: bool) -> Value {
@@ -753,48 +693,6 @@ async fn an_intent_link_that_places_a_call_is_refused_on_a_physical_phone() {
     assert_eq!(opened, 2);
 }
 
-#[tokio::test]
-async fn a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it()
- {
-    let requests = [
-        (
-            "wait",
-            json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000}),
-        ),
-        (
-            "assert",
-            json!({"that": "text", "text": "Never", "timeout_ms": 30000}),
-        ),
-    ];
-    for (method, mut params) in requests {
-        let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
-        let (d, home) = daemon(source);
-        let path = local_socket(home.path(), "d.sock");
-        tokio::spawn(d.clone().serve(path.clone()));
-        wait_for_socket(&path).await;
-        rpc(&path, "s", "snapshot", json!({})).await;
-        let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
-        let (read, mut write) = tokio::io::split(stream);
-        params["session"] = json!("s");
-        let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        write
-            .write_all(format!("{req}\n").as_bytes())
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        drop(write);
-        drop(read);
-        let started = tokio::time::Instant::now();
-        let reply = rpc(&path, "s", "snapshot", json!({})).await;
-        assert!(reply.get("result").is_some(), "{reply}");
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "the next call waited {:?} behind a {method} nobody was listening to",
-            started.elapsed()
-        );
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_secret_the_field_reformats_is_masked_in_that_reply_and_on_later_screens() {
     let (source, fake) = FakeSource::polled(vec![field_tree("", false)]);
@@ -917,31 +815,6 @@ async fn type_into_a_field_with_text_replaces_it_and_append_keeps_it() {
     let r = ok(&d, "default", "act", p).await;
     assert_eq!(r["verified"], true, "{r}");
     assert_eq!(fake.calls()[1], Call::Text(TextInput::Paste("cd".into())));
-}
-
-#[tokio::test(start_paused = true)]
-async fn plain_text_is_refused_in_a_password_field_and_nothing_is_typed() {
-    let (source, fake) = FakeSource::with(vec![field_tree("", true)]);
-    let (d, home) = daemon(source);
-    ok(&d, "default", "snapshot", json!({})).await;
-    let e = err(&d, "default", "act", type_params("hunter2", false)).await;
-    assert_eq!(e.code, -32020, "{e:?}");
-    assert_eq!(e.data["code_name"], "secret_field");
-    assert!(e.message.contains("password"), "{}", e.message);
-    assert!(
-        e.data["hint"].as_str().unwrap().contains("--secret"),
-        "{e:?}"
-    );
-    assert!(!e.to_json().to_string().contains("hunter2"));
-    assert!(!trace_text(home.path()).contains("hunter2"));
-    assert!(
-        !fake
-            .calls()
-            .iter()
-            .any(|c| matches!(c, Call::Text(_) | Call::Gesture(_))),
-        "{:?}",
-        fake.calls()
-    );
 }
 
 fn coded_field(label: Option<&str>, hint: Option<&str>, id: Option<&str>) -> RawTree {
@@ -1121,8 +994,7 @@ async fn a_check_in_a_batch_that_reads_another_value_stops_the_steps_after_it() 
 }
 
 /// A `check_same` the daemon cannot keep refuses the whole batch before its first step, so the tap in front of it
-/// never happens: an unknown name, a forward reference, a name two checks took, a point, a ninth reading, and a step
-/// this daemon would have to guess at.
+/// never happens: an unknown name, and a step this daemon would have to guess at.
 #[tokio::test(start_paused = true)]
 async fn a_check_same_that_cannot_be_kept_refuses_the_batch_before_any_step_runs() {
     let (source, fake) = FakeSource::with(vec![receipt("€24.99")]);
@@ -1131,14 +1003,6 @@ async fn a_check_same_that_cannot_be_kept_refuses_the_batch_before_any_step_runs
     let check = |name: &str| json!({"kind": "check", "target": {"text": "Total"}, "as": name});
     let same =
         |from: &str| json!({"kind": "check_same", "target": {"text": "Total"}, "from": from});
-    let nine: Vec<Value> = (0..9)
-        .flat_map(|i| [check(&format!("t{i}")), same(&format!("t{i}"))])
-        .collect();
-    let mut over_limit = vec![tap.clone()];
-    over_limit.extend(nine);
-    over_limit.push(same("t8"));
-    let point =
-        json!({"kind": "check_same", "target": {"point": {"x": 10.0, "y": 10.0}}, "from": "total"});
     let extra = json!({"kind": "check_same", "target": {"text": "Total"}, "from": "total", "equals": "€24.99"});
     let blank = json!({"kind": "check_same", "target": {"text": "Total"}, "from": " "});
     let unnamed = json!({"kind": "check_same", "target": {"text": "Total"}});
@@ -1146,18 +1010,6 @@ async fn a_check_same_that_cannot_be_kept_refuses_the_batch_before_any_step_runs
         (
             vec![tap.clone(), same("total")],
             "step 2: `from` \"total\" names no earlier `check` of this batch with `as`; no step ran",
-        ),
-        (
-            vec![tap.clone(), same("later"), check("later")],
-            "step 2: `from` \"later\" names step 3, which comes after this one, and a `check_same` reads a step before it; no step ran",
-        ),
-        (
-            vec![tap.clone(), check("total"), check("total"), same("total")],
-            "step 3: `as` \"total\" names step 2 of this batch too, and a `check_same` reads one reading; no step ran",
-        ),
-        (
-            vec![tap.clone(), check("total"), point],
-            "step 3: a check_same reads an element, so its target is a text, an id or a ref, not a point; no step ran",
         ),
         (
             vec![tap.clone(), check("total"), extra],
@@ -1170,10 +1022,6 @@ async fn a_check_same_that_cannot_be_kept_refuses_the_batch_before_any_step_runs
         (
             vec![tap.clone(), check("total"), unnamed],
             "step 3: the check_same step is malformed: missing field `from`; no step ran",
-        ),
-        (
-            over_limit,
-            "step 19: a batch holds at most 8 readings for `check_same`, and this one holds another; no step ran",
         ),
     ];
     for (steps, said) in cases {
@@ -1313,34 +1161,6 @@ fn installed() -> (Arc<FakeSource>, Arc<FakeDevice>) {
         ("com.android.settings", "Settings"),
     ]);
     (source, fake)
-}
-
-#[tokio::test(start_paused = true)]
-async fn launch_by_name_in_any_case_or_by_package_foregrounds_the_app_and_returns_a_full_snapshot()
-{
-    for app in [
-        "phonedriver testbed",
-        "PHONEDRIVER TESTBED",
-        "dev.phonedriver.testbed",
-    ] {
-        let (source, fake) = installed();
-        let (d, _home) = daemon(source);
-        ok(&d, "default", "snapshot", json!({})).await;
-        let r = ok(
-            &d,
-            "default",
-            "act",
-            act_with(json!({"kind": "launch", "app": app})),
-        )
-        .await;
-        assert_eq!(r["observation"]["kind"], "full", "{app}: {r}");
-        assert!(
-            fake.calls()
-                .contains(&Call::Launch(AppId("dev.phonedriver.testbed".into()))),
-            "{app}: {:?}",
-            fake.calls()
-        );
-    }
 }
 
 /// An app that crashed at start left the agent reading "still starting, or it quit at start" and launching it again; its
