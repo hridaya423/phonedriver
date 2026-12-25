@@ -1254,6 +1254,14 @@ async fn repeated_search_does_not_tap_the_focused_query() {
         ("Tokyo", "Tokyo, Japan", json!({"text":"Tokyo"}), None),
         ("tokyo", "Tokyo, Japan", json!({"text":"tokyo"}), None),
         ("Tokyo", "Tokyo", json!({"text":"Tokyo"}), Some(80.0)),
+        ("Tokyo", "Tokyo, Japan", json!({"ref":"e3"}), Some(80.0)),
+        ("Oslo", "Oslo, Norway", json!({"text":"Oslo"}), Some(80.0)),
+        (
+            "Oslo",
+            "Search for Oslo in all locations",
+            json!({"text":"Oslo"}),
+            Some(10.0),
+        ),
         ("Tokyo", "Tokyo, Japan", json!({"ref":"e2"}), Some(10.0)),
         (
             "Tokyo",

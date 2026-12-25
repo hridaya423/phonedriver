@@ -1351,12 +1351,28 @@ pub(crate) fn undoes(label: &str, query: &str) -> bool {
             .any(|w| UNDO.contains(&w.to_lowercase().as_str()))
 }
 
-pub(super) fn search_result(query: &str) -> impl Fn(&str) -> bool {
-    let query = normalize(query);
-    move |label| {
+pub(super) fn distinct_search_buttons(now: &Rendered, text: &str) -> bool {
+    let TextMatch::Many(refs) = find_text(now, text, None, Some(EXTRA_WORDS)) else {
+        return false;
+    };
+    let mut first = None;
+    let mut distinct = false;
+    for r in refs {
+        let Some(i) = now.index_of(r) else {
+            return false;
+        };
+        let e = &now.elements[i];
+        if e.role != Role::Button
+            || !e.state.contains(ElementState::ENABLED)
+            || !e.actions.contains(Actions::TAP)
+        {
+            return false;
+        }
+        let Some(label) = &e.label else { return false };
         let label = normalize(label);
-        holds_as_words(&label, &query, None) && !undoes(&label, &query)
+        distinct |= first.get_or_insert_with(|| label.clone()) != &label;
     }
+    distinct
 }
 
 fn holds_as_words(label: &str, query: &str, extra_words: Option<usize>) -> bool {

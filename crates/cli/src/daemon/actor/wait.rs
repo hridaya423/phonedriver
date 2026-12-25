@@ -38,30 +38,11 @@ fn check_search_tap(
                 && e.state.contains(ElementState::FOCUSED)
                 && e.value.as_ref() == Some(text)
         })
+        && let Err(Error::Ambiguous { query, mut matches }) = s.resolve_tap(target, now)
+        && crate::daemon::session::distinct_search_buttons(now, text)
     {
-        if let Ok(resolved) = s.resolve_tap(target, now)
-            && resolved.element.is_some_and(|e| e.r#ref != input.r#ref)
-        {
-            return Ok(());
-        }
-        let matches_query = crate::daemon::session::search_result(text);
-        let mut matches = vec![now.line(input)];
-        matches.extend(
-            now.elements
-                .iter()
-                .filter(|e| {
-                    e.role == Role::Button
-                        && e.actions.contains(Actions::TAP)
-                        && e.label.as_deref().is_some_and(&matches_query)
-                })
-                .map(|e| now.line(e)),
-        );
-        if matches.len() > 1 {
-            return Err(Error::Ambiguous {
-                query: text.clone(),
-                matches,
-            });
-        }
+        matches.insert(0, now.line(input));
+        return Err(Error::Ambiguous { query, matches });
     }
     Ok(())
 }
