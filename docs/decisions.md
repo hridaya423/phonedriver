@@ -13902,3 +13902,11 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Shown by.** `main` and the change in turn, animations on, 40 tab changes of OpenOdo per build: 15 replies listed the page that leaves on `main`, none with the change. The build before D1505 has the same 15 of 40. The reply comes at 940 ms at the median where it came at 566, because the old page stays that long. Clock and Settings listed no old text on either build; Clock answers 50 ms later, Settings no later. Eleven app jobs, 4 rounds: no job slower beyond its spread.
 
 **Limits.** An app that puts a new line exactly on an old one that stays is waited on for up to one second (`HELD_FADING`). A page that leaves without a cut text and without a title in the place of the old one is still not seen.
+
+## D1510. A drag of a look does not get the long wait after a launch (2026-12-25, amends D140)
+
+For 30 s after a `launch`, a `tap` that draws nothing is watched for 2,000 ms where a warm one is watched for 500 (`COLD_CHANGE_WAIT`). The drags that look for a name took the same wait. A drag that draws nothing is usually the end of a list, or a view that says it scrolls and does not (a month of Fossify Calendar, a Settings page), and a look makes two such drags each way, so one hunt spent 8 s watching. The drags of a look, and the scrolls a step's own search makes, now wait as a warm call does. A list that answers a drag later than 500 ms twice running reads as ended, which is what already happens more than 30 s after a launch. An agent's own `scroll` and its `expect_change_ms` below 500 are unchanged.
+
+**Shown by.** Android 14 in a Linux container, animations on. In 137 drags of six searches, 113 were answered without this wait; the other 24 fell to it and none had changed after 2,000 ms. Fossify Calendar right after a launch, 10 runs per build in turn: a name in its settings 12.6 to 6.6 s, two names that do not exist 15.9 to 9.8 s and 15.1 to 9.1 s, with the same answers and the same number of drags. Ten other searches in five apps are neither faster nor slower beyond their spread.
+
+**Limits.** A list that needs more than 500 ms to draw after a drag, twice running, in the first 30 s after a launch now ends the search there. None of the 24 drags did.

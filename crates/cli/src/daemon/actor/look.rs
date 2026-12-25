@@ -325,6 +325,12 @@ impl Actor {
         cfg: Config,
         target: &Target,
     ) -> Result<(Resolved, String), Error> {
+        // The long wait after a launch is for the first tap. A drag that draws nothing is mostly a list's end, and a
+        // look makes two of them each way (decision D1510).
+        let cfg = Config {
+            expect_change: cfg.expect_change.min(Config::action().expect_change),
+            ..cfg
+        };
         let held = s.refs.clone();
         let mut now = self.fresh(s).await?;
         let mut looked = Vec::new();

@@ -16576,3 +16576,23 @@ One Settings reply with the change lacked the page's `Navigate up`, which was th
 Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25 · A search right after a launch no longer waits 2 s at each list end (D1510)
+
+Android 14 in a Linux container, animations on, release builds in turn on the same device, `do` with one step right after a launch. The first three rows are `main` at dea33cb51 against the change on it, 10 runs per build, load 2.0 at the median and 4.8 at most, the animation scales read before and after the set. The others are `main` at dceae65c2 against the change on that, 12 or 4 runs per build, scales read back before every run.
+
+| Search | Runs per build | `main`, median / slowest s | change, median / slowest s |
+|---|---|---|---|
+| Fossify Calendar, `Start week on`, found | 10 | 12.6 / 13.6 | 6.6 / 7.6 |
+| Fossify Calendar, a name that is not there | 10 | 15.9 / 20.5 | 9.8 / 10.8 |
+| Fossify Calendar, another | 10 | 15.1 / 20.3 | 9.1 / 10.8 |
+| Material Files, drawer | 12 | 8.0 / 12.1 | 8.5 / 12.6 |
+| Material Files, a name that is not there | 12 | 8.2 / 14.4 | 9.1 / 13.3 |
+| A tab | 12 | 4.4 / 5.2 | 4.7 / 6.2 |
+| AntennaPod, a name that is not there | 12 | 4.8 / 7.3 | 5.0 / 6.6 |
+| Material Files, menu | 4 | 9.6 / 9.9 | 10.1 / 14.6 |
+| Six more | 4 | 1.5 to 4.2 | 1.5 to 4.5 |
+
+Every search ended the same on both builds, and in the calendar no setting was changed. In the last 8 of the 12 rounds the four searches in the middle were level: 8.0 and 8.5, 8.9 and 9.1, 4.4 and 4.4, 4.9 and 5.0 s.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
