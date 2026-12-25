@@ -16766,3 +16766,7 @@ Android 14 in a Linux container, Chromium WebView 125, animations on and read ba
 | a label around its checkbox | 6 | 6 right, 397 ms | 6 right, 397 ms |
 
 A page of rows that each sit alone in a block, with no bar: the same 7 of 10 taps landed on both builds, in 2 runs of 2 pages each. The three others are one row the foot of the screen cuts and one the head cuts, where Chromium gives the touch to the page and not to the button, and a `Row 29` that is refused because `Row 7` is on screen. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25: two faults only a real phone showed (D1700)
+
+An Honor X8 failed `scroll` until `Row 150` 5 of 5 on `main`, since its side gesture windows counted as covering the list, and every build said a tab off to the left was not there. `covered` now leaves out the system's own side strips, a row jump refused for anything but a cover falls back to a drag, and each way along a strip has six drags to itself. A loop of 5 runs per build on the phone: `Row 150` 0 of 5 on `main`, 5 of 5 now (569 to 744 ms); `List` 0 of 5 on `main`, 5 of 5 now (3.6 to 4.3 s). A draft that took only `android` and System UI as the strips' owner failed 0 of 5: `uiautomator dump --windows` shows theirs is `gesture`. `cargo test --locked -p phonedriver` on macOS: 57 and 284 passed, 0 failed. Not run: other phones with side windows, and the cost of the extra drags for a name that is nowhere.

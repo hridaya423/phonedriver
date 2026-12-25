@@ -11,7 +11,7 @@ use super::content::Scrolled;
 use super::*;
 use crate::daemon::session::{Way, looks};
 
-/// How many drags a `tap` makes in all, looking for text that is not on screen. Six show as much of a list as the
+/// How many drags a `tap` makes down a page, and again each way along a strip, looking for text that is not on screen. Six show as much of a list as the
 /// eight drags of a `scroll` that this began with, which was twice the most a recorded agent's `scroll` needed
 /// after such a tap was refused (1 or 4 drags, 8 runs). A `scroll` with `until` looks further. The bound is on how
 /// far the search looks, and so on its time (a miss costs 6.5 s, D140): a pull the system's gesture areas shorten
@@ -348,9 +348,9 @@ impl Actor {
 
     /// Looks for the text a `tap` named where the screen shows no such text, nothing close to it, and something that
     /// scrolls: the drags of the `scroll` the refusal used to name, each way in turn, until the text resolves, the
-    /// way ends (what scrolls says it goes no further, or two drags change nothing) or `LOOK_DRAGS`. A strip looked
-    /// along to its end is put back before it is looked along the other way, so that way starts where the agent saw
-    /// the strip and its drags are not spent on what the first way showed.
+    /// way ends (what scrolls says it goes no further, or two drags change nothing) or `LOOK_DRAGS`, which each way
+    /// along a strip has to itself. A strip looked along to its end is put back before it is looked along the other
+    /// way, so that way starts where the agent saw the strip and its drags are not spent on what the first way showed.
     ///
     /// A look that finds nothing puts the screen back, so a refused tap leaves it as the agent saw it. The rows get
     /// their refs from the table as it was before the look: left to the reads in between, a row that came back by
@@ -373,8 +373,11 @@ impl Actor {
         let mut stayed = false;
         let mut ways: std::collections::VecDeque<_> = looks(&now).into();
         while let Some(way) = ways.pop_front() {
+            if matches!(way.direction, Direction::Left | Direction::Right) {
+                left = LOOK_DRAGS;
+            }
             if left <= 0.0 {
-                break;
+                continue;
             }
             if let Some(same) = legs.iter().position(|leg| leg.way.holder == way.holder) {
                 let other_way = legs.remove(same);
