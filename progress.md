@@ -16619,22 +16619,30 @@ Eleven app jobs, 4 rounds per build: medians within the spread, end states right
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
-## 2026-12-25 · A search right after a launch no longer waits 2 s at each list end (D1510)
+## 2026-12-25 · A search right after a launch waits 2 s once at a list's end, not at every drag (D1510)
 
-Android 14 in a Linux container, animations on, release builds in turn on the same device, `do` with one step right after a launch. The first three rows are `main` at dea33cb51 against the change on it, 10 runs per build, load 2.0 at the median and 4.8 at most, the animation scales read before and after the set. The others are `main` at dceae65c2 against the change on that, 12 or 4 runs per build, scales read back before every run.
+Android 14 in a Linux container, animation scales set and read back before every run, release builds in turn on the same device, `do` or `tap` with one step right after a launch. The first version gave every drag 0.5 s.
 
-| Search | Runs per build | `main`, median / slowest s | change, median / slowest s |
+A list in a web view that draws 1.0 to 1.5 s after a drag, 10 runs per build, the page's own log for what was pressed:
+
+| Name | `main`, right / median s | first version | this change |
 |---|---|---|---|
-| Fossify Calendar, `Start week on`, found | 10 | 12.6 / 13.6 | 6.6 / 7.6 |
-| Fossify Calendar, a name that is not there | 10 | 15.9 / 20.5 | 9.8 / 10.8 |
-| Fossify Calendar, another | 10 | 15.1 / 20.3 | 9.1 / 10.8 |
-| Material Files, drawer | 12 | 8.0 / 12.1 | 8.5 / 12.6 |
-| Material Files, a name that is not there | 12 | 8.2 / 14.4 | 9.1 / 13.3 |
-| A tab | 12 | 4.4 / 5.2 | 4.7 / 6.2 |
-| AntennaPod, a name that is not there | 12 | 4.8 / 7.3 | 5.0 / 6.6 |
-| Material Files, menu | 4 | 9.6 / 9.9 | 10.1 / 14.6 |
-| Six more | 4 | 1.5 to 4.2 | 1.5 to 4.5 |
+| two drags down | 10 / 4.4 | 3 / 1.3 | 10 / 4.8 |
+| four drags down | 10 / 7.1 | 1 / 1.2 | 10 / 7.9 |
+| not there | 10 / 9.4 | 10 / 1.2 | 10 / 12.0 |
 
-Every search ended the same on both builds, and in the calendar no setting was changed. In the last 8 of the 12 rounds the four searches in the middle were level: 8.0 and 8.5, 8.9 and 9.1, 4.4 and 4.4, 4.9 and 5.0 s.
+Every miss of the first version was a wrong "no element matches". No run on any build pressed a wrong button.
+
+Fossify Calendar, `main` at 8f1f689ef against the change on it, load 2.3 at the median:
+
+| Search | Runs | `main`, median / slowest s | change, median / slowest s |
+|---|---|---|---|
+| `Start week on`, found | 10, 11 | 12.6 / 13.4 | 9.6 / 11.3 |
+| a name that is not there | 10, 11 | 16.5 / 20.8 | 12.8 / 14.1 |
+| another | 10, 10 | 15.1 / 16.6 | 12.2 / 13.1 |
+
+Same answers on both builds and no setting changed. The first version did these in 6.6, 9.8 and 9.1 s; the difference is the wait that finds a late list.
+
+The first version was also run on ten other searches in five apps (4 or 12 runs per build) and was neither faster nor slower beyond the spread; the change waits no less than it did.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.

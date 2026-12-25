@@ -2001,16 +2001,7 @@ fn row_icons(page: &Rendered, raw: &[phonedriver_core::raw::RawNode]) -> Vec<(Re
 }
 
 pub(super) fn unasked(params: &ActParams, action: Action) -> ActParams {
-    // A drag of a look waits no longer for a first change just after a launch (decision D1510).
-    let expect_change_ms = match action {
-        Action::Scroll { .. } => Config::action()
-            .expect_change
-            .map(|wait| wait.as_millis() as u64)
-            .map(|wait| params.expect_change_ms.unwrap_or(wait).min(wait)),
-        _ => params.expect_change_ms,
-    };
     ActParams {
-        expect_change_ms,
         action,
         approval: params.approval.filter(|a| *a == Approval::Autonomous),
         approved: None,
