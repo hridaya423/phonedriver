@@ -13938,3 +13938,15 @@ On a list of 30 rows that each have an `Add` button, scrolled down and tapped by
 **Rejected.** Hiding the keyboard for every web tap (a tap beside the focused field works and would pay for a hide). Tapping again when the click is lost (input is never sent twice).
 
 **Reopen if.** A WebView pulls the page back with the field wholly in view, or with the keyboard down.
+
+## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
+
+**Found.** A read of a page in a WebView is walked whole every time (D636), and nearly all of it was the app handing nodes over: 372 of 390 ms for an article of 657 nodes on Android 14 with WebView 125, against 2 ms of encoding. `getChild` with `FLAG_PREFETCH_SIBLINGS` answers Chromium's virtual nodes many times slower.
+
+**Choice.** At and under an `android.webkit.WebView` node the children are asked for depth-first and uninterruptible only. Everything above it keeps the sibling flag, which native screens need. The cache is still cleared before every read, so no node is older than before.
+
+**Shown by.** One read at the median: 404 to 41 ms for a shop list of 616 nodes, 152 to 86 ms for the article, 11 to 4 ms for a page of 77 nodes. Old, new and old asked back to back, 809 reads on five pages: the new read equalled the old ones in 800, and in the other nine, on a page that was changing, it equalled one of the two. A page that redraws every frame changed between any two reads, so only its time counts. Whole actions with animations on are in `progress.md`: a tap on the shop list 1,592 to 943 ms, none slower.
+
+**Rejected.** Keeping a WebView's nodes between reads, which would trust Chromium to announce every change. No prefetch at all reads about as fast here but costs a request per node, which D1364 saw queue behind frames on a phone.
+
+**Limits.** One WebView version, in a container. Pages under about 100 nodes gain nothing you would notice. Android 13 and later only; below that no flags are passed.
