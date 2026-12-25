@@ -16188,3 +16188,21 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 2026-12-24. Set a native SeekBar from its reported integer range
+
+The Android 8 baseline in main4/form-first swept Volume through both ends to set 30. A unique Android node whose bounds and current number agree with the rendered slider now supplies the first drag and rejects impossible values before touch. Repeated endpoints need no gesture. A changed range loses the shortcut and corrections use observed motion. The lookup uses checked_node because raw_node requires long press.
+
+On pd-slider-a3ef with PHONEDRIVER_AGENT_JAR=~/agent.jar (Blaze unavailable), cargo test --locked -p phonedriver --test all a_known_slider failed on b099af112 because asking for 11 on a 0–10 track left 10 instead of 3. With the change, cargo test --locked -p phonedriver --test all -- set:: guard:: passed 36 tests, including repeated min, max and numeric goals. Paired Windows app logs and timing remain pending.
+
+## 2026-12-25. Match SeekBar bounds after fractional scaling
+
+On Windows API 26, 005057b77 still sent 19 writes for Volume 112. Pruning recomputes height from the edges, changing 47 / 2.625 points by a fraction of a pixel. Compare the rendered rectangle to the raw rectangle clipped against itself so a smaller visible frame still fails.
+
+On pd-slider-clip, cargo test --locked -p phonedriver --test all a_known_slider with that fractional height failed on 005057b77 (10 instead of 3). After the fix, cargo test --locked -p phonedriver --test all set:: passed all 10 tests. Windows remeasurement pending.
+
+## 2026-12-25. Verify the actual endpoint after a native drag
+
+Temporary Linux probes on pd-slider-neg reproduced five false successes on ef578ce93. Ignored min and max stayed at 3 on a 0–10 range, 10 accepted 9, a maximum changed to 20 while the slider stopped at 10, and displayed 10 disagreed with raw 3. Native endpoints now require the current range to confirm the endpoint. Native integer requests require the exact number and a valid final read.
+
+PHONEDRIVER_AGENT_JAR=~/agent.jar cargo test --locked -p phonedriver --test all -- set:: guard:: --nocapture passed 37 tests including the temporary probe. All five returned not_set. A dropped connection returned device_gone, and clipped and duplicate identities still took the old gesture path. These simulated reads do not establish device timing. Windows confirmation pending.
