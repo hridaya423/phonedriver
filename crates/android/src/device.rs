@@ -685,7 +685,13 @@ impl AndroidDevice {
             .map_err(console_failed)
     }
 
-    async fn play(&self, g: Gesture, rest: bool, rested: bool) -> Result<()> {
+    async fn play(
+        &self,
+        g: Gesture,
+        rest: bool,
+        rested: bool,
+        position: Option<Value>,
+    ) -> Result<()> {
         let length = g
             .fingers
             .iter()
@@ -694,6 +700,9 @@ impl AndroidDevice {
             .max()
             .unwrap_or(0);
         let mut request = map::gesture_request(&g, self.density, rest);
+        if let Some(position) = position {
+            request["position"] = position;
+        }
         if rested {
             request["rested"] = true.into();
         }
@@ -1188,7 +1197,7 @@ impl DeviceInput for AndroidDevice {
             windows.map(|w| (w, std::time::Instant::now()));
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        self.play(g, false, false).await
+        self.play(g, false, false, None).await
     }
     /// Long-presses `target`, the node of `app`'s screen a caller resolved, with the platform's own long click
     /// (`performAction(ACTION_LONG_CLICK)`) instead of a finger held for `tap`'s `long` milliseconds (decision D1328).
@@ -1242,11 +1251,27 @@ impl DeviceInput for AndroidDevice {
             .await?;
         fill_reply(&reply)
     }
+    async fn fling_to_row(
+        &self,
+        g: Gesture,
+        app: &str,
+        list: &RawNode,
+        prefix: &str,
+        row: u32,
+    ) -> Result<()> {
+        let b = list.bounds;
+        let position = json!({
+            "package": app, "node": list.source_id, "window": list.window, "class": list.class,
+            "area": [b.x, b.y, b.x + b.w, b.y + b.h], "prefix": prefix, "row": row,
+        });
+        self.play(g, false, false, Some(position)).await
+    }
     async fn scroll(&self, g: Gesture) -> Result<()> {
-        self.play(gesture::brisk(g, REST_MS), true, true).await
+        self.play(gesture::brisk(g, REST_MS), true, true, None)
+            .await
     }
     async fn drag(&self, g: Gesture) -> Result<()> {
-        self.play(g, true, false).await
+        self.play(g, true, false, None).await
     }
     fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         *self.keys_for.lock().unwrap_or_else(|e| e.into_inner()) =

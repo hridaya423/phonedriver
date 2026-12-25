@@ -3853,6 +3853,8 @@ impl Actor {
         let mut moved_any = false;
         let mut last = None;
         let may_fling = frames_flow(&*device) && device.info().id.starts_with("android:");
+        let mut may_position =
+            max.is_none() && matches!(direction, Direction::Down | Direction::Up);
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let on_ios = !device.info().id.starts_with("android:");
         let mut cut_short = false;
@@ -4010,7 +4012,22 @@ impl Actor {
             });
             let done = if fling {
                 let started = self.begin_action();
-                device.gesture(g).await?;
+                if may_position
+                    && let Some(holder) = holder
+                    && let Some((prefix, row)) = numbered_row(&until, &now, holder)
+                    && let Some(tree) = self.shown()
+                    && let Ok(list) = s.refs.checked_node(&now, &tree, holder)
+                    && let Some(app) = tree
+                        .windows
+                        .iter()
+                        .find(|w| w.id == list.window)
+                        .and_then(|w| w.package.as_deref())
+                {
+                    may_position = false;
+                    device.fling_to_row(g, app, list, prefix, row).await?;
+                } else {
+                    device.gesture(g).await?;
+                }
                 Scrolled {
                     st: self.settle(cfg, started).await,
                     now: self.fresh(s).await?,

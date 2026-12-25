@@ -13753,3 +13753,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Rejected.** Cookies with a consent banner (the owner: no banners). No analytics on the site (the AEO work needs to know which answers send people). Analytics in the binary: D9 stands; nothing here touches the tool.
 
 **Reopen if** PostHog needs storage in the browser for a feature the owner wants, or a visitor's data appears in an event that it should not.
+
+## D1423. A distant numbered search can spend one fling on a collection scroll (10WH)
+
+On Android 14 the 1,000-row testbed advertised `ACTION_SCROLL_TO_POSITION` in ten reads. Reaching and tapping Row 999 took 36.32 and 38.34 seconds on b099af112. The first eligible fling carries the list identity and row in the same guarded request. Explicit limits keep the original gestures.
+
+The agent checks the live node as in D1328. A changed identity or covered window stops the request. Without the action or a matching sequence of at least three single-column items, the agent plays the original fling. Once it asks Android, even a false answer consumes the input. Only the settled screen can establish that the label was reached.

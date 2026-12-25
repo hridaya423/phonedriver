@@ -16188,3 +16188,9 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+## 10WH Android numbered scroll (base b099af112)
+
+D1423 adds one optional collection action to the guarded fling. The agent validates the live list and every direct row before dispatch. The search still settles, reads, and resolves the target. Explicit limits bypass the optimization.
+
+`rg -c 'collection 1000x1 jump=true' ~/honey/wh-evidence/round6/posrunlog` returned 10. This proves advertisement only. RecyclerView can omit item indices for rows bound before accessibility connected (crates/core/src/raw.rs), so a later fling can be the first eligible one. `rustfmt --edition 2024 --config skip_children=true --check` on the four edited Rust files and `git diff --check` passed. No local build or device run. Cloud validation still needs compilation, timed Row 400 and 999 searches through the immediate tap event, and explicit-limit and missing-index controls.

@@ -124,6 +124,43 @@ pub(super) fn moved_beyond(s: &Session, now: &Rendered, field: Option<Ref>) -> b
     })
 }
 
+fn numbered_label(label: &str) -> Option<(&str, i64)> {
+    let prefix = label.trim_end_matches(|c: char| c.is_ascii_digit());
+    Some((prefix, label[prefix.len()..].parse().ok()?))
+}
+
+pub(super) fn numbered_row<'a>(
+    until: &'a Target,
+    now: &Rendered,
+    holder: Ref,
+) -> Option<(&'a str, u32)> {
+    let Target::Text { text, role: None } = until else {
+        return None;
+    };
+    let (prefix, number) = numbered_label(text)?;
+    let row = u32::try_from(number).ok()?;
+    let list = &now.elements[now.index_of(holder)?];
+    let collection = list.collection?;
+    if prefix.trim().is_empty()
+        || text[prefix.len()..] != row.to_string()
+        || collection.cols != 1
+        || row >= collection.rows
+        || list.children.len() < 3
+    {
+        return None;
+    }
+    for &i in &list.children {
+        let child = &now.elements[i];
+        let item = child.position?;
+        if item.col != 0
+            || numbered_label(child.label.as_deref()?)? != (prefix, i64::from(item.row))
+        {
+            return None;
+        }
+    }
+    Some((prefix, row))
+}
+
 /// For a target like "Row 500" among rows labelled "Row 12", "Row 13": whether the target lies against `direction`,
 /// how many rows away it is, and how many rows are visible. Lets the search fling across a long list and come back
 /// instead of dragging a screen at a time.
@@ -135,16 +172,11 @@ pub(super) fn numbered_distance(
     let Target::Text { text, .. } = until else {
         return None;
     };
-    let split = |label: &str| -> Option<(String, i64)> {
-        let digits = label.len() - label.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-        let (head, tail) = label.split_at(label.len() - digits);
-        Some((head.to_string(), tail.parse().ok()?))
-    };
-    let (prefix, want) = split(text)?;
+    let (prefix, want) = numbered_label(text)?;
     let seen: Vec<i64> = now
         .elements
         .iter()
-        .filter_map(|e| split(e.label.as_deref()?))
+        .filter_map(|e| numbered_label(e.label.as_deref()?))
         .filter(|(p, _)| *p == prefix)
         .map(|(_, n)| n)
         .collect();
