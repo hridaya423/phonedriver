@@ -342,7 +342,11 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             absorbed: merged[i].clone(),
         });
     }
-    web_link_names(web_forms(name_buttons(fold_wrappers(drop_echoes(out)))))
+    let bar = |i| fixed_bar(tree, &children, &clipped, &web_above, i);
+    web_link_names(web_forms(name_buttons(fold_wrappers(
+        drop_echoes(out),
+        bar,
+    ))))
 }
 
 /// Flutter's `Semantics(identifier:)` around a button gives the id to a node of its own, with the button's bounds and
@@ -636,7 +640,7 @@ fn place(label: Option<u32>, bounds: Rect) -> (Option<u32>, [u32; 4]) {
 /// MagicOS wraps one control in unlabeled tappable layouts (three around the Settings search box) and names a card
 /// on the layout around its unlabeled button (the Light and Dark cards, "Dark,Selected"). Either way the screen holds
 /// one control, and so is a group named like its only child or an inert copy lying on a control. An unlabeled row the list has almost scrolled away shows a few points of nothing.
-fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
+fn fold_wrappers(mut nodes: Vec<Node>, page_bar: impl Fn(usize) -> bool) -> Vec<Node> {
     let mut kids: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         if let Some(p) = n.parent {
@@ -677,7 +681,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
                 Role::Other => true,
                 _ => false,
             };
-            if wrapper {
+            if wrapper && !page_bar(n.raw) {
                 drop[i] = true;
                 continue;
             }
@@ -694,6 +698,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             && nodes[c].label.is_some()
             && kids[c].is_empty()
             && in_page[i]
+            && !page_bar(n.raw)
         {
             drop[i] = true;
             continue;
@@ -740,6 +745,7 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
             continue;
         }
         if n.label.is_none()
+            && !page_bar(n.raw)
             && n.actions
                 .difference(Actions::TAP | Actions::LONG_PRESS)
                 .is_empty()

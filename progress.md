@@ -16750,3 +16750,19 @@ Three scrolls in a row on each long page, 8 runs per build, each reply held agai
 | Article, up | 1,190 / 1,610 | 843 / 1,061 |
 
 `android-agent/test.sh` passes. No Rust code changed.
+
+## 2026-12-25 · A fixed bar around one button is seen as a bar (D1610)
+
+Android 14 in a Linux container, Chromium WebView 125, animations on and read back before every run, release builds of `main` (b27ab0522) and of the change in turn on the same device. Load 3.9 at most. Judged from the page's own click log:
+
+| Tap | Runs per build | `main` | change |
+|---|---|---|---|
+| a row under a one-button bar at the foot | 10 | 10 pressed the bar and said `ok` | 10 refused, `under the page's bar`, nothing pressed |
+| a row under a one-button bar at the head, page scrolled | 10 | 10 pressed the bar and said `ok` | 10 pressed the row (2.1 s) |
+| a row under a cookie banner with one `Accept` | 10 | 10 pressed `Accept` and said `ok` | 10 refused, nothing pressed |
+| a row under a `nav` bar | 10 | 10 refused | 10 refused |
+| the bar's own button | 10 | 10 right, 528 ms | 10 right, 529 ms |
+| a card with a button inside | 10 | 10 right, 508 ms | 10 right, 499 ms |
+| a label around its checkbox | 6 | 6 right, 397 ms | 6 right, 397 ms |
+
+A page of rows that each sit alone in a block, with no bar: the same 7 of 10 taps landed on both builds, in 2 runs of 2 pages each. The three others are one row the foot of the screen cuts and one the head cuts, where Chromium gives the touch to the page and not to the button, and a `Row 29` that is refused because `Row 7` is on screen. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
