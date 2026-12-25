@@ -13803,3 +13803,10 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Evidence.** Android 14 in a Linux container, software encoder, testbed on a still tab, release build, old and new in turn, 4 runs of 90 s each: the agent 1.6, 1.7, 2.3, 2.3% of a core before and 1.1, 1.1, 1.2, 1.1% after. `record start`, median of 8, 138 to 178 ms before and 146 to 185 ms after; `screenshot` 10 to 15 ms and 10 to 12 ms.
 
 **Rejected.** 100 ms: `record start` answered about 90 ms later (283, 136, 141 ms before; 249, 213, 239 ms after).
+## D1423. A search can match its own input (2026-12-24)
+
+After `Search = Tokyo`, the next `Tokyo` in a `do` matched the focused textbox exactly. The buttons included both “Tokyo, Japan” and “Tama, Tokyo, Japan”. Tapping the field left the picker open, so the next step looked elsewhere for Add city.
+
+When a plain tap repeats the value just set in a single public Search field and the focused input still holds it, keep the normal tap resolver’s ambiguity if every match is an enabled, tappable button and at least two labels differ after normalization. Include the input ref so the caller can choose it too. Explicit targets and standalone taps keep their usual meaning.
+
+A separate scan of button labels stopped a valid field tap for “Oslo” when “Search for Oslo in all locations” was visible. The resolver treats that label as too long. Reusing its choices preserves unique matches and leaves missing targets to the existing recovery path.

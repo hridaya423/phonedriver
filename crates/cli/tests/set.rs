@@ -1286,3 +1286,108 @@ async fn a_toggle_the_app_does_not_turn_is_not_reported_and_its_tap_is_sent_once
     );
     assert!(!rig.form.lock().unwrap().terms);
 }
+
+#[tokio::test]
+async fn repeated_search_does_not_tap_the_focused_query() {
+    fn screen(query: &str, first: &str) -> RawTree {
+        let mut nodes = vec![
+            json!({"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}),
+            json!({"p":0,"w":1,"cls":FIELD,"text":query,"b":[0,10,360,60],"f":"vVeEF","a":["tap","set_text"]}),
+        ];
+        if query.is_empty() {
+            nodes[1]["desc"] = json!("Search");
+        } else {
+            for (i, name) in [
+                first,
+                "Yokohama, Kanagawa, Japan",
+                "Tama, Tokyo, Japan",
+                "Ota City, Tokyo, Japan",
+                "Setagaya City, Tokyo, Japan",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let y = 80 + i * 60;
+                nodes.push(json!({"p":0,"w":1,"cls":BUTTON,"text":name,"b":[0,y,360,y+50],"f":"vVe","a":["tap"]}));
+            }
+        }
+        let tree = json!({"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":nodes});
+        RawTree::from_android_json(&tree.to_string(), Scale { density: 1.0 }).unwrap()
+    }
+    for (query, first, target, expected_y) in [
+        ("Tokyo", "Tokyo, Japan", json!({"text":"Tokyo"}), None),
+        ("tokyo", "Tokyo, Japan", json!({"text":"tokyo"}), None),
+        ("Tokyo", "Tokyo", json!({"text":"Tokyo"}), Some(80.0)),
+        ("Tokyo", "Tokyo, Japan", json!({"ref":"e3"}), Some(80.0)),
+        ("Oslo", "Oslo, Norway", json!({"text":"Oslo"}), Some(80.0)),
+        (
+            "Oslo",
+            "Search for Oslo in all locations",
+            json!({"text":"Oslo"}),
+            Some(10.0),
+        ),
+        ("Tokyo", "Tokyo, Japan", json!({"ref":"e2"}), Some(10.0)),
+        (
+            "Tokyo",
+            "Tokyo, Japan",
+            json!({"text":"Tokyo","role":"text_field"}),
+            Some(10.0),
+        ),
+        (
+            "Tokyo",
+            "Tokyo, Japan",
+            json!({"text":"Tokyo, Japan"}),
+            Some(80.0),
+        ),
+        ("ear", "Clear text", json!({"text":"ear"}), Some(10.0)),
+        ("text", "Clear text", json!({"text":"text"}), Some(10.0)),
+    ] {
+        let fake = Arc::new(FakeDevice::new(vec![screen("", first)]));
+        fake.on_text(move |_| Some(vec![screen(query, first)]));
+        let home = tempfile::tempdir().unwrap();
+        let daemon = Daemon::new(
+            Arc::new(OneDevice(fake.clone())),
+            Config {
+                home: home.path().to_owned(),
+            },
+        );
+        daemon.call("s", "snapshot", json!({})).await.unwrap();
+        let steps = [
+            pairs(&[("Search", query)]),
+            json!({"kind":"tap","target":target}),
+        ];
+        let reply = daemon
+            .call("s", "batch", json!({"reach": true, "steps": steps}))
+            .await
+            .unwrap();
+        let calls = fake.calls();
+        let typed = calls
+            .iter()
+            .position(|c| matches!(c, Call::Text(_)))
+            .unwrap();
+        let taps: Vec<_> = calls[typed + 1..]
+            .iter()
+            .filter_map(|c| match c {
+                Call::Gesture(g) => Some(g.fingers[0][0].at),
+                _ => None,
+            })
+            .collect();
+        if let Some(y) = expected_y {
+            assert!(reply["failed"].is_null());
+            assert!(matches!(taps.as_slice(), [p] if (y..y+50.0).contains(&p.y)));
+            continue;
+        }
+        assert!(taps.is_empty());
+        let failure = &reply["failed"];
+        assert_eq!(failure["step"], 2);
+        assert_eq!(failure["error"]["code"], -32008);
+        let choices = failure["error"]["data"]["matches"].as_array().unwrap();
+        for city in ["Tokyo, Japan", "Tama, Tokyo, Japan"] {
+            assert!(
+                choices
+                    .iter()
+                    .any(|line| line.as_str().unwrap().ends_with(&format!("\"{city}\"")))
+            );
+        }
+    }
+}
