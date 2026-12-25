@@ -1653,6 +1653,10 @@ async fn a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it() {
         panic!("the last call is the tap: {:?}", fake.calls());
     };
     assert_eq!(tap.fingers[0][0].at, Point { x: 180.0, y: 175.0 });
+    assert_eq!(
+        r["changed"], false,
+        "the tap changed nothing on the screen it was aimed on, whatever the scrolls did: {r}"
+    );
     let text = r["observation"]["text"].as_str().unwrap();
     assert!(
         text.contains("\"Row 6\"") && text.contains("\"Shop\""),

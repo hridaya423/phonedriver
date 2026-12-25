@@ -46,6 +46,9 @@ pub enum NoChange {
     Before,
     /// Nothing was drawn after the tap or before it, yet the element list changed (decision D260).
     Undrawn,
+    /// Something drew after a tap this call scrolled or hid the keyboard for, and no element changed: the changes listed
+    /// came before the tap (decision D1516).
+    Unlisted,
     /// `back` sent an edge swipe over a web view and the page did not go back (decisions D260, D270).
     WebBack,
     /// The video had not caught up with the device when the settle answered: by `ms` at least, by the device's clock
@@ -60,6 +63,9 @@ impl NoChange {
             NoChange::Drew { r#ref, .. } => Some(format!(
                 "`phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @{ref}` that element"
             )),
+            NoChange::Unlisted => {
+                Some("`phonedriver screenshot` shows whether it took the tap".into())
+            }
             NoChange::Covered { panel: true, .. } => {
                 Some("`phonedriver press back` usually closes it, or tap what it holds".into())
             }
@@ -97,6 +103,10 @@ impl NoChange {
             }
             NoChange::Undrawn => {
                 "nothing was drawn after the tap; the changes below drew nothing".into()
+            }
+            NoChange::Unlisted => {
+                "something drew after the tap, but no element changed; what is new came before it"
+                    .into()
             }
             NoChange::WebBack => "no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address".into(),
             NoChange::Behind { ms } => format!("no change seen, but {}", behind(*ms)),

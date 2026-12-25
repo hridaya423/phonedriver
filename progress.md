@@ -16585,6 +16585,24 @@ The same steps in Material Files (`New folder`) and Files, 6 runs per build: 6 o
 
 `android-agent/test.sh` passes. No Rust code changed.
 
+## 2026-12-25 · A tap right after a scroll to the end of a list was lost and told as done (D1515, D1516)
+
+Android 14 in a Linux container, animations on and read back before every run, release builds of `main` (dceae65c2) and of the change in turn on the same device, 10 runs per build and row. Counted from what the app has or shows after the call. Load 1.6 to 4.5.
+
+| Call | `main`, right | change, right | `main`, median ms | change, median ms |
+|---|---|---|---|---|
+| OpenOdo, `do` that fills a vehicle and taps `Save` | 0 | 10 | 3,180 | 3,360 |
+| Contacts, `tap More fields` with the keyboard open | 0 | 10 | 1,146 | 1,333 |
+| Settings, `tap About phone` | 9 | 10 | 2,330 | 2,464 |
+| Settings, bare `scroll`, then `tap` | 8 | 10 | 1,981 | 2,143 |
+| Settings, `scroll until`, then `tap` | 10 | 10 | 2,525 | 2,630 |
+| Settings, a row in the middle of the list | 10 | 10 | 1,105 | 1,097 |
+
+Every wrong run on `main` answered `ok`. Eleven app jobs, 3 rounds per build: no job slower beyond its spread. Markor's lost `OK` is another fault and is not cured by this.
+
+After review, on the build with the two fixes: a test page with an icon button 30 rows down that only changes its picture, `tap` and `do` in turn, 4 runs each. All 8 replies say that something drew, one of them that it was the icon, and the app's log has one tap each. A button that draws nothing says the same in 7 of 8 runs, because the list's scrollbar fades out after the scroll; the hint names a screenshot. Before the fix the reply said `no change after 1479ms` for the same tap. `More fields` 5 of 5 and OpenOdo's `Save` 5 of 5 right again.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, and so does `guard_property::` with `PROPTEST_CASES=60`, because D1516 changes which screen a tap is judged against after the guard has looked at it. One line was added to an existing test: `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` now fails if a scroll is told as the effect of a tap.
 ## 2026-12-25 · The page that leaves is no longer listed as part of the new one (D1530)
 
 Android 14 in a Linux container, real apps, animations on and read back before every run, release builds in turn on the same device. Each tap's reply is held against a snapshot 2 s later. A text that was on the page before and is gone by then is counted as left over.

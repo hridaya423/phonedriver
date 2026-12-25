@@ -382,6 +382,7 @@ pub fn spawn(
         keyboard_hidden: false,
         keyboard_since: None,
         aimed_on: None,
+        made_way: None,
         warm: None,
         opened: None,
         started_cold: false,
@@ -538,6 +539,8 @@ struct Actor {
     keyboard_since: Option<Instant>,
     /// The screen the last tap was aimed on, for what a tap on a control with a state is checked against (D379).
     aimed_on: Option<Rendered>,
+    /// The screen the agent has, while a tap it made way for is judged against the one it was aimed on.
+    made_way: Option<Rendered>,
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
