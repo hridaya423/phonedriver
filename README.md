@@ -304,11 +304,11 @@ Wi-Fi from Windows uses a small addition to idevice, the library phonedriver tal
 
 **How do I let Claude control my Android phone?** Run `claude mcp add phonedriver -- npx -y phonedriver mcp`, turn on USB debugging, and plug the phone in.
 
-**Does it work with an iPhone?** Yes, from a Mac with Xcode, on the Simulator or on an iPhone or iPad. `phonedriver ios setup` signs the runner with your Apple developer team, and `phonedriver wifi on` lets you unplug the cable.
+**Does it work with an iPhone?** Yes. A real iPhone or iPad works from a Mac with Xcode, or [from Windows](#iphone-from-windows) with no Mac and a free Apple ID. The Simulator needs a Mac. On a Mac, `phonedriver ios setup` signs the runner with the team from your Apple Development certificate, and `phonedriver wifi on` lets you unplug the cable.
 
 **Can I control an iPhone from Windows?** Yes, on the cable or over Wi-Fi: see [iPhone from Windows](#iphone-from-windows). The runner is built on GitHub's macOS machines and you sign it with Sideloadly.
 
-**Why does an iPhone need a Mac, and why does the signing expire?** Apple lets a computer drive an iPhone only through its developer tools: a small test app (the runner) that Xcode builds and signs with your Apple ID. A free Apple ID's signature lasts 7 days and a paid developer account's a year; when it has run out, the next phonedriver command signs the runner again by itself, with the phone attached and unlocked. The Simulator needs no signing. phonedriver never enters a passcode and can't pass Face ID on a real phone, on purpose: unlock it yourself, and it stays awake while the agent works.
+**Why does an iPhone need signing, and why does it expire?** Apple lets a computer drive an iPhone only through its developer tools: a small test app (the runner) signed with your Apple ID. Xcode does that on a Mac, and Sideloadly on Windows. A free Apple ID's signature lasts 7 days and a paid developer account's a year. When it has run out, on a Mac the next phonedriver command signs the runner again by itself, with the phone attached and unlocked; on Windows you sign it again with Sideloadly. The Simulator needs no signing. phonedriver never enters a passcode and can't pass Face ID on a real phone, on purpose: unlock it yourself, and it stays awake while the agent works.
 
 **Can my agent buy things with it?** Not without your answer, unless you have told it to run autonomously. See [Asking before it pays](#asking-before-it-pays).
 

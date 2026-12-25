@@ -46,13 +46,17 @@ function cleanMd(md: string): string {
     .replace(/^:::\s*$/gm, "");
 }
 
-export function page(section: Section, slug: string): Page {
-  const src = readFileSync(join(process.cwd(), "content", section, `${slug}.md`), "utf8");
+export const page = (section: Section, slug: string) => load(join(section, `${slug}.md`), `/${section}/${slug}/`);
+
+export const compareHub = () => load("compare-hub.md", "/compare/");
+
+function load(file: string, path: string): Page {
+  const src = readFileSync(join(process.cwd(), "content", file), "utf8");
   const { meta, body } = front(src);
   const text = body.replaceAll("{{SITE}}", SITE_URL).replaceAll("{{REPO}}", REPO).replaceAll("{{BOOT}}", BOOT);
   const toc: Toc = [];
   const html = render(text, toc);
-  return { meta, text, html, blocks: splitBlocks(html), toc, path: `/${section}/${slug}/`, faq: questions(text) };
+  return { meta, text, html, blocks: splitBlocks(html), toc, path, faq: questions(text) };
 }
 
 /** The `## Questions` section of a page, as question and answer pairs: each `###` heading and the paragraph under it. */

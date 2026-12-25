@@ -93,7 +93,8 @@ Method, raw samples and every run: [phonedriver.dev/benchmarks](https://phonedri
 | Android emulator | adb |
 | Android phone or tablet | adb and USB debugging |
 | iOS Simulator | a Mac with Xcode |
-| iPhone or iPad | a Mac with Xcode and an Apple developer team |
+| iPhone or iPad from a Mac | Xcode and an Apple Development certificate |
+| iPhone or iPad from Windows, no Mac | Apple Devices, Sideloadly and a free Apple ID ([steps](https://phonedriver.dev/docs/iphone-from-windows/)) |
 
 Clients: Claude Code, Codex, Cursor, VS Code and any MCP client that starts a stdio server. An agent with only a shell can run the same commands as a CLI.
 

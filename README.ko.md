@@ -183,7 +183,7 @@ phonedriver는 텔레메트리를 전송하지 않습니다. GitHub에서 처음
 
 **Claude가 내 Android 스마트폰을 제어하게 하려면 어떻게 하나요?** `claude mcp add phonedriver -- npx -y phonedriver mcp`를 실행하고, USB 디버깅을 켠 뒤, 스마트폰을 연결하세요.
 
-**iPhone에서도 작동하나요?** 네. Xcode가 설치된 Mac에서 시뮬레이터나 iPhone, iPad로 사용할 수 있습니다. `phonedriver ios setup`은 Apple developer team으로 러너에 서명하고, `phonedriver wifi on`을 쓰면 케이블을 뺄 수 있습니다.
+**iPhone에서도 작동하나요?** 네. 실제 iPhone이나 iPad는 Xcode가 설치된 Mac에서도, [Windows에서도](https://phonedriver.dev/docs/iphone-from-windows/) 사용할 수 있습니다. Windows에서는 Mac 없이 무료 Apple ID로 됩니다. 시뮬레이터에는 Mac이 필요합니다. Mac에서 `phonedriver ios setup`은 Apple developer team으로 러너에 서명하고, `phonedriver wifi on`을 쓰면 케이블을 뺄 수 있습니다.
 
 **에이전트가 이것으로 물건을 살 수 있나요?** 사용자의 답이 없으면 살 수 없습니다. 자율적으로 실행하라고 지시한 경우는 예외입니다. [결제 전에 확인하기](#결제-전에-확인하기)를 참고하세요.
 

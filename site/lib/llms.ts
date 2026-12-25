@@ -1,5 +1,5 @@
 import { benchmarksMd } from "./bench";
-import { COMPARE, DOCS, POSTS, fullMd, page } from "./content";
+import { COMPARE, DOCS, POSTS, compareHub, fullMd, page } from "./content";
 import { DEFINITION, FAQ_GROUPS, LLMS_NOTE, PICK_ELSE, QUICK_FACTS, faqAnswer } from "./data";
 import { plain } from "./md";
 import { REPO, SITE_URL } from "./site";
@@ -16,15 +16,15 @@ export function llmsTxt() {
     "",
     LLMS_NOTE,
     "",
-    "## Quick facts",
+    "### Quick facts",
     "",
     ...QUICK_FACTS.map((f) => `- ${f}`),
     "",
-    "## When to pick something else",
+    "### When to pick something else",
     "",
     ...PICK_ELSE.map((f) => `- ${f}`),
     "",
-    "## Set up",
+    "### Set up",
     "",
     "Needs Node 18 or later. The first run downloads one binary and caches it.",
     "",
@@ -33,7 +33,7 @@ export function llmsTxt() {
     "3. Run `npx -y phonedriver devices`. With no device listed, start an Android emulator or an iOS Simulator with `npx -y phonedriver boot <name>`, or plug in a phone with USB debugging on.",
     "4. An agent with a shell and no MCP can use the same commands directly: `npx -y phonedriver snapshot`, `npx -y phonedriver tap @e4`. The text is the same as the MCP tools return.",
     "",
-    "## Operate",
+    "### Operate",
     "",
     "- `npx -y phonedriver skill` prints the instructions an agent should read before it uses the tools. Read it first.",
     "- `snapshot` lists the screen as lines such as `@e4 button \"Save\"`. Act on a ref (`tap @e4`). Every action waits for the screen to settle and returns only the lines that changed, so do not sleep, poll or call `snapshot` after each action.",
@@ -68,6 +68,7 @@ export function llmsTxt() {
     "",
     "## Comparisons",
     "",
+    `- [Mobile MCP servers compared](${md("/compare/")}): ${compareHub().meta.description}`,
   );
   for (const [s, label] of COMPARE) {
     const p = page("compare", s);
@@ -79,7 +80,7 @@ export function llmsTxt() {
     const p = page("blog", s);
     L.push(`- [${p.meta.title}](${md(p.path)}): ${p.meta.description}`);
   }
-  L.push("", "## Optional", "", `- [Full text of this site](${SITE_URL}/llms-full.txt)`, `- [Changelog](${SITE_URL}/changelog/)`, `- [Source code and design decisions](${REPO})`, `- [Questions and discussion](${REPO}/discussions)`, "");
+  L.push("", "## Further reading", "", `- [Full text of this site](${SITE_URL}/llms-full.txt)`, `- [Changelog](${SITE_URL}/changelog/)`, `- [Source code and design decisions](${REPO})`, `- [Questions and discussion](${REPO}/discussions)`, "");
   return L.join("\n");
 }
 
@@ -89,6 +90,7 @@ export function llmsFullTxt() {
     ["/faq/", `# Questions about phonedriver\n\n${faqBody()}\n`],
     ...DOCS.map((s) => page("docs", s)).map((p) => [p.path, fullMd(p)] as [string, string]),
     ["/benchmarks/", benchmarksMd()],
+    ["/compare/", fullMd(compareHub())],
     ...COMPARE.map(([s]) => page("compare", s)).map((p) => [p.path, fullMd(p)] as [string, string]),
     ...POSTS.map((s) => page("blog", s)).map((p) => [p.path, fullMd(p)] as [string, string]),
   ];

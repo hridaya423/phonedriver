@@ -140,7 +140,7 @@ for (const c of cases) {
   if (got !== c.category) fail("GUARD PLAYGROUND DISAGREES WITH guard.rs", JSON.stringify(c.label), "guard.rs:", c.category, "playground:", got);
 }
 for (const [f, p] of pages) if (p.html.includes('<g id="fm">')) fail("FOOTER MARK INLINED", relative(OUT, f));
-for (const f of ["assets/footer-mark.svg", "sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt", "blog/feed.xml", "404.html", "favicon.svg", "benchmarks/data/speed-samples.csv", "og/docs.png", "faq/index.md"])
+for (const f of ["assets/footer-mark.svg", "sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt", "blog/feed.xml", "404.html", "favicon.svg", "benchmarks/data/speed-samples.csv", "og/docs.png", "faq/index.md", "compare/index.md"])
   if (!existsSync(join(OUT, f))) fail("MISSING", f);
 console.log("pages", [...pages.keys()].filter((f) => !f.includes("_not-found")).length, "ld types", [...types].filter(Boolean).sort(), "problems", bad);
 process.exit(bad ? 1 : 0);

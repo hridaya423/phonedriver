@@ -146,7 +146,7 @@ export const FAQ_EXTRA = [
   ],
   [
     "Does it need root or a jailbreak?",
-    "No. Android runs as the standard `adb` shell user via `app_process` (the scrcpy pattern); iOS signs an XCTest runner with your Apple developer team."
+    "No. Android runs as the standard `adb` shell user via `app_process` (the scrcpy pattern); iOS uses an XCTest runner signed with your own Apple ID, from a Mac with Xcode or from Windows with Sideloadly."
   ],
   [
     "Does it run on Windows and Linux?",

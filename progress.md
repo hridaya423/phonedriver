@@ -16463,3 +16463,13 @@ An Honor X8 (Android 13, MagicOS), release builds of `main` and of `main` with #
 | Second read 150 ms after one that found the screen just settled | 6.5 to 9 ms | 72.5 ms |
 
 Every launch and switch showed the right screen. The last row is a cost: the worker fetches one node at a time (338 ms once in the log), so it is not ready for a read that follows at once, and that read walks the tree. Starting the worker 300 ms sooner changed nothing (73 ms) and was dropped; ten launches of that build gave 1,180 ms at the median.
+
+## 2026-12-25 · An answer on /compare/, and one iPhone fact in every README
+
+AI assistants answer "which mobile MCP server" from pages that compare tools by job. `/compare/` was a list of links with no answer, no Markdown copy and no line in `llms.txt`. It now has the answer by job, eight tools side by side, what was and was not measured, and three questions, from `site/content/compare-hub.md`. The page's heading and list are unchanged.
+
+The README FAQ (English, Chinese, Japanese, Korean) and the npm README said a real iPhone needs a Mac. They now say it also works from Windows. The npm page changes with the next npm release. `llms.txt` keeps H2 for sections of links only.
+
+`pnpm typecheck` printed no error and `pnpm check` on the built site printed `problems 0`. `/compare/` was looked at in headless Chrome at 1280 and 390 px, with no sideways scroll.
+
+Open: `docs/reference.md` says a free Apple ID on a Mac was not run; `site/content/docs/iphone.md` says it works.

@@ -183,7 +183,7 @@ phonedriver はテレメトリーを送信しません。GitHub からの最初�
 
 **Claude に Android スマートフォンを操作させるには?** `claude mcp add phonedriver -- npx -y phonedriver mcp` を実行し、USB デバッグを有効にして、スマートフォンを接続します。
 
-**iPhone でも動きますか?** はい。Xcode を入れた Mac から、シミュレーターでも、iPhone や iPad でも動きます。`phonedriver ios setup` が Apple developer team でランナーに署名し、`phonedriver wifi on` でケーブルを抜けます。
+**iPhone でも動きますか?** はい。実機の iPhone や iPad は、Xcode を入れた Mac からでも、[Windows から](https://phonedriver.dev/docs/iphone-from-windows/)でも動きます。Windows では Mac は不要で、無料の Apple ID で使えます。シミュレーターには Mac が必要です。Mac では `phonedriver ios setup` が Apple developer team でランナーに署名し、`phonedriver wifi on` でケーブルを抜けます。
 
 **エージェントはこれで買い物ができますか?** あなたの返答なしにはできません。ただし、自律的に実行するよう指示した場合は除きます。[支払う前に確認する](#支払う前に確認する) をご覧ください。
 

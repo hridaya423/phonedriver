@@ -183,7 +183,7 @@ phonedriver 不发送任何遥测数据。首次从 GitHub 下载之后，它只
 
 **如何让 Claude 控制我的 Android 手机？** 运行 `claude mcp add phonedriver -- npx -y phonedriver mcp`，打开 USB 调试，然后插上手机。
 
-**它支持 iPhone 吗？** 支持，需要装有 Xcode 的 Mac，可以用模拟器，也可以用 iPhone 或 iPad。`phonedriver ios setup` 用你的 Apple 开发者团队给 runner 签名，`phonedriver wifi on` 让你可以拔掉数据线。
+**它支持 iPhone 吗？** 支持。真实的 iPhone 或 iPad 可以通过装有 Xcode 的 Mac 使用，也可以[通过 Windows](https://phonedriver.dev/docs/iphone-from-windows/) 使用，无需 Mac，免费的 Apple ID 即可。模拟器需要 Mac。在 Mac 上，`phonedriver ios setup` 用你的 Apple 开发者团队给 runner 签名，`phonedriver wifi on` 让你可以拔掉数据线。
 
 **我的智能体能用它买东西吗？** 没有你的回答不行，除非你已经告诉它自主运行。见[付款前先询问](#付款前先询问)。
 
