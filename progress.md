@@ -16231,3 +16231,10 @@ Return the last aligned offset when every pair agrees and adjacent cross-pairs l
 Linux wh-fixrows, 1043a679a vs this revision, scripts in ~/honey/wh-evidence/rows. `bash rss.sh 2048` took 592 ms vs 3.04 µs. `/tmp/rss 10000` took 18.35 s vs 14.38 µs with VmHWM 3,872 vs 2,652 KiB. Both use identical, evenly spaced snapshots. At 128 repeated labels `bash run.sh` gave 1.7700 vs 0.0004 ms. Moving one destination by half a point in `bash jitter.sh` took 1.7349 ms on the general path.
 
 `cargo fmt --check` passed. `rustc -O --edition 2024 check.rs -o /tmp/d && /tmp/d` matched b099af112 on 50,003 cases. With the snapshot agent JAR and target, `cargo test --locked -p phonedriver --lib` passed all 63 and `PROPTEST_CASES=50000 cargo test --locked -p phonedriver --lib movement_matches` passed the expanded float and tie property.
+## 2026-12-24. Spelling suggestions use three rows
+
+On wh-fixsimilar (Linux, b099af112), `rustc -O measure.rs` and nine batches per case showed 4096 by 4096 exact scoring drop from 49.22 to 19.40 ms and peak RSS from 133344 to 2312 KiB. Rejecting impossible length gaps after lowercasing cut 100 comparisons of 24 by 2048 from 10.78 to 0.132 ms. Similar lengths still cost quadratic time.
+
+`rustc -O proof.rs && ./proof` compared the old matrix with exact and bounded scores at 0.1 and 0.3. All 619369 ordered pairs matched (all strings through length four over a, B, İ, Σ, 😀 plus six boundary and normalization examples). `cargo fmt --check` passed. Blaze was absent. The CLI dev dependency still builds Android with --no-default-features, so the library run used an existing agent JAR.
+
+`PHONEDRIVER_AGENT_JAR=$PWD/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. No device run.

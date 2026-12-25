@@ -32,7 +32,7 @@ use phonedriver_core::requests;
 use phonedriver_core::scope::AppScope;
 use phonedriver_core::settings::{SettingOp, SettingReply};
 use phonedriver_core::settle::{Config, Detector, Input, State};
-use phonedriver_core::similar::{SUGGEST_WITHIN, normalized_distance};
+use phonedriver_core::similar::{SUGGEST_WITHIN, distance_within};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
