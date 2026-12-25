@@ -16383,3 +16383,24 @@ With the snapshot jar, `cargo test --locked --offline -p phonedriver --test all 
 **Only preserve ambiguity the resolver found.** On wh-clock3, replayed 13 daemon requests with `cargo test --locked --offline -p phonedriver --test all repeated_search -- --nocapture` and temporary timing around the batch. On main b099af112, “Oslo” with “Search for Oslo in all locations” tapped the field in 758 ms. PR head 2a3dd6ed5 stopped in 255 ms. The revised guard preserves the field tap (759 ms) and matches main on all ten controls including a result ref and unique short label. Reconstructed London, Tokyo and tokyo lists changed from field taps (759 ms) to choices without gestures (255–257 ms). Single simulated trials cannot establish whole-job savings. An intentional field tap amid genuinely ambiguous results still needs a ref or role.
 
 With the snapshot jar, `cargo test --locked --offline -p phonedriver --test all set::` passed all 10 tests and `cargo clippy --locked --offline -p phonedriver --lib --test all -- -D warnings` passed. Removed wh-clock3.
+## 2026-12-24 · 10WH reply masking
+
+Prepared escaped forms and separator-free characters once per reply, including error data. The spaced matcher reserves space for the exact character count. Nothing persists across replies.
+
+On wh-fixmask (Linux, no Blaze), ran the serial harness with `cargo build --locked --release -p phonedriver` and `WH_SERIAL=1` against b099af112 and the change. Median thread CPU for masking 500 structured elements with 20 synthetic placeholders fell from 14.445 to 1.167 ms. A 237-byte action fell from 16.10 to 6.31 µs. A 25,921-byte plain reply rose from 410 to 436 µs. These exclude device time and serialization.
+
+`cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 4 existing tests and a temporary differential probe. All 8,788 serialized comparisons matched across hide and hide_own, including errors, overlaps, escapes, spacing, cuts and exempt pixels. The probe caught separate mutations removing spaced, escaped and cut masking or the pixel exemption. No device used.
+
+### #103 follow-up · borrowed patterns and plain replies
+
+The raw form now borrows the original string. Spaced matching borrows its suffix and scans candidate starts in the reply, keeping only nonoverlapping byte ranges. This removes the normalized character copy and the full reply character buffer. Distinct escaped forms still occupy memory until masking returns. Dropping them does not guarantee erasure.
+
+On wh-maskrisk, reran the release harness above against b37293de2 and this revision with 20 synthetic placeholders. Median masking CPU fell from 450.49 to 119.70 µs for 25,921 plain bytes, 6.38 to 3.68 µs for 237 bytes and 1.211 to 0.823 ms for 500 elements. A repeat measured 118.43 µs, 3.60 µs and 0.844 ms.
+
+The same Cargo test commands passed 6 integration checks and 5 library checks including the temporary probe. Its 62,500 serialized comparisons against b099af112 matched byte for byte, including overlapping repeats, multibyte starts, Unicode whitespace, escaped controls, cuts, separator-only values and both sides of the spacing threshold. The first integration build lacked two SDK JSON fixtures in the remote copy. Restoring packaging/sdk from HEAD fixed the build.
+
+### 2026-12-25 · #103 adjacent spaced matches
+
+Both matchers restart after a failed prefix and resume exactly at the end of a successful match. Restoring the original character buffer would undo the memory savings. No production change. Extended the existing masking test with a failed multibyte prefix followed by two adjacent synthetic values containing a quote and backslash, across five separator choices.
+
+On wh-maskproof, a temporary mutant advanced one extra byte after recording a match. The old four unit tests passed the mutant. Only the extended case failed (12 passed, 1 failed across the original test group, both mutant groups and the comparison probe). On the unchanged matcher, `cargo test --locked -p phonedriver --lib -- secrets:: probe::` passed 5, including 62,500 byte comparisons with b099af112. `cargo test --locked -p phonedriver --test all -- secret_property:: a_three_character` passed 6. Deleted the box.

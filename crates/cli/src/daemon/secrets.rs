@@ -155,7 +155,7 @@ impl Secrets {
     /// `text` with every remembered secret masked: for what the daemon writes to disk itself.
     pub fn masked(&self, text: &str) -> String {
         let mut text = text.to_string();
-        hide_text(&mut text, &self.with(Vec::new()));
+        masker(&self.with(Vec::new()))(&mut text);
         text
     }
 
@@ -192,19 +192,19 @@ const CUT_FROM: usize = 3;
 
 /// How a secret looks inside a JSON string (a raw tree, a fixture) and inside a quoted string of a snapshot or a
 /// comparison, besides as it is.
-fn forms(secret: &str) -> Vec<String> {
+fn forms(secret: &str) -> Vec<Cow<'_, str>> {
     let json = serde_json::to_string(secret).unwrap_or_default();
     let quoted = format!("{secret:?}");
     let rendered = phonedriver_core::render::escaped(secret);
     let mut forms = vec![
-        json[1..json.len() - 1].to_string(),
-        quoted[1..quoted.len() - 1].to_string(),
-        rendered,
+        Cow::Owned(json[1..json.len() - 1].to_string()),
+        Cow::Owned(quoted[1..quoted.len() - 1].to_string()),
+        Cow::Owned(rendered),
     ];
     forms.retain(|f| f != secret);
     forms.sort();
     forms.dedup();
-    forms.push(secret.to_string());
+    forms.push(Cow::Borrowed(secret));
     forms
 }
 
@@ -212,20 +212,50 @@ fn is_short(secret: &str) -> bool {
     secret.chars().count() < WITHIN_FROM
 }
 
-fn hide_text(text: &mut String, secrets: &[String]) {
-    for secret in secrets {
-        if is_short(secret) {
-            hide_whole(text, secret);
-            continue;
-        }
-        for form in forms(secret) {
-            if text.contains(form.as_str()) {
-                *text = text.replace(form.as_str(), MASK);
+enum Pattern<'a> {
+    Whole(&'a str),
+    Within {
+        forms: Vec<Cow<'a, str>>,
+        spaced: Option<(char, &'a str)>,
+    },
+}
+
+fn masker(secrets: &[String]) -> impl Fn(&mut String) + '_ {
+    let patterns: Vec<_> = secrets
+        .iter()
+        .map(|s| {
+            if is_short(s) {
+                Pattern::Whole(s)
+            } else {
+                Pattern::Within {
+                    forms: forms(s),
+                    spaced: spaced_pattern(s),
+                }
+            }
+        })
+        .collect();
+    move |text| {
+        for pattern in &patterns {
+            match pattern {
+                Pattern::Whole(s) => hide_whole(text, s),
+                Pattern::Within { forms, spaced } => {
+                    hide_forms(text, forms);
+                    if let Some((first, rest)) = spaced {
+                        hide_spaced(text, *first, rest);
+                    }
+                }
             }
         }
-        hide_spaced(text, secret);
+        hide_cut(text, &patterns);
     }
-    hide_cut(text, secrets);
+}
+
+fn hide_forms(text: &mut String, forms: &[Cow<'_, str>]) {
+    for form in forms {
+        if text.contains(form.as_ref()) {
+            *text = text.replace(form.as_ref(), MASK);
+        }
+    }
 }
 
 /// Masks a short `secret` where it is the whole of `text` or of a quoted string in it, as a field's value is.
@@ -247,17 +277,15 @@ fn hide_whole(text: &mut String, secret: &str) {
 /// Masks each of `carried` under four characters inside any text of a reply: the call that carried them is the one
 /// place they are masked inside other text.
 pub fn hide_own(result: &mut Result<Value, RpcError>, carried: &[String]) {
-    let short: Vec<String> = carried.iter().filter(|s| is_short(s)).cloned().collect();
+    let short: Vec<_> = carried
+        .iter()
+        .filter(|s| is_short(s))
+        .flat_map(|s| forms(s))
+        .collect();
     if short.is_empty() {
         return;
     }
-    let mut within = |text: &mut String| {
-        for form in short.iter().flat_map(|s| forms(s)) {
-            if text.contains(form.as_str()) {
-                *text = text.replace(form.as_str(), MASK);
-            }
-        }
-    };
+    let mut within = |text: &mut String| hide_forms(text, &short);
     match result {
         Ok(v) => each_string(v, &mut within),
         Err(e) => {
@@ -267,34 +295,31 @@ pub fn hide_own(result: &mut Result<Value, RpcError>, carried: &[String]) {
     }
 }
 
-/// Masks `secret` where it shows with separators between its characters: `4000 1234 1234 1234` for
-/// `4000123412341234`.
-fn hide_spaced(text: &mut String, secret: &str) {
-    let core: Vec<char> = secret.chars().filter(|c| !is_separator(*c)).collect();
-    if core.len() < SPACED_FROM || !text.contains(core[0]) {
-        return;
+fn spaced_pattern(secret: &str) -> Option<(char, &str)> {
+    let mut chars = secret.char_indices().filter(|(_, c)| !is_separator(*c));
+    let (at, first) = chars.next()?;
+    if 1 + chars.count() < SPACED_FROM {
+        return None;
     }
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    Some((first, &secret[at + first.len_utf8()..]))
+}
+
+fn hide_spaced(text: &mut String, first: char, rest: &str) {
     let mut spans = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i].1 == core[0] {
-            let (mut j, mut k) = (i, 0);
-            while j < chars.len() && k < core.len() {
-                if chars[j].1 == core[k] {
-                    k += 1;
-                } else if !(k > 0 && is_separator(chars[j].1)) {
-                    break;
-                }
-                j += 1;
-            }
-            if k == core.len() {
-                spans.push((chars[i].0, chars.get(j).map_or(text.len(), |c| c.0)));
-                i = j;
-                continue;
-            }
+    let mut end = 0;
+    for (start, _) in text.match_indices(first) {
+        if start < end {
+            continue;
         }
-        i += 1;
+        let mut tail = text[start + first.len_utf8()..].chars();
+        if rest
+            .chars()
+            .filter(|c| !is_separator(*c))
+            .all(|c| tail.find(|ch| !is_separator(*ch)) == Some(c))
+        {
+            end = text.len() - tail.as_str().len();
+            spans.push((start, end));
+        }
     }
     for (start, end) in spans.into_iter().rev() {
         text.replace_range(start..end, MASK);
@@ -325,7 +350,7 @@ fn spaced_head(read: &str, secret: &str) -> Option<usize> {
 
 /// Masks the start of a secret just before a `…` where phonedriver or the device cut a long text: the rest of the
 /// secret was cut off, so no whole secret is there to match.
-fn hide_cut(text: &mut String, secrets: &[String]) {
+fn hide_cut(text: &mut String, secrets: &[Pattern<'_>]) {
     if !text.contains('…') {
         return;
     }
@@ -334,8 +359,10 @@ fn hide_cut(text: &mut String, secrets: &[String]) {
         let before = &text[..at];
         let longest = secrets
             .iter()
-            .filter(|s| !is_short(s))
-            .flat_map(|s| forms(s.as_str()))
+            .flat_map(|pattern| match pattern {
+                Pattern::Whole(_) => &[][..],
+                Pattern::Within { forms, .. } => forms.as_slice(),
+            })
             .filter_map(|form| {
                 let chars: Vec<(usize, char)> = form.char_indices().collect();
                 (CUT_FROM..chars.len())
@@ -357,13 +384,13 @@ pub fn masked_with(text: &str, secrets: &[String]) -> String {
     let mut secrets = secrets.to_vec();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let mut text = text.to_string();
-    hide_text(&mut text, &secrets);
+    masker(&secrets)(&mut text);
     text
 }
 
 /// Masks `secrets` in every string of `value`. A screenshot's pixels (`data_b64`) are left as they are.
 pub fn hide_value(value: &mut Value, secrets: &[String]) {
-    each_string(value, &mut |s| hide_text(s, secrets));
+    each_string(value, &mut masker(secrets));
 }
 
 fn each_string(value: &mut Value, f: &mut impl FnMut(&mut String)) {
@@ -407,8 +434,9 @@ pub fn hide(result: &mut Result<Value, RpcError>, secrets: &[String]) {
     match result {
         Ok(v) => hide_value(v, secrets),
         Err(e) => {
-            hide_text(&mut e.message, secrets);
-            hide_value(&mut e.data, secrets);
+            let mut mask = masker(secrets);
+            mask(&mut e.message);
+            each_string(&mut e.data, &mut mask);
         }
     }
 }
@@ -501,6 +529,13 @@ mod tests {
             "card •••, or (•••."
         );
         assert_eq!(secrets.masked("4000 1234"), "4000 1234");
+
+        secrets.with(vec![r#"猫猫a"\🦀"#.into()]);
+        for gap in [" ", "-", "()", "\u{2003}", "\t-("] {
+            let shown = ["猫", "猫", "a", "\"", "\\", "🦀"].join(gap);
+            let text = format!("猫{gap}{shown}{shown}!");
+            assert!(secrets.masked(&text) == format!("猫{gap}{MASK}{MASK}!"));
+        }
     }
 
     #[test]
