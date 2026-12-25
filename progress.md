@@ -16343,3 +16343,26 @@ Windows release validation compared b099af112 with 83248efe0 on the Android 8 AP
 In ~/honey/wh-evidence/main4, python3 ensurecheck.py ensure-main ensure-extra final-plan addendum confirmed that reapplying an already filled form (Ada, dark theme on, terms accepted, volume 40, Pro) took a median 1477.93 ms before and 61.02 ms after, 24.2× faster over six calls per version in two groups of three. Neither version emitted field events. Correcting only Bob to Ada in that request took 1600.89 ms before and 180.32 ms after over three calls each. Only Name changed.
 
 python3 plancheck.py menu-baseline plan-pre phase26 final-plan addendum verified three Pro, Free, Pro runs per version. Median time fell from 7386.31 to 4139.51 ms. All nine selections per version fired once. The new confirmation added 0 ms in the traces. A nonexistent option failed without a selection. Separate Plan and Pro taps in probes and final-plan took 2463.82 and 1407.17 ms respectively for the pair (three runs each). Main advised retrying all three successful selections. The fix confirmed each with one event. Legacy mobile-mcp 1.0.23 took 3233.72 ms using observed coordinates.
+## 2026-12-24. Set a native SeekBar from its reported integer range
+
+The Android 8 baseline in main4/form-first swept Volume through both ends to set 30. A unique Android node whose bounds and current number agree with the rendered slider now supplies the first drag and rejects impossible values before touch. Repeated endpoints need no gesture. A changed range loses the shortcut and corrections use observed motion. The lookup uses checked_node because raw_node requires long press.
+
+On pd-slider-a3ef with PHONEDRIVER_AGENT_JAR=~/agent.jar (Blaze unavailable), cargo test --locked -p phonedriver --test all a_known_slider failed on b099af112 because asking for 11 on a 0–10 track left 10 instead of 3. With the change, cargo test --locked -p phonedriver --test all -- set:: guard:: passed 36 tests, including repeated min, max and numeric goals. Paired Windows app logs and timing remain pending.
+
+## 2026-12-25. Match SeekBar bounds after fractional scaling
+
+On Windows API 26, 005057b77 still sent 19 writes for Volume 112. Pruning recomputes height from the edges, changing 47 / 2.625 points by a fraction of a pixel. Compare the rendered rectangle to the raw rectangle clipped against itself so a smaller visible frame still fails.
+
+On pd-slider-clip, cargo test --locked -p phonedriver --test all a_known_slider with that fractional height failed on 005057b77 (10 instead of 3). After the fix, cargo test --locked -p phonedriver --test all set:: passed all 10 tests. Windows remeasurement pending.
+
+## 2026-12-25. Verify the actual endpoint after a native drag
+
+Temporary Linux probes on pd-slider-neg reproduced five false successes on ef578ce93. Ignored min and max stayed at 3 on a 0–10 range, 10 accepted 9, a maximum changed to 20 while the slider stopped at 10, and displayed 10 disagreed with raw 3. Native endpoints now require the current range to confirm the endpoint. Native integer requests require the exact number and a valid final read.
+
+PHONEDRIVER_AGENT_JAR=~/agent.jar cargo test --locked -p phonedriver --test all -- set:: guard:: --nocapture passed 37 tests including the temporary probe. All five returned not_set. A dropped connection returned device_gone, and clipped and duplicate identities still took the old gesture path. These simulated reads do not establish device timing. Windows confirmation pending.
+
+## 2026-12-25. Android 8 emulator confirms the SeekBar change
+
+Windows API 26, release full-profile MCP, warm Form through reply. The paired run checked PUTB events and a screen 1.1 seconds later. From b099af112 to the production code in e7d88fc19, three-run medians fell from 5774.71 to 2087.10 ms for Volume 40 and Brightness 7, and from 6878.45 to 4949.51 ms for the five-field form. An extra interleaved main run took 5384.81 and 6798.32 ms. Legacy mobile-mcp 1.0.23 remained faster at 1907.95 and 4562.13 ms with precomputed insets and no numeric tree readback.
+
+One Volume 112 rejection fell from 1574.98 ms and 16 changes ending at 100 to 98.23 ms and zero changes, leaving 30. The max, max, min, min, 30 sequence took 3196.91 ms down from 8790.72 ms. Separate form26.py probes found zero changes on repeated max and min. Evidence in main4/pre, post, final-slide, form-first and final-moves from slidecheck.py and form26.py. Combined Linux run across 18 patches passed fmt, clippy and nextest (506 passed, 36 skipped). No physical phone tested.

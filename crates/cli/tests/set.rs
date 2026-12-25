@@ -401,7 +401,9 @@ impl Form {
         if !self.thumb_node {
             volume.range = Some((self.volume, 0.0, 100.0, "percent"));
         }
-        let mut brightness = n("brightness", SLIDER, row(shift(5))).label("Brightness");
+        let mut brightness = n("brightness", SLIDER, row(shift(5)))
+            .label("Brightness")
+            .source("105");
         brightness.range = Some((self.brightness, 0.0, 10.0, "int"));
         all.push(volume);
         if self.reveals && self.dark {
@@ -500,7 +502,15 @@ impl Form {
     }
 
     fn tree(&self) -> RawTree {
-        drawn(&self.draw())
+        let mut tree = drawn(&self.draw());
+        if let Some(node) = tree
+            .nodes
+            .iter_mut()
+            .find(|n| n.source_id.as_deref() == Some("105"))
+        {
+            node.bounds.h = 47.0 / 2.625;
+        }
+        tree
     }
 
     fn tap(&mut self, key: &str) {
@@ -1217,6 +1227,24 @@ fn stopped(r: Result<Value, RpcError>) -> Stopped {
         done,
         not_tried,
         said,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_known_slider_never_moves_for_an_impossible_or_already_met_goal() {
+    let rig = rig(Form::new());
+    for goal in ["11", "-1"] {
+        stopped(rig.set(&[("Brightness", goal)]).await);
+        assert_eq!(rig.form.lock().unwrap().brightness, 3.0);
+    }
+    rig.set(&[("Brightness", "3")]).await.unwrap();
+    assert!(rig.taps().is_empty());
+    for (goal, value) in [("max", 10.0), ("min", 0.0), ("6", 6.0)] {
+        rig.set(&[("Brightness", goal)]).await.unwrap();
+        assert_eq!(rig.form.lock().unwrap().brightness, value);
+        rig.taps.lock().unwrap().clear();
+        rig.set(&[("Brightness", goal)]).await.unwrap();
+        assert!(rig.taps().is_empty());
     }
 }
 
