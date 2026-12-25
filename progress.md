@@ -16542,3 +16542,19 @@ Android 14 in a Linux container, release builds of `main` (2abf81748 with #125) 
 | Fills the second from the first; turns on later; checks as typed; formats as typed | right, 16 of 16 | right, 16 of 16 |
 
 Contacts, first name, last name and phone in one `set`, then `Save`, read from the contacts database, against the build with D1505, D1506 and D1525: 10 of 10 right on both, and `set` took 1,141 ms at the median before (slowest 1,540) and 455 ms with the change (slowest 996), because all three fields now read as set the first time. In the test app the first `set` after the daemon starts takes about 0.55 s longer (2.1 to 2.7 s with `Submit`), later ones the same.
+
+## 2026-12-25 · The page that leaves is no longer listed as part of the new one (D1530)
+
+Android 14 in a Linux container, real apps, animations on and read back before every run, release builds in turn on the same device. Each tap's reply is held against a snapshot 2 s later. A text that was on the page before and is gone by then is counted as left over.
+
+| | Taps per build | Left over, before D1505 | Left over, `main` (dceae65c2) | Left over, change | Median ms, `main` | Median ms, change |
+|---|---|---|---|---|---|---|
+| OpenOdo tabs | 40 | 15 | 15 | 0 | 566 | 940 |
+| Clock tabs | 14 | not run | 0 | 0 | 544 | 594 |
+| Settings pages | 47 and 48 | not run | 0 | 0 | 425 | 424 |
+
+One Settings reply with the change lacked the page's `Navigate up`, which was there 2 s later. The change can only make a wait longer, so it is not the cause; `main` can miss the same button.
+
+Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
