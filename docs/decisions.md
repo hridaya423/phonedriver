@@ -13772,3 +13772,11 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **What.** The agent jar is its own reusable workflow. `release.yml` calls it first, then `ci` (told the jar exists) and the dist builds side by side. `host`, the only job that publishes, still needs `ci`, so a red `ci` publishes nothing. The shipped jar is still the one the tests ran with.
 
 **Why.** v0.2.1 took 40 min: `ci` 21 min, then the builds 17 min.
+
+## D1433. The size budget is checked when its inputs change, daily, and on the shipped binary (2026-12-24, amends D1210)
+
+**What.** The `size` job left `ci` for its own workflow: pushes and pull requests that touch a manifest, `Cargo.lock`, the agent or the iOS runner, and once a day on `main`. A release checks the Apple Silicon binary it is about to ship, before `host`.
+
+**Why.** It was 560 s of fat-LTO build on every code push, as long as the slowest test job. The binary was 33.6 MB of 36 MB at v0.2.1.
+
+**Lost.** A commit that only changes code and crosses the budget is reported up to a day later instead of on its own run. A release cannot ship over budget.
