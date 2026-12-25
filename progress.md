@@ -9951,7 +9951,7 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
 
 **Evidence, win-pc (`w5e`).** `cargo build --locked -p phonedriver`, `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver.exe` ok, `the_daemon_takes_every_request_the_sdks_send` and `the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` 2 passed, `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `sdk-ts` `npm test` 272/272, `sdk-py` 273 passed; socket vectors 8/8; the live runs of D1181 and D1182 on `emulator-5554`, which was left with nothing pinned and released.
 
-**Evidence, Mac mini.** 20/20 Unix socket vectors against the functions of `socket.rs` compiled with `rustc`; `packaging/sdk/test` 5/5. No full build or clippy there: the disk had 647 MB free, and no Rust file changed. My trees on both machines are removed, `target/` with them.
+**Evidence, Mac mini.** 20/20 Unix socket vectors against the functions of `socket.rs` compiled with `rustc`; `packaging/sdk/test` 5/5. No full build or clippy there: the disk had 647 MB free, and no Rust file changed. My trees on both machines are removed, `target/` with them; approval guard break B7 fails it.
 
 **Not covered.** `dev` and `diff_builds` ran only against the fake daemon (their command lines parse with the real binary). The version guard was not tried against a real daemon of another version. No iOS Simulator run and no physical device. CI has not run.
 
@@ -16576,3 +16576,23 @@ One Settings reply with the change lacked the page's `Navigate up`, which was th
 Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25 · Taps further down a web form were lost and told as done (D1560)
+
+Android 14 in a Linux container, Chromium WebView 125, animations on and read back before every run, release builds of `main` (dceae65c2) and of the change in turn on the same device, 10 runs per build and case. A form in a web view, a field focused and the keyboard up. Counted from the page's own events.
+
+| Tap | `main`, right | change, right | `main`, median ms | change, median ms |
+|---|---|---|---|---|
+| Checkbox further down the page | 0 | 10 | 2,751 | 2,866 |
+| Button further down the page | 0 | 10 | 2,648 | 2,858 |
+| Button under the keyboard | 0 | 10 | 923 | 786 |
+| Checkbox in sight after a scroll | 0 | 10 | 515 | 2,875 |
+| Checkbox on a page that does not scroll | 10 | 10 | 579 | 572 |
+| Link on a page that does not scroll | 10 | 10 | 520 | 558 |
+| `do` with four steps on the form | 10 | 10 | 6,515 | 6,478 |
+
+Every wrong run on `main` answered `ok`. The checkbox after a scroll takes longer because the page goes back when the keyboard goes, so it is searched for again. A button just above the keyboard is refused as `under the page's bar` on both builds, 10 of 10, and `type` into a field out of sight finds nothing on both. Those are open.
+
+Again on `main` with D1515, D1516 and D1530, 5 runs per build and case: the first four cases 0 of 20 right on `main`, all 20 answered `ok`, and 20 of 20 right with the change. The page that does not scroll and the `do` were right 5 of 5 on both, 514 and 536 ms, 5,825 and 5,863 ms. The button further down takes 3,949 ms there where it took 2,858, because its press changes nothing on the page and the reply now watches for late content before it says so (D1516).
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` with them; approval guard break B7 fails it.

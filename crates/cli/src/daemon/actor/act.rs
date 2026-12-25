@@ -1300,6 +1300,7 @@ impl Actor {
                     "this device cannot inject touches",
                 )?;
                 let mut looked = String::new();
+                let mut hid = false;
                 let Resolved {
                     at,
                     line: element,
@@ -1317,6 +1318,15 @@ impl Actor {
                         r = Box::pin(self.resolve_target_as(s, &target, true)).await;
                     }
                     self.lap("resolve", t);
+                    // Searched with the keyboard down: the focused field would pull a web page back at the tap.
+                    if p.settle
+                        && s.last.as_ref().is_some_and(web_keyboard)
+                        && matches!(&r, Err(Error::NotFound { similar, held: None, .. }) if similar.is_empty())
+                    {
+                        self.without_keyboard(s).await?;
+                        hid = true;
+                        r = Box::pin(self.resolve_target_as(s, &target, true)).await;
+                    }
                     match r {
                         Err(Error::NotFound {
                             similar,
@@ -1355,10 +1365,24 @@ impl Actor {
                 }) {
                     return Err(Error::Disabled { r#ref: e.r#ref });
                 }
-                let mut hid = false;
-                let (at, element, found, covered, beside_bar) = match (under_keyboard, &found) {
-                    (true, Some(e)) => {
-                        let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
+                let mut jumps = false;
+                if let Some(e) = found
+                    .as_ref()
+                    .filter(|_| p.settle && !hid && s.last.as_ref().is_some_and(web_keyboard))
+                {
+                    let now = self.fresh(s).await?;
+                    jumps = scrolls_back_on_tap(&now, e);
+                }
+                let (at, element, found, covered, beside_bar) = match &found {
+                    Some(e) if under_keyboard || jumps => {
+                        let r = match self.out_from_under_keyboard(s, cfg, p.settle, e).await {
+                            Err(Error::StaleRef { .. }) if jumps => {
+                                let (r, said) = self.look_for(s, &consent, cfg, &target).await?;
+                                looked = said;
+                                r
+                            }
+                            r => r?,
+                        };
                         hid = true;
                         (r.at, r.line, r.element, r.covered, r.beside_bar)
                     }
@@ -4503,4 +4527,29 @@ fn cut_from(held: &str, value: &str) -> bool {
         .take_while(|(a, b)| a == b)
         .count();
     value.len() <= held.len() && ahead + behind >= value.len()
+}
+
+fn web_keyboard(now: &Rendered) -> bool {
+    now.header.keyboard.is_some() && now.elements.iter().any(|e| e.role == Role::WebView)
+}
+
+/// Chromium scrolls a focused field that is not wholly in view back into it when the focus leaves, between a tap's
+/// touch and its release, so the click lands elsewhere (decision D1560).
+fn scrolls_back_on_tap(now: &Rendered, e: &Element) -> bool {
+    if now.header.keyboard.is_none() || e.role.is_text_entry() {
+        return false;
+    }
+    let Some(web) = now.index_of(e.r#ref).and_then(|i| {
+        now.ancestors(i)
+            .find(|&a| now.elements[a].role == Role::WebView)
+    }) else {
+        return false;
+    };
+    let web = now.elements[web].bounds;
+    !now.elements.iter().any(|f| {
+        f.role.is_text_entry()
+            && f.state.contains(ElementState::FOCUSED)
+            && f.bounds.y > web.y + 1.0
+            && f.bounds.y + f.bounds.h < web.y + web.h - 1.0
+    })
 }
