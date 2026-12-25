@@ -205,7 +205,7 @@ impl Traces {
                 line["screen"] = json!(name);
             }
         }
-        let _ = writeln!(open.file, "{line}");
+        let _ = open.file.write_all(format!("{line}\n").as_bytes());
     }
 
     fn create(&self, name: &str) -> std::io::Result<File> {

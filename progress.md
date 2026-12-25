@@ -16245,3 +16245,8 @@ On wh-fixsimilar (Linux, b099af112), `rustc -O measure.rs` and nine batches per 
 Linux Instabox, temporary `cargo run --locked -p phonedriver-core --example settle`, 1,200 ms lag. Median return time across 11 trials with a 2 ms timer fell from 51.375 to 3.089 ms for TLS and 51.350 to 3.090 ms for reset. A 51 ms timer took 102.525 then 52.242 ms (five trials). Empty stayed below 1 µs and silent took 1,201 ms. No live iOS measurement.
 
 Blaze was absent on the snapshot. `cargo test --locked -p phonedriver-core -p phonedriver-ios --lib` passed 40 core and 54 iOS tests. Temporary paused-clock example `checkwake` passed overlapping starts, forget, unknown end, a 5,000-update burst, late TLS and a silent deadline under unrelated updates.
+## Buffer trace and recording lines
+
+On Linux at b099af112, the isolated release harness (`cargo run --offline --release`, five batches, /proc/self/io syscw) measured 156 writes per default tap, 2,663 per full tap with 500 labels and 37 per recording step. Formatting each line before write_all brought each to one. Median times fell from 29.17 to 3.24 µs, 462.24 to 19.43 µs and 7.27 to 1.33 µs respectively. Bytes matched after normalizing trace timestamps. Each write temporarily holds the encoded line.
+
+Blaze was absent on the snapshot. With its agent.jar, `cargo test --locked -p phonedriver --test all -- trace:: record::` passed seven existing tests including both secret paths and one temporary probe. The probe read a 1.5 MB escaped observation before close, then verified all 800 IDs from eight concurrent callers in the same session, masking and exact JSON formatting. No device timings.
