@@ -13161,6 +13161,8 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 
 **Limits.** No iPhone has played the short drag yet. On an Honor X8 24 of 24 moved, median 322 ms against 857, on 0.2.1's rows or one row further (React Native and Flutter).
 
+**Android follow-up (2026-12-25).** On the Android 14 testbed, thirteen flings toward Row 999 took about 2.13 s each. The app moved for about 1.8 s of each. Read once during sustained movement and continue only on a full page of progress within the same numbered list, with more than twelve pages left. Keep explicit gesture budgets on the original path. On 16 vCPUs the search and immediate tap took 22.328 s against 36.317 s on main, but used 52 gestures against 37. Revisit if changing lists skip targets or extra gestures erase the gain.
+
 ## D1370. The next touch waits for a sheet or alert to finish, and the reply does not (Simulator, 2026-12-23)
 
 **Found.** iOS lists a sheet or alert where it will stand about 100 ms after the tap, and drops touches until its animation ends. Counted from the first read that lists the change: a sheet coming in or leaving lost 6 of 6 touches at 450 ms and none at 500; an alert that leaves lost 1 of 6 at 400. The daemon slept 400 ms after such a reply, which every agent paid.

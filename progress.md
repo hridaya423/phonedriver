@@ -16198,3 +16198,9 @@ In round6, `python3 rowtimes.py rows4.jsonl 999` reported 35,425 ms across 31 ge
 The parent measured 133cd0b7f on Android 14. Row 400 took 8.97 s and Row 999 took 19.95 s, both with a recorded tap. Row 999 used 49 gestures against 31 on main. Explicit gesture limits now skip the probe. The settle loop processes frames during the read and discards rejected trees and their temporary refs before the usual fresh read. Only an accepted tree updates the screen and aim caches. The next fling still goes through the scroll loop’s cancellation and touch checks.
 
 The revised candidate passed `rustfmt --edition 2024 --check crates/cli/src/daemon/actor/{act,observe,ops}.rs` and `git diff --check`. Builds and device measurements of this revision remain with the parent.
+
+### Release evidence for f3460fa25
+
+The parent’s Linux `check.sh` passed formatting, Clippy with warnings denied and 500 nextest tests with 36 skipped. The suite used the #119 jar. Release measurements used the stock agent.
+
+In `~/honey/wh-evidence/round6`, `python3 score.py` and `python3 revstat.py trial4-1-final trial4-2-main trial4-3-final trial16-1-final trial16-2-main caps edge4` confirmed all ten Android 14 trials recorded the intended row once. From Row 0 through the immediate tap, Row 999 took 20.819/38.341/19.308 s on four vCPUs (patch/main/patch) and 22.328/36.317 s on sixteen (patch/main). Row 400 took 10.666/15.445/10.805 s and 11.069/15.898 s respectively. Two earlier main runs missed the tap and are excluded. The patch can use more gestures. Explicit limits held at one and two, Row 1002 produced no tap, and near-end taps reached 990 and 999. A disconnected client produced an error and no tap. Dynamic lists, older Android and physical phones remain unverified.
