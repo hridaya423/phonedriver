@@ -16473,3 +16473,16 @@ The README FAQ (English, Chinese, Japanese, Korean) and the npm README said a re
 `pnpm typecheck` printed no error and `pnpm check` on the built site printed `problems 0`. `/compare/` was looked at in headless Chrome at 1280 and 390 px, with no sideways scroll.
 
 Open: `docs/reference.md` says a free Apple ID on a Mac was not run; `site/content/docs/iphone.md` says it works.
+
+## 2026-12-25 · Text off the screen no longer holds a reply for 1 s (D1505)
+
+Eleven jobs on nine real apps, Android 14 in a Linux container at 60 fps, release builds of `main` (c8b251e59) and of the change, in turn, 10 rounds each. Median / slowest in seconds; the end state was read from the app itself.
+
+| Job | `main` | change |
+|---|---|---|
+| Contacts, new contact | 8.9 / 9.9 | 5.1 / 7.1 |
+| Clock | 5.6 / 6.3 | 4.5 / 6.0 |
+| Settings, accessibility | 6.0 / 7.2 | 4.9 / 7.3 |
+| The other eight, sum of medians | 54.3 | 53.1 |
+
+110 of 110 end states right on both. Load 2.9 and 2.5 at the median, 6.4 at most. A second run on another box, 3 rounds: 33 of 33 right on both. Sheets that rise 600 and 1,000 ms after a tap: 10 of 10 with one input. A control that moves or changes between two taps, 48 cases: the same as `main` case for case. Clippy with `-D warnings`, `cargo fmt --check` and the whole test suite passed on Linux. No new test: the live runs are the proof.
