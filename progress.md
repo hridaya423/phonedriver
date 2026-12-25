@@ -16194,3 +16194,7 @@ Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred
 D1423 adds one optional collection action to the guarded fling. The agent validates the live list and every direct row before dispatch. The search still settles, reads, and resolves the target. Explicit limits bypass the optimization.
 
 `rg -c 'collection 1000x1 jump=true' ~/honey/wh-evidence/round6/posrunlog` returned 10. This proves advertisement only. RecyclerView can omit item indices for rows bound before accessibility connected (crates/core/src/raw.rs), so a later fling can be the first eligible one. `rustfmt --edition 2024 --config skip_children=true --check` on the four edited Rust files and `git diff --check` passed. No local build or device run. Cloud validation still needs compilation, timed Row 400 and 999 searches through the immediate tap event, and explicit-limit and missing-index controls.
+
+### 10WH guarded forwarding
+
+Cloud Clippy (`round6/jchecklog`) caught two missing `fling_to_row` overrides. ScopedDevice now checks the named app and visible windows. Stoppable gates the request and uses its recorded gesture path when touch ripples are on. `rg 'impl .*DeviceInput for' -g '*.rs'` found eight implementations, including these two daemon wrappers, Android, two iOS devices and three test devices. Rustfmt with `--edition 2024 --config skip_children=true --check` passed on all six changed Rust files. `git diff --check` passed. Java unchanged. Cloud Clippy rerun and device verification pending.
