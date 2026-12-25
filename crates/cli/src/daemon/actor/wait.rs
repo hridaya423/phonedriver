@@ -106,7 +106,6 @@ const KIN: usize = 4;
 /// How many screens of a job a `do` can go back over.
 const PAGES_KEPT: usize = 8;
 
-/// The field of a `set` step that writes one value into one field and nothing else: not a secret, not rows.
 fn one_plain_field(raw: &serde_json::Value) -> Option<crate::wire::SetField> {
     let Ok(Step::Act(Action::Set {
         fields,
@@ -373,11 +372,10 @@ impl Actor {
         s.closed = false;
         let sets = |i: usize| p.steps.get(i).is_some_and(|step| step["kind"] == "set");
         let sent = self.inputs.load(Ordering::SeqCst);
-        let (mut written_to, mut alone_to) = (0, 0);
-        for (i, raw) in p.steps.iter().enumerate() {
-            if i < written_to {
-                continue;
-            }
+        let (mut upcoming, mut alone_to) = (0, 0);
+        while let Some(raw) = p.steps.get(upcoming) {
+            let mut i = upcoming;
+            upcoming += 1;
             if unset.is_some() && !sets(i) {
                 break;
             }
@@ -929,36 +927,35 @@ impl Actor {
                 (Ok(()), Step::Observed(_)) => Err(unreachable_state()),
                 (Ok(()), Step::LongPress(_) | Step::Open { .. }) => Err(unreachable_state()),
             };
-            asked.push((std::mem::take(&mut self.asked), step_began));
             let mut result = result;
-            // Each step is answered for as it was written. A field the one request did not land is set by its own
-            // step, with everything a step on its own does to find it.
+            let ask = (std::mem::take(&mut self.asked), step_began);
             if end > i + 1
                 && let Ok(r) = &mut result
             {
+                let whole = end - i;
                 let mut fields = std::mem::take(&mut r.fields);
-                if let Some(stop) = r.stopped.as_ref().and_then(|f| f.set.as_ref())
-                    && r.crashed.is_none()
-                {
-                    fields.clone_from(&stop.done);
-                    end = i + fields.len();
-                    alone_to = alone_to.max(end + 1);
-                    r.stopped = None;
+                let stop = r.stopped.as_mut().and_then(|f| f.set.take());
+                match &stop {
+                    Some(stop) => fields.clone_from(&stop.done),
+                    None => {
+                        let all = format!("set {whole} fields");
+                        r.summary = r.summary.replacen(&all, "set 1 field", 1);
+                        r.fields = fields.pop().into_iter().collect();
+                    }
+                }
+                i = (i + fields.len()).min(end - 1);
+                asked.extend(std::iter::repeat_n(ask.clone(), fields.len()));
+                let short = stop.is_some_and(|stop| stop.done.len() < whole);
+                done.extend(fields.into_iter().map(one_field_set));
+                upcoming = if short { i } else { end };
+                if short && r.crashed.is_none() {
+                    alone_to = i + 1;
                     set_refs.extend(r.set_refs.iter().copied());
-                    done.extend(fields.into_iter().map(one_field_set));
                     last = None;
-                    written_to = end;
                     continue;
                 }
-                if r.stopped.is_none() {
-                    r.summary =
-                        r.summary
-                            .replacen(&format!("set {} fields", end - i), "set 1 field", 1);
-                    r.fields = fields.pop().into_iter().collect();
-                    done.extend(fields.into_iter().map(one_field_set));
-                    written_to = end;
-                }
             }
+            asked.push(ask);
             match result {
                 Ok(mut r) if r.stopped.is_some() => {
                     typed_into.extend(r.typed_into);
