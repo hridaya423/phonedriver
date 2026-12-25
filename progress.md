@@ -16618,3 +16618,30 @@ One Settings reply with the change lacked the page's `Navigate up`, which was th
 Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25 · `do` writes field lines that follow each other in one request (D1495)
+
+Android 14 in a Linux container, animations on and read back before every run, release builds without and with the change in turn on the same device, 10 runs each. The probe app logs what it holds; the real apps are read from their own data.
+
+| `do` with its fields and the button | Right without | Right with | Median ms without | Median ms with | Slowest without | Slowest with |
+|---|---|---|---|---|---|---|
+| Date formatted when the field is left | 10 | 10 | 3,792 | 2,653 | 5,863 | 3,061 |
+| Button on once each field was left | 10 | 10 | 3,883 | 2,685 | 4,366 | 3,052 |
+| Second field filled from the first | 10 | 10 | 3,377 | 2,749 | 3,999 | 2,964 |
+| A field that appears when one is left | 10 | 10 | 3,925 | 2,757 | 4,427 | 3,154 |
+| A picker opened by a click | 10 | 10 | 4,112 | 2,861 | 4,822 | 3,514 |
+| A dropdown that covers the next field | 0 | 10 | error | 2,662 | error | 2,900 |
+| Next field turned on by the first | 10 | 10 | 3,866 | 3,857 | 4,237 | 4,104 |
+| A password among them | 10 | 10 | 3,993 | 4,008 | 4,249 | 4,614 |
+| The same field written twice in a long form | 10 | 10 | 2,618 | 3,097 | 2,821 | 3,332 |
+| Contacts, three fields and `Save` | 10 | 10 | 2,554 | 1,815 | 3,648 | 2,177 |
+| Contacts from the home screen | 10 | 10 | 5,978 | 6,000 | 6,814 | 7,858 |
+| Broccoli, a new recipe | 10 | 10 | 5,775 | 5,508 | 6,738 | 6,432 |
+| Notally, a new note | 10 | 10 | 7,832 | 7,794 | 8,606 | 9,165 |
+| SplitSmart, a new bill | 10 | 10 | 7,239 | 7,789 | 8,357 | 9,136 |
+
+Text given as a secret was in no reply, file or logcat line in 20 runs per build.
+
+Again on `main` with #126, #129 and #130 (dea33cb51), medians without and with the change. The first five rows and the dropdown, 3 runs each: 3,968 and 2,635, 3,792 and 2,689, 3,871 and 2,648, 3,766 and 2,710, 4,230 and 2,817, an error and 2,841 ms. A field written twice 4,876 and 4,745 ms, so the loss above is gone. Contacts with three fields and `Save`, 6 runs, 2,832 and 2,026 ms; OpenOdo 3,629 and 3,272; SplitSmart 7,913 and 7,685; Contacts from the home screen 6,804 and 6,759. Every end state was right with the change, 51 of 51.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` and the secrets property with them; approval guard break B7 fails it.
