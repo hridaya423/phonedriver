@@ -16269,3 +16269,12 @@ Shared the core target iterator between exact and fallback searches. Each fallba
 Linux without Blaze, using the snapshot's agent jar. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. Release examples with the extracted old and new find_text and respective core builds produced identical output for 17,280 queries on 120 synthetic trees. Cases included hint segments, field IDs, role filters, nested pressable ancestors, duplicate targets, quotes, Unicode, case and word limits.
 
 Median of nine runs for Tile across distinct Tile N buttons fell from 88,225 to 3,598 µs at 6,000 and 268,072 to 5,832 µs at 10,000. At 32 buttons, batches of 1,000 gave 41 ns per exact hit both ways and 14.57 to 14.88 µs per miss. No device measurements.
+## Web form sibling lookups
+
+Replaced repeated sibling scans in web_forms with sets of borrowed normalized names keyed by parent. Pages without labeled text take the scroll-bar path. The first version slowed a 10,000-button grid from 3.49 to 4.27 ms. Skipping the index there brought it to 3.29 ms.
+
+Linux wh-web3, b099af112 and this change. Blaze was absent. Ran cargo build --release -p phonedriver-core --examples with temporary wide and grid examples, then timed production prune (median of seven, parsed Android trees). With 10,000 alternating buttons and texts, overlapping bounds took 97.40 ms before and 4.89 ms after. A four-column grid of 260 by 44 cells at 270 by 48 spacing took 95.58 and 4.12 ms. At 5,000 grid cells it took 21.64 and 1.82 ms. At 50 it took 18 and 17 µs. The 10,000-text grid took 69.40 and 4.13 ms. Native grid times varied from 3.13 to 3.37 ms before and after. Synthetic trees only.
+
+cargo test --locked -p phonedriver-core passed 40 unit and 2 fixture tests. A temporary cargo test --release -p phonedriver-core --lib differential compared full node vectors against the original across 2,000 generated trees and four wide cases. All matched, including duplicate names, hints, radio states, nested parents and actionable text.
+
+cargo test --locked -p phonedriver --test all -- trace:: replay:: passed 19 tests. cargo clippy --locked -p phonedriver-core --lib -- -D warnings passed.
