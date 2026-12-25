@@ -871,6 +871,11 @@ final class Accessibility {
         for (AccessibilityWindowInfo w : listed) {
             Rect b = new Rect();
             w.getBoundsInScreen(b);
+            // A keyboard's window is reported where it is in its slide, so while it comes up its lower part is off the
+            // display; it is taken where it will rest (decision D1545).
+            if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD && b.bottom > lane.screenH) {
+                b.offset(0, lane.screenH - b.bottom);
+            }
             if (isEdgeBar(w, b)) {
                 if (b.top == 0) {
                     statusBar = b.bottom;
@@ -916,6 +921,11 @@ final class Accessibility {
         for (AccessibilityWindowInfo w : ahead.windows) {
             Rect b = new Rect();
             w.getBoundsInScreen(b);
+            // The size is the last full read's. A window past it means that the display has turned since, or that a
+            // keyboard is still coming up (decision D1546).
+            if (b.right > read.width || b.bottom > read.height) {
+                return null;
+            }
             if (edgeBarShape(w, b, read.width, read.height)) {
                 if (!lane.barWindows.contains(w.getId())) {
                     return null;
