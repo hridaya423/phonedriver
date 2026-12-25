@@ -408,7 +408,10 @@ fn fill_reply(reply: &Value) -> Result<Filled> {
                 "the agent refused a fill for a reason this daemon does not know ({why})"
             ),
         }),
-        _ => Ok(Filled { set }),
+        _ => Ok(Filled {
+            set,
+            read: reply["read"].as_u64().unwrap_or(0) as usize,
+        }),
     }
 }
 
@@ -2827,7 +2830,7 @@ mod tests {
     }
 
     /// D1357: one request carries every field, each named by its own node, window, class and area, with its text, and
-    /// keeps its text in the request alone: nothing names a point and nothing is focused.
+    /// keeps its text in the request alone: nothing names a point.
     #[test]
     fn a_fill_names_every_field_it_asks_for_and_no_point_on_the_glass() {
         let tree = hold_tab_over(None);
@@ -2864,10 +2867,13 @@ mod tests {
     /// daemon does not know is a transport error. Nothing is asked again.
     #[test]
     fn every_answer_the_agent_gives_to_a_fill_is_read_and_none_is_asked_again() {
-        assert_eq!(fill_reply(&json!({"set": 2})), Ok(Filled { set: 2 }));
+        assert_eq!(
+            fill_reply(&json!({"set": 2, "read": 1})),
+            Ok(Filled { set: 2, read: 1 })
+        );
         assert_eq!(
             fill_reply(&json!({"set": 1, "refused": "covered"})),
-            Ok(Filled { set: 1 })
+            Ok(Filled { set: 1, read: 0 })
         );
         assert!(matches!(
             fill_reply(&json!({"set": 1, "refused": "elsewhere"})),

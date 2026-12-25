@@ -744,7 +744,13 @@ impl Rig {
                     _ => {}
                 }
             }
-            (Filled { set: wrote }, Some(vec![form.tree()]))
+            (
+                Filled {
+                    set: wrote,
+                    read: wrote,
+                },
+                Some(vec![form.tree()]),
+            )
         });
     }
 
@@ -904,7 +910,13 @@ async fn a_field_the_one_request_refuses_or_did_not_write_is_set_the_way_it_alwa
     misread.fake.on_fill(move |fields| {
         let mut form = f.lock().unwrap();
         form.name = fields[0].text.clone();
-        (Filled { set: fields.len() }, Some(vec![form.tree()]))
+        (
+            Filled {
+                set: fields.len(),
+                read: 1,
+            },
+            Some(vec![form.tree()]),
+        )
     });
     let r = misread
         .set(&[("Name", "Ada Lovelace"), ("Email", "ada@example.com")])

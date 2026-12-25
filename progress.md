@@ -16516,3 +16516,16 @@ Android 14 in a Linux container at 60 fps, real apps, release builds of `main` (
 All end states were right: 36 of 36 in the first three rows, 220 of 220 in the eleven jobs with D1506 alone. Load 1.2 to 6.9.
 
 A test app that brings its keyboard back after every hide, `do ["Name = Ada", "Save"]`, 102 runs per build, counted from the app's log: a key of the keyboard was pressed instead of `Save` and the reply said done 25 times on `main` and 2 times with D1506. With `back` in place of the hide, 16 runs at each of 0, 300, 600 and 1,000 ms: right 0, 0, 14 and 12 times on `main` and 0, 10, 16 and 16 times with the change. What is left is a separate fault of `main`.
+
+## 2026-12-25 · `set` with several fields works in forms that act on focus (D1542)
+
+Android 14 in a Linux container, release builds of `main` (2abf81748 with #125) and of the change, in turn on the same device. A small test app whose log has what `Submit` sent; each case is two fields set in one call, then `Submit`, 4 runs per build.
+
+| The form | `main` | change |
+|---|---|---|
+| Writes a date its own way when the field is left | `01022026`, 4 of 4 | `01/02/2026`, 4 of 4 |
+| Turns `Submit` on once each field was visited | refused, 4 of 4 | sent, 4 of 4 |
+| Takes text only from the field that has the focus | sent empty and `ok`, 4 of 4 | right, 4 of 4 |
+| Fills the second from the first; turns on later; checks as typed; formats as typed | right, 16 of 16 | right, 16 of 16 |
+
+Contacts, first name, last name and phone in one `set`, then `Save`, read from the contacts database, against the build with D1505, D1506 and D1525: 10 of 10 right on both, and `set` took 1,141 ms at the median before (slowest 1,540) and 455 ms with the change (slowest 996), because all three fields now read as set the first time. In the test app the first `set` after the daemon starts takes about 0.55 s longer (2.1 to 2.7 s with `Submit`), later ones the same.

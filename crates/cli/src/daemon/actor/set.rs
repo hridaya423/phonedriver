@@ -755,6 +755,7 @@ impl Actor {
             *seen = Some(plan);
             return Ok(None);
         }
+        self.keyboard_hidden = true;
         let mut cfg = Config::action();
         if let Some(t) = p.timeout_ms {
             cfg.timeout = Duration::from_millis(t);
@@ -769,7 +770,7 @@ impl Actor {
         let shown = s.last.as_ref().ok_or_else(unreachable_state)?;
         let mut done = Vec::new();
         let mut refs = Vec::new();
-        for (w, f) in run.iter().zip(fields).take(filled.set) {
+        for (i, (w, f)) in run.iter().zip(fields).take(filled.set).enumerate() {
             let verify = Verify {
                 field: Some(w.r#ref),
                 expect: Expect::Exactly(f.value.clone()),
@@ -778,10 +779,12 @@ impl Actor {
                 submitted: false,
                 app: Some(app.0.clone()),
             };
-            if verify.check(shown, false) != Verdict::Landed {
+            let held = verify.view(shown).value.unwrap_or_default();
+            // An app that writes a date its own way does so when the field loses the focus (decision D1542).
+            let rewritten = i < filled.read && !held.is_empty();
+            if !verify.holds(shown) && !rewritten {
                 break;
             }
-            let held = verify.view(shown).value.unwrap_or_default();
             done.push(FieldResult {
                 field: w.label.clone(),
                 shows: shows(&held),
