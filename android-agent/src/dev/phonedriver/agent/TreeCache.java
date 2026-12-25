@@ -55,6 +55,7 @@ final class TreeCache {
     private volatile long askedAt;
     private volatile int aheadLeft;
     private Thread ahead;
+    private long aheadAt;
 
     /**
      * Reads the screen once it has gone quiet, so the next request finds a tree it can trust instead of waiting for a
@@ -81,16 +82,70 @@ final class TreeCache {
         ahead.start();
     }
 
-    private synchronized void refresh(Lane lane) throws Exception {
+    private boolean eligible(Lane lane) {
         long now = System.nanoTime();
-        if (held == null || aheadLeft <= 0 || lane.dark || now - lane.stirredAt() < QUIET_NS
-                || held.at - lane.stirredAt() >= QUIET_NS && now - held.at < AHEAD_AGE_NS) {
-            return;
+        long stirred = lane.stirredAt();
+        if (held == null || aheadLeft <= 0 || lane.dark || now - stirred < QUIET_NS
+                || now - held.at < QUIET_NS
+                || aheadAt - stirred >= QUIET_NS && now - aheadAt < AHEAD_AGE_NS
+                || held.at - stirred >= QUIET_NS && now - held.at < AHEAD_AGE_NS) {
+            return false;
         }
         aheadLeft--;
-        boolean trusted = holds(lane, held);
-        Walk was = held;
-        Walk walk = walk(lane);
+        return true;
+    }
+
+    private void refresh(Lane lane) throws Exception {
+        Walk was;
+        long request;
+        long stirs;
+        boolean trusted;
+        Accessibility.Read snapshot;
+        synchronized (this) {
+            stirs = lane.stirs();
+            if (!eligible(lane)) {
+                return;
+            }
+            was = held;
+            trusted = holds(lane, was);
+            if (android.os.Build.VERSION.SDK_INT < 33) {
+                publish(lane, was, walk(lane), trusted);
+                return;
+            }
+            request = askedAt;
+            aheadAt = System.nanoTime();
+            snapshot = new Accessibility.Read(lane.screenW, lane.screenH);
+        }
+        Accessibility.Read read = Accessibility.ahead(lane, snapshot,
+                () -> askedAt == request && lane.stirs() == stirs && !lane.closed && !lane.dark);
+        Walk walk = read == null ? null : encode(read, stirs, aheadAt, true);
+        synchronized (this) {
+            if (held != was || askedAt != request || lane.stirs() != stirs || lane.closed || lane.dark) {
+                return;
+            }
+            if (walk == null) {
+                was.steady = false;
+                return;
+            }
+            if (!trusted || walk.sameTree(was)) {
+                publish(lane, was, walk, false);
+                return;
+            }
+            was.steady = false;
+        }
+        if (silently(lane, was, walk)) {
+            synchronized (this) {
+                if (lane.stirs() == stirs && !lane.closed && !lane.dark) {
+                    distrusted = distrust(was, walk);
+                    if (held == was && askedAt == request) {
+                        publish(lane, was, walk, false);
+                    }
+                }
+            }
+        }
+    }
+
+    private void publish(Lane lane, Walk was, Walk walk, boolean trusted) throws Exception {
         if (!walk.sameTree(was)) {
             if (trusted && silently(lane, was, walk)) {
                 distrusted = distrust(was, walk);
@@ -176,11 +231,16 @@ final class TreeCache {
     private static Walk walk(Lane lane) throws Exception {
         DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(Hidden.displayId());
         lane.watch(di);
+        long stirs = lane.stirs();
+        long at = System.nanoTime();
+        boolean quiet = at - lane.stirredAt() >= QUIET_NS;
+        return encode(Accessibility.tree(di), stirs, at, quiet);
+    }
+
+    private static Walk encode(Accessibility.Read read, long stirs, long startedAt, boolean quiet) throws Exception {
         Walk w = new Walk();
-        w.stirs = lane.stirs();
-        w.at = System.nanoTime();
-        boolean quiet = w.at - lane.stirredAt() >= QUIET_NS;
-        Accessibility.Read read = Accessibility.tree(di);
+        w.stirs = stirs;
+        w.at = startedAt;
         w.tree = read.tree;
         JSONArray windows = w.tree.getJSONArray("windows");
         JSONArray nodes = w.tree.getJSONArray("nodes");

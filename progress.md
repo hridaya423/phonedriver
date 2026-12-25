@@ -16428,3 +16428,24 @@ Merged together so CI ran once on the combination: #88 to #91, #93, #95 to #106,
 - **A dropdown that moved was reported as not set** (#116). A choice that reveals a field above the dropdown moves it, and the check looked for it at its old place. The check now runs after the step that finds a moved control. The moved case is a row in `a_spinner_confirms_only_its_own_selected_row`: it failed before the change and passes after.
 
 `cargo clippy --locked --workspace --all-targets -- -D warnings`: clean. `cargo nextest run --locked --profile ci --workspace` on Linux: 487 passed, 34 skipped.
+### Android launch and read-ahead
+
+Round 6, exact16.jsonl trial 15 on b099af112 took 4537 ms. The first tree request took 4515 ms. `tail -1 ~/honey/wh-evidence/round6/exact1615.log` showed TreeCache.read waiting 4.504 s behind refresh. Settings displayed in 351 ms.
+
+Both stalls ended about five seconds after the previous window died. Draining a refresh at launch would move the wait. At 488.758 s, read-ahead walked a 40 ms old tree just 21 ms before window death. Refresh now skips walks younger than the existing 300 ms quiet interval. Cache hits leave the walk timestamp alone.
+
+`git diff --check HEAD^` passed. On Android 14 cloud devices, `python3 summary.py` in ~/honey/wh-evidence/round6 counted two launches over 4.5 s in 64 on main and none in 48 with the change. Worst launch fell from 4537 to 1975 ms. Median launch rose from 1170 to 1303 ms. In 24 interleaved trials, `python3 alternating.py` reported median launch plus tap of 2393 ms on main and 2504 ms with the change. All reached Connected devices. Neither run shows a whole-job median speedup.
+
+The parent measured six of 22 background walks starting on trees under 300 ms old on main and zero of 19 with the change. All six late-sheet and seven relay trials passed. A walk already blocked can still delay a request.
+
+### Delayed Android teardown, local candidate
+
+Round 7, `cat aheadrace.out` showed tree waits of 4553, 4193 and 4551 ms with the 300 ms gate. `grep ' WH7 ' traces0.log` showed read-ahead waiting inside AccessibilityWindowInfo.getRoot. The test app exited during its accessibility callback.
+
+On API 33 and later the candidate reads windows directly and asks for uncached nodes on the read-ahead thread. A new request or stir cancels publication. The foreground keeps its pool and recovery logic. API 32 and earlier still serialize. `git diff --cached --check` passed. Cloud validation still needs to prove that the hidden methods work, normal reads warm in time, silent changes still trigger distrust and delayed teardown no longer blocks the foreground.
+
+The cloud compiler reported a duplicate local named `at` in TreeCache.encode. Renamed the timestamp parameter to `startedAt`. An unpublished walk left held.at unchanged, so the next 50 ms poll could start another walk. The candidate now records the attempt separately and spaces starts on an unchanged screen by 1.5 s. A stir still allows warming after 300 ms of quiet. `git diff --check` passed. Cloud compilation and timing remain pending.
+
+### Android launch validation
+
+Android 14, four-vCPU Redroid instances. The previous app exited during read-ahead. In ten launches per build, main b099af112 had median 4,664.9 ms and maximum 4,704.9 ms. Runtime 711fcc50b had median 1,162.5 ms and maximum 1,240.7 ms. The 20 launch replies showed Settings. All 20 tap replies and all 20 delayed reads showed Connected devices. None showed the departing screen. Verified with python3 finish.py in ~/honey/wh-evidence/round7 against tenmain.jsonl and tenisolated.jsonl. On the patch all 143 audited reads matched full walks. The older serialized path remains on API 32 and below.
