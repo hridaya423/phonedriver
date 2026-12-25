@@ -868,7 +868,13 @@ final class Accessibility {
             Json.put(windows.optJSONObject(0), "arriving", true);
         }
         for (AccessibilityWindowInfo w : listed) {
-            Rect b = bounds(w, lane.screenH);
+            Rect b = new Rect();
+            w.getBoundsInScreen(b);
+            // A keyboard's window is reported where it is in its slide, so while it comes up its lower part is off the
+            // display; it is taken where it will rest (decision D1545).
+            if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD && b.bottom > lane.screenH) {
+                b.offset(0, lane.screenH - b.bottom);
+            }
             if (isEdgeBar(w, b)) {
                 if (b.top == 0) {
                     statusBar = b.bottom;
@@ -912,7 +918,13 @@ final class Accessibility {
         JSONArray nodes = new JSONArray();
         int statusBar = 0;
         for (AccessibilityWindowInfo w : ahead.windows) {
-            Rect b = bounds(w, read.height);
+            Rect b = new Rect();
+            w.getBoundsInScreen(b);
+            // The size is the last full read's. A window past it means that the display has turned since, or that a
+            // keyboard is still coming up (decision D1546).
+            if (b.right > read.width || b.bottom > read.height) {
+                return null;
+            }
             if (edgeBarShape(w, b, read.width, read.height)) {
                 if (!lane.barWindows.contains(w.getId())) {
                     return null;
@@ -1044,17 +1056,6 @@ final class Accessibility {
             }
         }
         return false;
-    }
-
-    // A keyboard's window is reported where it is in its slide, so while it comes up its lower part is off the
-    // display; it is taken where it will rest (decision D1545).
-    private static Rect bounds(AccessibilityWindowInfo w, int screenH) {
-        Rect b = new Rect();
-        w.getBoundsInScreen(b);
-        if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD && screenH > 0 && b.bottom > screenH) {
-            b.offset(0, screenH - b.bottom);
-        }
-        return b;
     }
 
     private static boolean isEdgeBar(AccessibilityWindowInfo w, Rect b) {

@@ -13874,3 +13874,13 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Shown by.** A test app that shows its keyboard again 0 to 1,400 ms after each hide, counted from its own log, 80 runs per build with animations on: `ok` for a tap the keyboard took 39 times before D1525, 12 times with it, never with this. Right 9, 34 and 33 times; the rest answer that the button is under the keyboard. In the 10 runs per build where the keyboard stays away, and 12 more where the app closes it on `enter`, every run was right.
 
 **Limits.** A keyboard that slides away is taken at its resting place too while it reaches past the display, so a tap in that moment may send one more `back` before it. That `back` left the page in none of the 12 runs that ended with the app closing its keyboard. Two of 160 earlier runs of the same change on an older build still had `ok` for a tap the keyboard took, and 66 traced runs did not show it again. Android only.
+
+## D1546. A read ahead stands down when a window reaches past its size (2026-12-25, amends D1363, D1545)
+
+**Found.** A read ahead takes its width and height from the last full read. After a turn from landscape to portrait, a background read was judged against the landscape height. In a form with the keyboard open the status bar was listed as content, the buttons below the old height were left out, and the next tap, which only moved the focus, answered `new screen`. D1545 moved the open keyboard up to the old height as well, so two fields in plain sight read `under-keyboard`.
+
+**Choice.** A read ahead ends when any window reaches past the width or height it was given, as it does for a bar it does not know. The next request then reads in full, which takes the new size first. This asks the device for nothing more, and it covers the edge bars, what counts as on screen, and a keyboard still coming up. Only a full read moves a keyboard to its resting place.
+
+**Shown by.** The testbed's form, keyboard open, turned, left for 2.2 s, read, then `Email` tapped, 5 runs per build and way with animations on. Landscape to portrait: `main` had the wrong list 4 times and D1545 alone 5 times, this one never. Portrait to landscape was right on all three.
+
+**Limits.** The first read after a turn takes about 60 ms where a read ahead gave 8 ms. An app that keeps a window past the edge of the display gets no read ahead while it does. A turn that leaves every window inside the old size is not seen, but a full-screen window always reaches past it one way. Android only.

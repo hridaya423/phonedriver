@@ -16548,3 +16548,22 @@ Android 14 in a Linux container, animations on and read back before every run, r
 The keyboard stays away after the hide: 10 of 10 right on each build. The app closes its keyboard itself on `enter` and `Save` is tapped at once: 12 of 12 right with the change, and the app stayed in front each time.
 
 `cargo fmt --check`, clippy with `-D warnings`, the whole test suite and `android-agent/test.sh` passed on Linux. No new test: the slide is the system's, and the live runs are the proof.
+
+## 2026-12-25 · A read ahead after the screen turned used the old size (D1546)
+
+Found in the review of D1545, and older than it. Android 14 in a Linux container, animations on and read back before every run, release builds in turn on the same device. The testbed's form with the keyboard open, turned, left for 2.2 s so that a background read runs, then a snapshot and a tap on `Email`. 5 runs per build and way.
+
+| Landscape to portrait | `main` (dceae65c2) | D1545 alone | with D1546 |
+|---|---|---|---|
+| Status bar listed as content | 4 | 5 | 0 |
+| Buttons below the old height left out | 4 | 5 | 0 |
+| The tap that moved the focus told as `new screen` | 4 | 5 | 0 |
+| Fields in plain sight told as `under-keyboard` | 0 | 5 | 0 |
+| The tap reached `Email` and the keyboard stayed | 5 | 5 | 5 |
+| First snapshot after the turn, median ms | 8 | 12 | 59 |
+
+Portrait to landscape: the right list and the right tap in 15 of 15 runs. The first snapshot took 7, 9 and 68 ms. Two more runs per build and way that tapped the button just above the keyboard pressed it every time.
+
+The keyboard that comes back (D1545), RUNS runs per build at eight delays, D1545 alone against both: `ok` for a tap the keyboard took 0 and 0 times, right RA and RB, medians MA and MB ms after `back` and MC and MD ms after `set`.
+
+`android-agent/test.sh` passes. No Rust code changed.
