@@ -16238,3 +16238,10 @@ On wh-fixsimilar (Linux, b099af112), `rustc -O measure.rs` and nine batches per 
 `rustc -O proof.rs && ./proof` compared the old matrix with exact and bounded scores at 0.1 and 0.3. All 619369 ordered pairs matched (all strings through length four over a, B, İ, Σ, 😀 plus six boundary and normalization examples). `cargo fmt --check` passed. Blaze was absent. The CLI dev dependency still builds Android with --no-default-features, so the library run used an existing agent JAR.
 
 `PHONEDRIVER_AGENT_JAR=$PWD/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. No device run.
+## 2026-12-24. Wake request replies when the packet log changes
+
+`Requests::settled` subscribes before scanning and waits until the newest eligible running TCP connection reaches its own deadline or the log changes. The daemon still reads the whole window with `since`. An earlier snapshot can miss later packets that polling happened to include. They remain in the log.
+
+Linux Instabox, temporary `cargo run --locked -p phonedriver-core --example settle`, 1,200 ms lag. Median return time across 11 trials with a 2 ms timer fell from 51.375 to 3.089 ms for TLS and 51.350 to 3.090 ms for reset. A 51 ms timer took 102.525 then 52.242 ms (five trials). Empty stayed below 1 µs and silent took 1,201 ms. No live iOS measurement.
+
+Blaze was absent on the snapshot. `cargo test --locked -p phonedriver-core -p phonedriver-ios --lib` passed 40 core and 54 iOS tests. Temporary paused-clock example `checkwake` passed overlapping starts, forget, unknown end, a 5,000-update burst, late TLS and a silent deadline under unrelated updates.

@@ -292,8 +292,12 @@ impl Requests {
     /// within the delivery lag, so that a reply made now names the request and not only its connection.
     pub async fn settled(&self, since: Instant) {
         let lag = Duration::from_millis(self.lag.load(Ordering::Relaxed));
+        if lag.is_zero() {
+            return;
+        }
+        let mut changes = self.watch();
         loop {
-            let wait = self
+            let latest = self
                 .kept
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -301,14 +305,16 @@ impl Requests {
                 .filter(|r| {
                     r.began >= since && r.method == CONNECTING && r.outcome == Outcome::Running
                 })
-                .map(|r| lag.saturating_sub(r.began.elapsed()))
+                .map(|r| r.began)
                 .max();
-            match wait {
-                Some(left) if !left.is_zero() => {
-                    tokio::time::sleep(left.min(Duration::from_millis(50))).await
-                }
-                _ => return,
+            let Some(began) = latest else {
+                return;
+            };
+            let deadline = began + lag;
+            if Instant::now() >= deadline {
+                return;
             }
+            let _ = tokio::time::timeout_at(deadline, changes.changed()).await;
         }
     }
 
