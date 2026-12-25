@@ -467,13 +467,16 @@ fn drop_left_back_button(before: &RawTree, tree: &mut RawTree) -> bool {
 /// nothing covers, so its lines are where they were and cut to slivers.
 fn fading(before: &RawTree, now: &RawTree) -> bool {
     let text = |n: &&RawNode| n.role == Role::Text && n.label.is_some();
+    // Android lists a text wholly off the screen with a width or height below zero.
     let cut = |n: &&RawNode| {
-        before.nodes.iter().filter(text).any(|b| {
-            b.label == n.label
-                && b.window == n.window
-                && b.bounds.contains(n.bounds)
-                && n.bounds.area() < b.bounds.area() * 0.8
-        })
+        let drawn = n.bounds.w > 0.0 && n.bounds.h > 0.0;
+        drawn
+            && before.nodes.iter().filter(text).any(|b| {
+                b.label == n.label
+                    && b.window == n.window
+                    && b.bounds.contains(n.bounds)
+                    && n.bounds.area() < b.bounds.area() * 0.8
+            })
     };
     now.nodes.iter().filter(text).filter(cut).nth(1).is_some()
 }

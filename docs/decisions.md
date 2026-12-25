@@ -13818,6 +13818,13 @@ On Android 14 the 1,000-row testbed advertised `ACTION_SCROLL_TO_POSITION` in te
 
 The agent checks the live node as in D1328. A changed identity or covered window stops the request. Without the action or a matching sequence of at least three single-column items, the agent plays the original fling. Once it asks Android, even a false answer consumes the input. Only the settled screen can establish that the label was reached.
 
+## D1505. A text that lies off the screen is not a page fading out (2026-12-25, amends D1405)
+
+**Found.** D1405 holds a reply for 1 s while two or more texts of the page before are cut to under 80% of their area. The tree lists a text that lies wholly off the screen with a width or height below zero: the fields under a keyboard, the other tabs of a pager, the rows under a list. Such a text is inside its own old place, and its area, a negative number, is under 80% of itself. So two of them held every reply for 1 s. In 11 jobs on 9 apps (Android 14) 267 of 267 texts counted as cut were of this kind, and the step waited 1 s after the last change on the screen: every field of Contacts' new contact, the tabs of Clock, `Remove animations` in Settings.
+
+**Choice.** A text counts as cut only with a width and a height above zero.
+
+**Shown by.** OpenOdo's tabs, the case D1405 was made for, are still held: 60 texts counted as cut there, all slivers with a size. Ten rounds of the jobs, alternating with the build before: the Contacts job went from 8.9 to 5.1 s, Clock from 5.6 to 4.5 s, the accessibility job from 6.0 to 4.9 s (medians), and all 110 end states were right.
 ## D1540. A step's tap is sent again only when its cover was there before it (2026-12-25, amends D1394)
 
 **Found.** `do ["Sheet 600", "Sheet nothing"]` on the testbed: the app logged two clicks on `Sheet nothing`, 3.2 s apart, in 5 of 6 runs, and in 3 of 6 when measured again. The sheet was still sliding in when the tap went out. The tap reached the button, which shows nothing, and the read after it had the sheet over the button. The reason said `covered`, so `do` swiped the page up and tapped once more.
