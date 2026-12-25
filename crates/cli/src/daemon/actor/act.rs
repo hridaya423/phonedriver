@@ -391,7 +391,7 @@ impl Actor {
         // (iOS Contacts, run i2c). The tap does both and finds the element again, since the form moves when the
         // keyboard goes.
         let started = self.begin_action();
-        self.device()?.hide_keyboard().await?;
+        self.hide_keyboard().await?;
         self.settle_probing(cfg, started, false, None).await;
         let now = self.fresh(s).await?;
         let r = s.resolve(&Target::Ref { r#ref: e.r#ref }, &now)?;
@@ -2104,7 +2104,7 @@ impl Actor {
                         .await;
                 }
                 let started = self.begin_action();
-                let via = device.hide_keyboard().await?;
+                let via = self.hide_keyboard().await?;
                 if p.settle {
                     let until = Instant::now() + KEYBOARD_GONE_WAIT;
                     while Instant::now() < until
@@ -2164,7 +2164,15 @@ impl Actor {
                 if serde_json::from_value::<Key>(Value::String(key.replace('-', "_"))).is_ok() {
                     self.still_typing_into(s).await?;
                 }
+                // With a keyboard up Android gives `back` to the keyboard, not to the app.
+                let closes_keyboard = key == "back"
+                    && !device.key_maybe_twice()
+                    && self
+                        .shown()
+                        .as_ref()
+                        .is_some_and(super::observe::keyboard_up);
                 let via = self.watching(press(&*device, &key)).await?;
+                self.keyboard_hidden = closes_keyboard;
                 let mut summary = match via {
                     Some(how) => format!("pressed {key} via {how}"),
                     None => format!("pressed {key}"),

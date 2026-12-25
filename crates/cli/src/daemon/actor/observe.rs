@@ -11,6 +11,7 @@ impl Actor {
         self.bars_touched = false;
         self.before = None;
         self.launched_on = None;
+        self.keyboard_hidden = false;
         let now = self.now();
         self.moving_before = self
             .moved_idle_at
@@ -730,6 +731,12 @@ impl Actor {
         Ok(obs)
     }
 
+    pub(super) async fn hide_keyboard(&mut self) -> Result<Option<&'static str>, Error> {
+        let via = self.device()?.hide_keyboard().await?;
+        self.keyboard_hidden = true;
+        Ok(via)
+    }
+
     /// Fetches the screen as it is now for resolving a target. It does not replace what the agent was last shown.
     pub(super) async fn fresh(&mut self, s: &mut Session) -> Result<Rendered, Error> {
         self.fresh_screen(s, true).await
@@ -771,7 +778,10 @@ impl Actor {
             .as_ref()
             .is_some_and(keyboard_up);
         self.keyboard_seen |= shown_up;
-        if wait_for_keyboard && !keyboard_up(&tree) && field_focused(&tree) && self.keyboard_seen {
+        // An iPhone's runner can stop listing a keyboard that is up (decision D374), so only Android's word is taken.
+        let hidden = self.keyboard_hidden && self.id.starts_with("android:");
+        let due = self.keyboard_seen && !hidden;
+        if wait_for_keyboard && !keyboard_up(&tree) && field_focused(&tree) && due {
             let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
             while !keyboard_up(&tree) && Instant::now() < until {
                 tokio::time::sleep(TREE_STEP).await;

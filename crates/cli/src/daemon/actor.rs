@@ -379,6 +379,7 @@ pub fn spawn(
         unobserved: None,
         cold_until: None,
         keyboard_seen: false,
+        keyboard_hidden: false,
         keyboard_since: None,
         aimed_on: None,
         warm: None,
@@ -531,6 +532,8 @@ struct Actor {
     cold_until: Option<Duration>,
     /// A read of this device has listed a software keyboard.
     keyboard_seen: bool,
+    /// The keyboard was hidden by the daemon and nothing has been sent since that could bring one.
+    keyboard_hidden: bool,
     /// When the reads began to list the keyboard that is listed now.
     keyboard_since: Option<Instant>,
     /// The screen the last tap was aimed on, for what a tap on a control with a state is checked against (D379).

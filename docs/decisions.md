@@ -13838,3 +13838,21 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** Two such reads do not count when a node whose edges moved between them lies over the target, or would if the edges went on the same way. Edges, not positions: Android lists only the part of a sheet that is on the screen, so a rising sheet grows. A node that held the target in both reads is its page and does not count. The reads then go on as they do without a next step, for up to 1 s in all. Text that ticks and things that move elsewhere on the page do not hold the step back.
 
 **Limits.** A sheet that begins to move after the next tap went out is not foreseen by this.
+
+## D1506. A keyboard the daemon hid is not waited for (2026-12-25, amends D374)
+
+**Found.** A read made to aim waits up to 1.5 s for a keyboard when a field has the focus, none is listed and one was listed before. A field keeps the focus when the daemon hides its keyboard to reach what is under it, so every such read until the next input waited the whole 1.5 s. One `Save` in a form (OpenOdo, Android 14) made four of them, 6 s of a 7 s step.
+
+**Choice.** From a hide the daemon made to the next input it sends, that wait is skipped. Android only: an iPhone's runner can stop listing a keyboard that is still up (D374).
+
+**Shown by.** Ten rounds, alternating with the build before: the OpenOdo job went from 9.3 to 2.7 s, SplitSmart from 12.2 to 6.0 s, Markor from 6.0 to 3.9 s (medians), and all 110 end states were right.
+
+**Limits.** A keyboard the app hides by itself is still waited for. Not run on an iPhone or a Simulator, whose behaviour is unchanged.
+
+## D1525. A keyboard that `back` closed is not waited for either (2026-12-25, amends D1506)
+
+**Found.** After `press back` closed a keyboard the field kept the focus, so the next aimed read waited the whole 1.5 s for a keyboard (D374). In Contacts' new-contact form (Android 14) the `tap` after `back` spent 1.6 s of 3.0 s in `resolve`.
+
+**Choice.** A `back` sent while the screen last read lists a keyboard marks it hidden, as `hide-keyboard` does (D1506). Android gives that `back` to the keyboard, not to the app. Not on a route that may send the key twice.
+
+**Limits.** A keyboard the app hides by itself is still waited for: nothing the tree or the input method reports says it will not come back. An app that brings the keyboard back after it closes is waited for no longer: in a test app that does, run 8 times at each of 0, 300, 600 and 1,000 ms (`do` with `back` then a tap), the build before was right 0, 0, 7 and 6 times and this one 0, 5, 8 and 8. Android only, and not run against an app that shows it late without a tap or a `back`.
