@@ -55,6 +55,7 @@ final class TreeCache {
     private volatile long askedAt;
     private volatile int aheadLeft;
     private Thread ahead;
+    private long aheadAt;
 
     /**
      * Reads the screen once it has gone quiet, so the next request finds a tree it can trust instead of waiting for a
@@ -83,9 +84,11 @@ final class TreeCache {
 
     private boolean eligible(Lane lane) {
         long now = System.nanoTime();
-        if (held == null || aheadLeft <= 0 || lane.dark || now - lane.stirredAt() < QUIET_NS
+        long stirred = lane.stirredAt();
+        if (held == null || aheadLeft <= 0 || lane.dark || now - stirred < QUIET_NS
                 || now - held.at < QUIET_NS
-                || held.at - lane.stirredAt() >= QUIET_NS && now - held.at < AHEAD_AGE_NS) {
+                || aheadAt - stirred >= QUIET_NS && now - aheadAt < AHEAD_AGE_NS
+                || held.at - stirred >= QUIET_NS && now - held.at < AHEAD_AGE_NS) {
             return false;
         }
         aheadLeft--;
@@ -110,12 +113,12 @@ final class TreeCache {
                 return;
             }
             request = askedAt;
+            aheadAt = System.nanoTime();
             snapshot = new Accessibility.Read(lane.screenW, lane.screenH);
         }
-        long start = System.nanoTime();
         Accessibility.Read read = Accessibility.ahead(lane, snapshot,
                 () -> askedAt == request && lane.stirs() == stirs && !lane.closed && !lane.dark);
-        Walk walk = read == null ? null : encode(read, stirs, start, true);
+        Walk walk = read == null ? null : encode(read, stirs, aheadAt, true);
         synchronized (this) {
             if (held != was || askedAt != request || lane.stirs() != stirs || lane.closed || lane.dark) {
                 return;
@@ -234,10 +237,10 @@ final class TreeCache {
         return encode(Accessibility.tree(di), stirs, at, quiet);
     }
 
-    private static Walk encode(Accessibility.Read read, long stirs, long at, boolean quiet) throws Exception {
+    private static Walk encode(Accessibility.Read read, long stirs, long startedAt, boolean quiet) throws Exception {
         Walk w = new Walk();
         w.stirs = stirs;
-        w.at = at;
+        w.at = startedAt;
         w.tree = read.tree;
         JSONArray windows = w.tree.getJSONArray("windows");
         JSONArray nodes = w.tree.getJSONArray("nodes");
