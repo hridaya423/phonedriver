@@ -13902,3 +13902,15 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Shown by.** `main` and the change in turn, animations on, 40 tab changes of OpenOdo per build: 15 replies listed the page that leaves on `main`, none with the change. The build before D1505 has the same 15 of 40. The reply comes at 940 ms at the median where it came at 566, because the old page stays that long. Clock and Settings listed no old text on either build; Clock answers 50 ms later, Settings no later. Eleven app jobs, 4 rounds: no job slower beyond its spread.
 
 **Limits.** An app that puts a new line exactly on an old one that stays is waited on for up to one second (`HELD_FADING`). A page that leaves without a cut text and without a title in the place of the old one is still not seen.
+
+## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
+
+**Found.** A read of a page in a WebView is walked whole every time (D636), and nearly all of it was the app handing nodes over: 372 of 390 ms for an article of 657 nodes on Android 14 with WebView 125, against 2 ms of encoding. `getChild` with `FLAG_PREFETCH_SIBLINGS` answers Chromium's virtual nodes many times slower.
+
+**Choice.** At and under an `android.webkit.WebView` node the children are asked for depth-first and uninterruptible only. Everything above it keeps the sibling flag, which native screens need. The cache is still cleared before every read, so no node is older than before.
+
+**Shown by.** One read at the median: 404 to 41 ms for a shop list of 616 nodes, 152 to 86 ms for the article, 11 to 4 ms for a page of 77 nodes. Old, new and old asked back to back, 809 reads on five pages: the new read equalled the old ones in 800, and in the other nine, on a page that was changing, it equalled one of the two. A page that redraws every frame changed between any two reads, so only its time counts. Whole actions with animations on are in `progress.md`: a tap on the shop list 1,592 to 943 ms, none slower.
+
+**Rejected.** Keeping a WebView's nodes between reads, which would trust Chromium to announce every change. No prefetch at all reads about as fast here but costs a request per node, which D1364 saw queue behind frames on a phone.
+
+**Limits.** One WebView version, in a container. Pages under about 100 nodes gain nothing you would notice. Android 13 and later only; below that no flags are passed.
