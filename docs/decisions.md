@@ -13936,3 +13936,15 @@ The agent checks the live node as in D1328. A changed identity or covered window
 A field that rejects its value (a date given letters), first in the run: the first version went past it, tapped `Submit` and answered `ok 2 steps`, because the loop had already moved on when no field of the request landed. The loop now goes back to the first field that was not written, whichever it is, and the `do` stops there as it does without this. `a_do_stops_at_the_field_that_was_not_written` holds that.
 
 **Limits.** Where nothing can be merged the time is the same. A field that takes the focus back while its value is invalid no longer stops the `do`: every field is written and the button is tapped, as with one `set` of those fields. A merged field gets no touch and no key presses. An app that needs either sees only the focus and the text change. `batch` and the CLI are unchanged.
+
+## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
+
+**Found.** A read of a page in a WebView is walked whole every time (D636), and nearly all of it was the app handing nodes over: 372 of 390 ms for an article of 657 nodes on Android 14 with WebView 125, against 2 ms of encoding. `getChild` with `FLAG_PREFETCH_SIBLINGS` answers Chromium's virtual nodes many times slower.
+
+**Choice.** At and under an `android.webkit.WebView` node the children are asked for depth-first and uninterruptible only. Everything above it keeps the sibling flag, which native screens need. The cache is still cleared before every read, so no node is older than before.
+
+**Shown by.** One read at the median: 404 to 41 ms for a shop list of 616 nodes, 152 to 86 ms for the article, 11 to 4 ms for a page of 77 nodes. Old, new and old asked back to back, 809 reads on five pages: the new read equalled the old ones in 800, and in the other nine, on a page that was changing, it equalled one of the two. A page that redraws every frame changed between any two reads, so only its time counts. Whole actions with animations on are in `progress.md`: a tap on the shop list 1,592 to 943 ms, none slower.
+
+**Rejected.** Keeping a WebView's nodes between reads, which would trust Chromium to announce every change. No prefetch at all reads about as fast here but costs a request per node, which D1364 saw queue behind frames on a phone.
+
+**Limits.** One WebView version, in a container. Pages under about 100 nodes gain nothing you would notice. Android 13 and later only; below that no flags are passed.
