@@ -13105,7 +13105,7 @@ The runs behind those entries used an emulator whose unchanged `main` drifted fr
 
 **Found.** The read a tap is aimed on cost 60 to 140 ms on an Honor X8, although the model had been thinking for seconds and nothing had moved: the last read was of a screen that had just changed, which D636 does not trust, and D640 has every acting call walk.
 
-**Choice.** Once the screen has been quiet for 300 ms the agent walks it, and again every 1.5 s, at most 40 times and for 60 s after the last request. A request for a fresh tree is answered from such a walk when it is under 2 s old, nothing was heard or drawn since, no input was sent since, and no app on screen is known to change silently (D637). Each walk is also a sample for D637.
+**Choice.** The agent walks the screen once it has been quiet for 300 ms and at least 300 ms have passed since the last walk started. It repeats the walk every 1.5 s, at most 40 times and for 60 s after the last request. A request for a fresh tree is answered from such a walk when it is under 2 s old, nothing was heard or drawn since, no input was sent since, and no app on screen is known to change silently (D637). Each walk is also a sample for D637.
 
 **Limits.** This gives up part of D640. A change that draws nothing and announces nothing, made in the 2 s before a tap by an app not yet caught doing so, is not seen by that tap or by the approval guard. The screen shows no such change to a person either.
 

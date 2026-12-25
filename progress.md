@@ -16188,3 +16188,13 @@ Issue #81 (Windows 11, iOS 27.2.1, 0.2.1): `wifi on` hung with no output, and `d
 Red on win-pc (`C:\pd-v2\issue80`, Windows): `cargo test -p phonedriver-ios --lib network_only` and `cargo test -p phonedriver --lib ios_wifi` failed to compile (`network_only_of`, `step`, `NUDGE_AFTER`, `PAIR_WITHIN` missing). Green: `cargo test --locked -p phonedriver-ios -p phonedriver --lib` 401 and 501 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 
 Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred (idevice's wait after `awaitingUserConsent`), not observed.
+
+### Android launch and read-ahead
+
+Round 6, exact16.jsonl trial 15 on b099af112 took 4537 ms. The first tree request took 4515 ms. `tail -1 ~/honey/wh-evidence/round6/exact1615.log` showed TreeCache.read waiting 4.504 s behind refresh. Settings displayed in 351 ms.
+
+Both stalls ended about five seconds after the previous window died. Draining a refresh at launch would move the wait. At 488.758 s, read-ahead walked a 40 ms old tree just 21 ms before window death. Refresh now skips walks younger than the existing 300 ms quiet interval. Cache hits leave the walk timestamp alone.
+
+`git diff --check HEAD^` passed. On Android 14 cloud devices, `python3 summary.py` in ~/honey/wh-evidence/round6 counted two launches over 4.5 s in 64 on main and none in 48 with the change. Worst launch fell from 4537 to 1975 ms. Median launch rose from 1170 to 1303 ms. In 24 interleaved trials, `python3 alternating.py` reported median launch plus tap of 2393 ms on main and 2504 ms with the change. All reached Connected devices. Neither run shows a whole-job median speedup.
+
+The parent measured six of 22 background walks starting on trees under 300 ms old on main and zero of 19 with the change. All six late-sheet and seven relay trials passed. A walk already blocked can still delay a request.

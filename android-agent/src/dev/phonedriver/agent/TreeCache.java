@@ -84,6 +84,7 @@ final class TreeCache {
     private synchronized void refresh(Lane lane) throws Exception {
         long now = System.nanoTime();
         if (held == null || aheadLeft <= 0 || lane.dark || now - lane.stirredAt() < QUIET_NS
+                || now - held.at < QUIET_NS
                 || held.at - lane.stirredAt() >= QUIET_NS && now - held.at < AHEAD_AGE_NS) {
             return;
         }
