@@ -35,6 +35,13 @@ const KEYBOARD: Duration = Duration::from_millis(600);
 /// How long a drag is given to move a row before the settle on frames takes over.
 const DRAG_SHOWS: Duration = Duration::from_millis(250);
 
+/// Android stretches a list a drag took past its end, and a touch made while the stretch goes back stops it and is no
+/// tap (Contacts, API 34: 10 of 10 taps on `More fields` after the scroll to it, decision D1515). It draws until it is
+/// gone, so the screen having drawn nothing for this long says so.
+const DRAWN_OUT: Duration = Duration::from_millis(100);
+/// The longest the stretch is waited for, on a screen where something else draws on.
+const STRETCHED: Duration = Duration::from_millis(600);
+
 /// How old the read a tap was aimed on may be and still be the screen before it. A read took 50 to 80 ms on an Honor X8.
 const JUST_READ: Duration = Duration::from_millis(150);
 /// A large change this long after the last input, with none of ours to answer for it, is the screen's own.
@@ -183,7 +190,12 @@ impl Actor {
                 let keyboard = keyboard_due(before, &tree) && spent < KEYBOARD;
                 let stood = at.saturating_sub(*since);
                 pause = hold.saturating_sub(stood).clamp(PAUSE, HELD_NEW);
-                if stood >= hold && !keyboard && !old_bar && !(away && next.is_some()) {
+                if stood >= hold
+                    && !keyboard
+                    && !old_bar
+                    && !(away && next.is_some())
+                    && !(dragged && self.stretched(before, &tree, from))
+                {
                     let heard = *heard;
                     let now = self.rendered(s, &tree, None);
                     let diff = s.last.as_ref().map(|prev| diff(prev, &now));
@@ -287,7 +299,11 @@ impl Actor {
                 }
                 let still = |t: &RawTree| t.agrees_within(&tree, |_| if ios { EASES } else { 1.0 });
                 match held.as_ref().filter(|(t, _)| still(t)) {
-                    Some((_, since)) if moved && at.saturating_sub(*since) >= HELD => {
+                    Some((_, since))
+                        if moved
+                            && at.saturating_sub(*since) >= HELD
+                            && !self.stretched(before, &tree, from) =>
+                    {
                         let st = State::Done {
                             settled: true,
                             changed: true,
@@ -304,6 +320,35 @@ impl Actor {
             }
         }
         (self.settle(cfg, started).await, false, None)
+    }
+
+    /// Whether the list a drag brought to its end, as it says by scrolling one way no longer, may still be stretched.
+    /// `lifted` is when the finger left it.
+    fn stretched(&self, before: &RawTree, now: &RawTree, lifted: Duration) -> bool {
+        let Some(device) = self
+            .device()
+            .ok()
+            .filter(|d| d.info().id.starts_with("android:"))
+        else {
+            return false;
+        };
+        let can = |t: &RawTree, way| t.nodes.iter().any(|n| n.actions.contains(way));
+        let ended = [
+            Actions::SCROLL_UP,
+            Actions::SCROLL_DOWN,
+            Actions::SCROLL_LEFT,
+            Actions::SCROLL_RIGHT,
+        ]
+        .into_iter()
+        .any(|way| can(before, way) && !can(now, way));
+        if !ended || self.now().saturating_sub(lifted) >= STRETCHED {
+            return false;
+        }
+        let drew = self.during.iter().rev().find(|(_, input)| {
+            matches!(input, Input::Frame { changed_area_pt2, .. } if *changed_area_pt2 > 0.0)
+        });
+        !frames_flow(&*device)
+            || drew.is_some_and(|(at, _)| self.now().saturating_sub(*at) < DRAWN_OUT)
     }
 
     fn drew_and_went_quiet(&self, cfg: Config) -> bool {

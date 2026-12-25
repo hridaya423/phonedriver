@@ -16529,3 +16529,20 @@ Android 14 in a Linux container, release builds of `main` (2abf81748 with #125) 
 | Fills the second from the first; turns on later; checks as typed; formats as typed | right, 16 of 16 | right, 16 of 16 |
 
 Contacts, first name, last name and phone in one `set`, then `Save`, read from the contacts database, against the build with D1505, D1506 and D1525: 10 of 10 right on both, and `set` took 1,141 ms at the median before (slowest 1,540) and 455 ms with the change (slowest 996), because all three fields now read as set the first time. In the test app the first `set` after the daemon starts takes about 0.55 s longer (2.1 to 2.7 s with `Submit`), later ones the same.
+
+## 2026-12-25 · A tap right after a scroll to the end of a list was lost and told as done (D1515, D1516)
+
+Android 14 in a Linux container, animations on and read back before every run, release builds of `main` (dceae65c2) and of the change in turn on the same device, 10 runs per build and row. Counted from what the app has or shows after the call. Load 1.6 to 4.5.
+
+| Call | `main`, right | change, right | `main`, median ms | change, median ms |
+|---|---|---|---|---|
+| OpenOdo, `do` that fills a vehicle and taps `Save` | 0 | 10 | 3,180 | 3,360 |
+| Contacts, `tap More fields` with the keyboard open | 0 | 10 | 1,146 | 1,333 |
+| Settings, `tap About phone` | 9 | 10 | 2,330 | 2,464 |
+| Settings, bare `scroll`, then `tap` | 8 | 10 | 1,981 | 2,143 |
+| Settings, `scroll until`, then `tap` | 10 | 10 | 2,525 | 2,630 |
+| Settings, a row in the middle of the list | 10 | 10 | 1,105 | 1,097 |
+
+Every wrong run on `main` answered `ok`. Eleven app jobs, 3 rounds per build: no job slower beyond its spread. Markor's lost `OK` is another fault and is not cured by this.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, and so does `guard_property::` with `PROPTEST_CASES=60`, because D1516 changes which screen a tap is judged against after the guard has looked at it. One line was added to an existing test: `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` now fails if a scroll is told as the effect of a tap.
