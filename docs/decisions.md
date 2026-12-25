@@ -13838,3 +13838,13 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** Two such reads do not count when a node whose edges moved between them lies over the target, or would if the edges went on the same way. Edges, not positions: Android lists only the part of a sheet that is on the screen, so a rising sheet grows. A node that held the target in both reads is its page and does not count. The reads then go on as they do without a next step, for up to 1 s in all. Text that ticks and things that move elsewhere on the page do not hold the step back.
 
 **Limits.** A sheet that begins to move after the next tap went out is not foreseen by this.
+
+## D1520. A search does not turn anything on or off, and takes no loose match in an app's own settings (2026-12-25)
+
+**Found.** A `do` step whose control was not on the screen changed other settings while it looked for a page. In Fossify Calendar `Manage event types` changed two switches and `Snooze length` turned off "Always use same snooze time". In Material Files `Show hidden files` turned off the list animation. The apps' preference files showed each one, on every run. Rows were opened when they shared one word with the name, and a pressable row whose switch has no action of its own is printed as a plain button.
+
+**Choice.** One word in common is enough to open a row only in the system's Settings, whose rows lead to pages. In an app's own settings pages a row is opened only when every word of its label is in the name. A row that is or holds a checkbox, switch or radio is never opened by a search and never taken for a control of nearly the same name; `prune` marks such a row `HOLDS_SWITCH`, and what is printed does not change. A door remembered from an earlier page is tapped only when it resolves to its own name: `Snooze time` had resolved to the switch `Always use same snooze time`. A step that finds nothing else ends in `no element matches`.
+
+**Shown by.** 29 searches in nine apps, 4 runs each per build on Android 14, half of them with the new build first. Of the 19 for something the app has, `main` finds 13 and this build finds the same 13, 52 of 52 runs each; the strict rule loses none. `main` changed another setting in 12 of 116 runs, this build in 0. Both miss the same six.
+
+**Limits.** A switch in a row the device has not listed yet is not known. Settings of an app that answer to one shared word and hold no switch are now left to the agent, which sees them in the reply.

@@ -177,6 +177,16 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         }
     }
 
+    let mut holds_switch = vec![false; n];
+    for node in &tree.nodes {
+        if node.flags.contains(NodeFlags::CHECKABLE)
+            && let Some(row) =
+                std::iter::successors(node.parent, |&p| tree.nodes[p].parent).find(|&p| tappable(p))
+        {
+            holds_switch[row] = true;
+        }
+    }
+
     let in_keyboard = |i: usize| keyboard_windows.contains(&tree.nodes[i].window);
     let mut out: Vec<Node> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -309,7 +319,11 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
                 })
                 .or_else(|| wrapper_id(tree, &children, i)),
             bounds,
-            state: if role == Role::ProgressIndicator && node.shows_amount() {
+            state: if holds_switch[i] {
+                ElementState::HOLDS_SWITCH
+            } else {
+                ElementState::empty()
+            } | if role == Role::ProgressIndicator && node.shows_amount() {
                 state_of(node.flags) | ElementState::DETERMINATE
             } else if role == Role::Slider && node.range.is_some_and(|r| r.cur < r.max) {
                 state_of(node.flags) | ElementState::BELOW_MAX
@@ -1093,5 +1107,12 @@ mod tests {
         );
         let depths: Vec<usize> = nodes.iter().map(|n| n.depth).collect();
         assert_eq!(depths, [0, 0, 0, 1, 1, 1, 1, 2, 0]);
+        // A hunt may not tap the row of a switch.
+        let holds: Vec<usize> = nodes
+            .iter()
+            .filter(|n| n.state.contains(ElementState::HOLDS_SWITCH))
+            .map(|n| n.raw)
+            .collect();
+        assert_eq!(holds, [13]);
     }
 }

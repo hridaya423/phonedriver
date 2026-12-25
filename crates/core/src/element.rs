@@ -211,6 +211,8 @@ bitflags! {
         const BELOW_MAX = 1 << 10;
         /// Android shows the selected Spinner row as its only child, even when the row reports unchecked.
         const SPINNER_SELECTION = 1 << 11;
+        /// A pressable row around a checkbox, switch or radio that is not printed as one.
+        const HOLDS_SWITCH = 1 << 12;
     }
 }
 
