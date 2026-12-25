@@ -16262,3 +16262,10 @@ Median of nine, CPU merge only, two overlapping rows, no scrolling or offset est
 The daemon borrows the reply screen through the picture check. A missing screen still takes a fresh read. On Linux, a temporary daemon probe with FakeDevice compared replies, tree reads and device calls against b099af112. All 36 rows matched byte for byte (24 and 25 buttons, small and large WebViews and five Android captures, each missing, cached, changed behind the cache or with touch marks). The small WebView took a screenshot during the preceding snapshot in cached cases. The full call order matched there too.
 
 Blaze was absent. With the snapshot's agent jar, `cargo test --locked -p phonedriver --lib` passed 62 and `cargo test --locked -p phonedriver --test all daemon::` passed 53 including the probe. The temporary `cargo run --release -p phonedriver-core --example hunt` measured median microseconds per 100 checks across nine batches. rn_list went from 159 to under 1, Honor Wikipedia from 118 to 1 and 1,000 named buttons from 4,278 to 48. This measures the check alone. RPC and device work are unchanged.
+## Broad text queries on b099af112
+
+Shared the core target iterator between exact and fallback searches. Each fallback pass collects refs without rescanning for each distinct label. IDs alone still cannot resolve through a label or hint.
+
+Linux without Blaze, using the snapshot's agent jar. `PHONEDRIVER_AGENT_JAR=$HOME/agent.jar cargo test --locked -p phonedriver-core -p phonedriver --lib` passed 62 CLI and 40 core tests. Release examples with the extracted old and new find_text and respective core builds produced identical output for 17,280 queries on 120 synthetic trees. Cases included hint segments, field IDs, role filters, nested pressable ancestors, duplicate targets, quotes, Unicode, case and word limits.
+
+Median of nine runs for Tile across distinct Tile N buttons fell from 88,225 to 3,598 µs at 6,000 and 268,072 to 5,832 µs at 10,000. At 32 buttons, batches of 1,000 gave 41 ns per exact hit both ways and 14.57 to 14.88 µs per miss. No device measurements.
