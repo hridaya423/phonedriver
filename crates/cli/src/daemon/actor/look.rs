@@ -365,7 +365,7 @@ impl Actor {
                     {
                         break Some(found);
                     }
-                    Ok(_) | Err(Error::NotFound { .. }) => {}
+                    Ok(_) | Err(Error::NotFound { .. } | Error::StaleRef { .. }) => {}
                     Err(e) => return Err(e),
                 }
                 let Some(whole) = leg.area(&now).filter(|_| way.goes_on(&now)) else {
@@ -419,7 +419,7 @@ impl Actor {
                 let before = ahead.take();
                 let missing = match s.resolve(target, &now) {
                     Ok(found) => found.covered.is_some(),
-                    Err(Error::NotFound { .. }) => true,
+                    Err(Error::NotFound { .. } | Error::StaleRef { .. }) => true,
                     Err(_) => false,
                 };
                 if !(changed && pulling && missing && left > 0.0) {

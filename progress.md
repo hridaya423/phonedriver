@@ -9951,7 +9951,7 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
 
 **Evidence, win-pc (`w5e`).** `cargo build --locked -p phonedriver`, `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver.exe` ok, `the_daemon_takes_every_request_the_sdks_send` and `the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` 2 passed, `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `sdk-ts` `npm test` 272/272, `sdk-py` 273 passed; socket vectors 8/8; the live runs of D1181 and D1182 on `emulator-5554`, which was left with nothing pinned and released.
 
-**Evidence, Mac mini.** 20/20 Unix socket vectors against the functions of `socket.rs` compiled with `rustc`; `packaging/sdk/test` 5/5. No full build or clippy there: the disk had 647 MB free, and no Rust file changed. My trees on both machines are removed, `target/` with them; approval guard break B7 fails it.
+**Evidence, Mac mini.** 20/20 Unix socket vectors against the functions of `socket.rs` compiled with `rustc`; `packaging/sdk/test` 5/5. No full build or clippy there: the disk had 647 MB free, and no Rust file changed. My trees on both machines are removed, `target/` with them.
 
 **Not covered.** `dev` and `diff_builds` ran only against the fake daemon (their command lines parse with the real binary). The version guard was not tried against a real daemon of another version. No iOS Simulator run and no physical device. CI has not run.
 
@@ -16594,5 +16594,15 @@ Android 14 in a Linux container, Chromium WebView 125, animations on and read ba
 Every wrong run on `main` answered `ok`. The checkbox after a scroll takes longer because the page goes back when the keyboard goes, so it is searched for again. A button just above the keyboard is refused as `under the page's bar` on both builds, 10 of 10, and `type` into a field out of sight finds nothing on both. Those are open.
 
 Again on `main` with D1515, D1516 and D1530, 5 runs per build and case: the first four cases 0 of 20 right on `main`, all 20 answered `ok`, and 20 of 20 right with the change. The page that does not scroll and the `do` were right 5 of 5 on both, 514 and 536 ms, 5,825 and 5,863 ms. The button further down takes 3,949 ms there where it took 2,858, because its press changes nothing on the page and the reply now watches for late content before it says so (D1516).
+
+A tap by ref, on a list of 30 rows with an `Add` button each: a field focused, the page scrolled down, a row's button tapped by the ref the last snapshot gave. 10 runs per build, animations read back as on.
+
+| Build | Right button | Another row's button | Nothing pressed, told as `ok` | Median ms |
+|---|---|---|---|---|
+| `main` | 0 | 0 | 10 | 555 |
+| The change, ref found again by place and label | 0 | 10 | 0 | 1,146 |
+| The change, ref held for its own control | 10 | 0 | 0 | 4,250 |
+
+The middle row was this branch's first version. The ref is now held by Chromium's id for the control until the press. With it, on `main` at 8f1f689ef, 5 runs per build and case: the four cases of the first table 0 of 20 right on `main`, all told as `ok`, and 20 of 20 right with the change (medians 3,016 and 2,934, 3,064 and 3,963, 1,153 and 952, 593 and 3,058 ms); the checkbox on the page that does not scroll and the `do` 5 of 5 on both, 508 and 528, 5,060 and 5,731 ms. A button in sight one scroll down was right on both; it takes about 0.6 s longer because the keyboard is hidden first.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` with them; approval guard break B7 fails it.

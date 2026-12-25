@@ -192,6 +192,7 @@ pub struct RefTable {
     by_ref: HashMap<Ref, usize>,
     last: Vec<Seen>,
     retired: Vec<Seen>,
+    held: Option<(Identity, Seen)>,
 }
 
 impl RefTable {
@@ -204,6 +205,21 @@ impl RefTable {
     /// The element of the last read that `r` names.
     fn seen(&self, r: Ref) -> Option<&Seen> {
         self.by_ref.get(&r).map(|&i| &self.last[i])
+    }
+
+    /// Keeps `r` for its own element, by the platform's id, wherever that comes back, until `release` (decision
+    /// D1560). Only for a page that gives an id to one control and never to another, as Chromium does. Says whether
+    /// the element has such an id.
+    pub fn hold(&mut self, r: Ref) -> bool {
+        self.held = self.by_ref.get(&r).and_then(|&at| {
+            let (id, _) = self.by_identity.iter().find(|&(_, &j)| j == at)?;
+            Some((id.clone(), self.last[at].clone()))
+        });
+        self.held.is_some()
+    }
+
+    pub fn release(&mut self) {
+        self.held = None;
     }
 
     /// The package of the window the element `r` names was in on the last read.
@@ -276,6 +292,18 @@ impl RefTable {
             if prev.role == n.role && continuous && !claimed[j] {
                 claimed[j] = true;
                 out[i] = Some(prev.r);
+            }
+        }
+        if let Some((id, held)) = &self.held {
+            if let Some(&j) = self.by_ref.get(&held.r) {
+                claimed[j] = true;
+            }
+            if let Some(i) = identities.iter().position(|have| have.as_ref() == Some(id))
+                && out[i].is_none()
+                && nodes[i].role == held.role
+                && nodes[i].label == held.key.label
+            {
+                out[i] = Some(held.r);
             }
         }
 
@@ -395,6 +423,7 @@ impl RefTable {
         }
 
         let mut taken: HashSet<Ref> = out.iter().flatten().copied().collect();
+        taken.extend(self.held.as_ref().map(|(_, held)| held.r));
         {
             let mut slots: Slots<Full<'_>> = Slots::new(&self.retired);
             let indexed = hashed(&out, self.retired.len());
