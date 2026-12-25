@@ -1329,6 +1329,21 @@ mod tests {
     }
 
     #[test]
+    fn a_page_bar_around_one_button_covers_the_row_under_it() {
+        let r = one(
+            r#"{"p":-1,"w":1,"cls":"android.webkit.WebView","text":"page","b":[0,0,400,800],"f":"vVe","a":["scroll_down"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Row","b":[8,740,120,784],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.view.View","b":[0,724,400,800],"f":"vVe"},
+            {"p":2,"w":1,"cls":"android.widget.Button","text":"Accept","b":[16,740,105,784],"f":"vVe","a":["tap"]}"#,
+        );
+        let row = r
+            .elements
+            .iter()
+            .position(|e| e.label.as_deref() == Some("Row"));
+        assert!(r.covered_by(row.unwrap()).is_some());
+    }
+
+    #[test]
     fn captured_real_screens() {
         for (name, fixture) in [
             (

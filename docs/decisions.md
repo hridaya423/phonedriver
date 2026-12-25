@@ -13987,3 +13987,15 @@ A field that rejects its value (a date given letters), first in the run: the fir
 **Rejected.** Keeping a WebView's nodes between reads, which would trust Chromium to announce every change. No prefetch at all reads about as fast here but costs a request per node, which D1364 saw queue behind frames on a phone.
 
 **Limits.** One WebView version, in a container. Pages under about 100 nodes gain nothing you would notice. Android 13 and later only; below that no flags are passed.
+
+## D1610. A page's fixed bar around one button is kept (2026-12-25, amends D941)
+
+**Found.** A `div` fixed at the foot of a web page with one button in it, on a list row: `tap` on the row pressed the bar's button and answered `ok tapped "Row 2 button"`, 10 of 10. Chromium does list the `div`. `fold_wrappers` dropped it as an unnamed wrapper of one control, so `covered_by` had no bar to see. A `nav`, or a bar with two buttons, was refused.
+
+**Choice.** A wrapper that `fixed_bar` calls a page's bar is not folded. It prints no line, and its bounds, padding included, cover what is under them as any bar's do.
+
+**Rejected.** Treating any later clickable node over the tap point as a cover: the tree gives no drawing order in a web page, so which of two overlapping controls is on top is not known, and a link wrapped over two lines has bounds that hold its neighbor. A hit test: the accessibility tree offers none.
+
+**Shown by.** Android 14, WebView 125, animations on, the page's own click log, 10 runs per build. A one-button bar at the foot, `main` pressed the bar 10 times and this refuses as `under the page's bar` 10 times. At the head of a scrolled page, 10 wrong and 10 right. A cookie banner with one `Accept`, 10 wrong and 10 refused. A `nav` bar, a padded bar, the bar's own button, a checkbox, a link, a card with a button inside, a label around its checkbox and 20 targets of two long pages did the same on both builds.
+
+**Limits.** A round chat button, a floating card with a margin, a bar under 80% of the web view, and a bar with a name of its own are not bars here: a tap on a control under one still presses it and says `ok`. An unnamed block of one control that the screen's edge cuts now counts as a bar for anything drawn over it. It takes a ref, so later refs are one higher. iOS Safari shares the pruning and was not run.
