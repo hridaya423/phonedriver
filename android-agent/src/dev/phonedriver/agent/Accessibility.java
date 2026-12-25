@@ -468,10 +468,17 @@ final class Accessibility {
         return new Named(null, "unsupported");
     }
 
+    /** Something else is where the list was, so a drag there would touch that instead. */
+    static final class Covered extends Exception {
+    }
+
     /** True once the platform was asked, including when it answered false. */
     static boolean scrollToRow(JSONObject q) throws Exception {
         int action = AccessibilityAction.ACTION_SCROLL_TO_POSITION.getId();
         Named named = named(q, displayWindows(), action);
+        if ("covered".equals(named.refused) || "window".equals(named.refused) || "package".equals(named.refused)) {
+            throw new Covered();
+        }
         if (named.refused != null) {
             return false;
         }
@@ -1034,9 +1041,15 @@ final class Accessibility {
 
     private static boolean sideStrip(AccessibilityWindowInfo w, Rect b) {
         int width = Lane.here().screenW;
-        return w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
-                && b.width() * 10 <= width && b.height() * 2 >= Lane.here().screenH
-                && (b.left == 0 || b.right == width);
+        if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM
+                || b.width() * 10 > width || b.height() * 2 < Lane.here().screenH
+                || (b.left != 0 && b.right != width)) {
+            return false;
+        }
+        AccessibilityNodeInfo top = Build.VERSION.SDK_INT >= 33 ? w.getRoot(0) : w.getRoot();
+        CharSequence owner = top == null ? null : top.getPackageName();
+        // An installed app's package has a dot; MagicOS names its strips `gesture`.
+        return owner != null && (owner.toString().indexOf('.') < 0 || SYSTEM_UI.contentEquals(owner));
     }
 
     /**
