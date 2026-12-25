@@ -13824,7 +13824,7 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Choice.** A text counts as cut only with a width and a height above zero.
 
-**Shown by.** OpenOdo's tabs, the case D1405 was made for, are still held: 60 texts counted as cut there, all slivers with a size. Ten rounds of the jobs, alternating with the build before: the Contacts job went from 8.9 to 5.1 s, Clock from 5.6 to 4.5 s, the accessibility job from 6.0 to 4.9 s (medians), and all 110 end states were right.
+**Shown by.** OpenOdo's tabs, the case D1405 was made for, are still held: 60 texts counted as cut there, all slivers with a size. The times first given here were taken with the device's animations off and are withdrawn. With them on, tab changes in Clock went from 1,258 to 526 ms (medians, 14 per build, this rule with D1540 and D1525), and OpenOdo's tabs were answered with the leaving page in the list as often as before, which D1530 ends.
 ## D1540. A step's tap is sent again only when its cover was there before it (2026-12-25, amends D1394)
 
 **Found.** `do ["Sheet 600", "Sheet nothing"]` on the testbed: the app logged two clicks on `Sheet nothing`, 3.2 s apart, in 5 of 6 runs, and in 3 of 6 when measured again. The sheet was still sliding in when the tap went out. The tap reached the button, which shows nothing, and the read after it had the sheet over the button. The reason said `covered`, so `do` swiped the page up and tapped once more.
@@ -13854,7 +13854,7 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Choice.** From a hide the daemon made to the next input it sends, that wait is skipped. Android only: an iPhone's runner can stop listing a keyboard that is still up (D374).
 
-**Shown by.** Ten rounds, alternating with the build before: the OpenOdo job went from 9.3 to 2.7 s, SplitSmart from 12.2 to 6.0 s, Markor from 6.0 to 3.9 s (medians), and all 110 end states were right.
+**Shown by.** Six rounds with animations on, the build before D1505, D1525 and D1540 against the one with all of them, in turn: the OpenOdo job went from 9.9 to 3.4 s, SplitSmart from 14.0 to 7.7 s, Contacts from 10.4 to 7.5 s, Markor from 10.5 to 5.4 s (medians). `Save` in OpenOdo and `OK` in Markor were lost about half the time on both builds, which is a fault of its own. The times first given here were taken with animations off.
 
 **Limits.** A keyboard the app hides by itself is still waited for. Not run on an iPhone or a Simulator, whose behaviour is unchanged.
 
@@ -13864,7 +13864,7 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Choice.** A `back` sent while the screen last read lists a keyboard marks it hidden, as `hide-keyboard` does (D1506). Android gives that `back` to the keyboard, not to the app. Not on a route that may send the key twice.
 
-**Limits.** A keyboard the app hides by itself is still waited for: nothing the tree or the input method reports says it will not come back. An app that brings the keyboard back after it closes is waited for no longer: in a test app that does, run 8 times at each of 0, 300, 600 and 1,000 ms (`do` with `back` then a tap), the build before was right 0, 0, 7 and 6 times and this one 0, 5, 8 and 8. Android only, and not run against an app that shows it late without a tap or a `back`.
+**Limits.** A keyboard the app hides by itself is still waited for: nothing the tree or the input method reports says it will not come back. An app that brings the keyboard back after it closes is waited for no longer: in a test app that does, 40 runs per build with animations on (`do` with `back` then a tap), the build before was right 9 times and answered `ok` for a tap the keyboard took 27 times, this one 21 and 12 (D1545 ends the rest). Android only, and not run against an app that shows it late without a tap or a `back`.
 
 ## D1542. `set` gives each field the focus before it writes it (2026-12-25, amends D1357)
 
@@ -13892,6 +13892,26 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** Where the call scrolled or hid the keyboard before the touch, the tap is judged against the screen it was aimed on. A tap that changes nothing there says `no change after …`. The lines under it still say what changed from the screen the agent had, as a full listing when that is most of it, so what the scroll brought is not lost, and a tap that fails leaves that screen as the agent's. A tap after which something drew while no element changed is not told as no change, because an agent that reads that may tap again: an icon may have changed its picture. The reply says `something drew after the tap, but no element changed` (`unlisted`) and names a screenshot. It does not say that the icon drew (D222): the list's scrollbar fades out after the scroll, and the last frame of the scroll can come after the tap begins, so a button that drew nothing was told as drawn in 4 of 6 runs of a build that did. Waiting for the video before the touch would let the aim grow old.
 
 **Shown by.** With D1515 left out, the Settings case answers `no change after 1457ms`, 3 of 3, where `main` answers `new screen`. `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` fails on `main` with `changed: true` for a tap that changed nothing.
+
+## D1545. A keyboard that is coming up is taken where it will rest (2026-12-25, amends D852)
+
+**Found.** An app that brings its keyboard back after it is hidden had `do ["Name = Ada", "back", "Save"]` type a letter into the form and answer `ok … tapped "SAVE"`. The last read before the tap listed the keyboard in the middle of its slide, at y 558 to 820 on a screen 640 pt high, below the button. By the time the finger went down it was over the button.
+
+**Choice.** The agent reports an input-method window that reaches past the bottom of the display as resting on it, so what it will cover is under the keyboard from its first read (D852).
+
+**Shown by.** A test app that shows its keyboard again 0 to 1,400 ms after each hide, counted from its own log, 80 runs per build with animations on: `ok` for a tap the keyboard took 39 times before D1525, 12 times with it, never with this. Right 9, 34 and 33 times; the rest answer that the button is under the keyboard. In the 10 runs per build where the keyboard stays away, and 12 more where the app closes it on `enter`, every run was right. Markor's new-file dialog, name typed and `OK` pressed after a restart: 5 of 10 files made on `main`, 10 of 10 with this and D1546.
+
+**Limits.** A keyboard that slides away is taken at its resting place too while it reaches past the display, so a tap in that moment may send one more `back` before it. That `back` left the page in none of the 12 runs that ended with the app closing its keyboard. Two of 160 earlier runs of the same change on an older build still had `ok` for a tap the keyboard took, and 66 traced runs did not show it again. With D1546 it was one in 121, on a loaded box, and none in 73 runs after it. A keyboard that starts up between the last read and the touch is not seen. Android only.
+
+## D1546. A read ahead stands down when a window reaches past its size (2026-12-25, amends D1363, D1545)
+
+**Found.** A read ahead takes its width and height from the last full read. After a turn from landscape to portrait, a background read was judged against the landscape height. In a form with the keyboard open the status bar was listed as content, the buttons below the old height were left out, and the next tap, which only moved the focus, answered `new screen`. D1545 moved the open keyboard up to the old height as well, so two fields in plain sight read `under-keyboard`.
+
+**Choice.** A read ahead ends when any window reaches past the width or height it was given, as it does for a bar it does not know. The next request then reads in full, which takes the new size first. This asks the device for nothing more, and it covers the edge bars, what counts as on screen, and a keyboard still coming up. Only a full read moves a keyboard to its resting place.
+
+**Shown by.** The testbed's form, keyboard open, turned, left for 2.2 s, read, then `Email` tapped, 5 runs per build and way with animations on. Landscape to portrait: `main` had the wrong list 4 times and D1545 alone 5 times, this one never. Portrait to landscape was right on all three.
+
+**Limits.** The first read after a turn takes about 60 ms where a read ahead gave 8 ms. An app that keeps a window past the edge of the display gets no read ahead while it does. A turn that leaves every window inside the old size is not seen, but a full-screen window always reaches past it one way. Android only.
 
 ## D1530. One line of the page before is enough to wait for its end (2026-12-25, amends D1405 and D1505)
 
