@@ -232,28 +232,6 @@ impl Actor {
         // end on the target's own quiet rather than the whole screen's (decision D127's second case).
         let arrives = ready.as_ref().is_some_and(|(_, _, arrives)| *arrives);
         loop {
-            if fling.is_some()
-                && det
-                    .last_significant()
-                    .is_some_and(|at| at >= started + Duration::from_millis(550))
-                && self.now() < started + cfg.timeout
-                && let Some(step) = fling.take()
-                && !crate::daemon::progress::client_gone()
-                && Box::pin(step.advanced(self, started + cfg.timeout))
-                    .await
-                    .is_some()
-            {
-                return (
-                    State::Done {
-                        settled: false,
-                        changed: true,
-                        still_changing: None,
-                        elapsed: self.now().saturating_sub(started),
-                    },
-                    None,
-                    false,
-                );
-            }
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
             // after the 500 ms a first change is waited for, and 3 taps of 10 replied `no change` with the content
@@ -454,6 +432,20 @@ impl Actor {
                     false,
                 );
             }
+            if fling.is_some()
+                && inflight.is_none()
+                && det
+                    .last_significant()
+                    .is_some_and(|at| at >= started + Duration::from_millis(550))
+                && !crate::daemon::progress::client_gone()
+                && let Some(device) = stream.clone()
+            {
+                inflight = Some((
+                    self.now(),
+                    self.windows_heard,
+                    Box::pin(async move { device.tree().await }),
+                ));
+            }
             if let (Some(device), None) = (&device, &inflight) {
                 let now = self.now();
                 // Reads in hand that agree on the target and are waiting only for its own quiet are not read again:
@@ -529,6 +521,17 @@ impl Actor {
                     }
                 }
                 (at, heard, read) = finished(&mut inflight) => {
+                    if let Some(step) = fling.take() {
+                        if let Ok(tree) = read
+                            && heard == self.windows_heard
+                            && self.now() < (started + cfg.timeout).min(at + cfg.quiet)
+                            && step.advanced(self, tree, heard).is_some()
+                        {
+                            return (State::Done { settled: false, changed: true, still_changing: None,
+                                elapsed: self.now().saturating_sub(started) }, None, false);
+                        }
+                        continue;
+                    }
                     if let Ok(tree) = read {
                         if det.last_significant().is_none() {
                             probed_at = self.now();

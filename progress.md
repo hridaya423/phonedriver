@@ -16194,3 +16194,7 @@ Not proven: no iPhone on iOS 27.2 was used, so the cause of the hang is inferred
 In round6, `python3 rowtimes.py rows4.jsonl 999` reported 35,425 ms across 31 gestures. Thirteen took over two seconds. The candidate checks once after a significant frame at least 550 ms into a long downward fling. Only a full page of progress in the same list with over twelve pages left can start another guarded fling. Rejected reads leave the settle detector running.
 
 `rustfmt --edition 2024 --check crates/cli/src/daemon/actor/{act,observe}.rs` and `git diff --check` passed. The parent will build and measure this candidate. The existing missing tap event at Row 999 remains under investigation.
+
+The parent measured 133cd0b7f on Android 14. Row 400 took 8.97 s and Row 999 took 19.95 s, both with a recorded tap. Row 999 used 49 gestures against 31 on main. Explicit gesture limits now skip the probe. The settle loop processes frames during the read and discards rejected trees and their temporary refs before the usual fresh read. Only an accepted tree updates the screen and aim caches. The next fling still goes through the scroll loop’s cancellation and touch checks.
+
+The revised candidate passed `rustfmt --edition 2024 --check crates/cli/src/daemon/actor/{act,observe,ops}.rs` and `git diff --check`. Builds and device measurements of this revision remain with the parent.

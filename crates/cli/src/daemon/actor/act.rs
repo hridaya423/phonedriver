@@ -287,9 +287,10 @@ fn numbered_page(now: &Rendered, holder: Ref, until: &Target) -> Option<(usize, 
         || !list.actions.contains(Actions::SCROLL_DOWN)
         || list.children.len() < 4
         || i + 1 + list.children.len() != now.elements.len()
-        || now.elements[..i]
-            .iter()
-            .any(|e| e.bounds.y + e.bounds.h > list.bounds.y)
+        || now.elements[..i].iter().any(|e| {
+            e.bounds.y + e.bounds.h > list.bounds.y
+                || matches!(e.role, Role::Checkbox | Role::Radio)
+        })
     {
         return None;
     }
@@ -317,8 +318,7 @@ fn numbered_page(now: &Rendered, holder: Ref, until: &Target) -> Option<(usize, 
 }
 
 impl Fling<'_> {
-    pub(super) async fn advanced(&mut self, actor: &mut Actor, deadline: Duration) -> Option<()> {
-        let tree = actor.device().ok()?.tree().await.ok()?;
+    pub(super) fn advanced(&mut self, actor: &mut Actor, tree: RawTree, heard: u64) -> Option<()> {
         if tree.arriving
             || tree.screen_off
             || tree.loading()
@@ -328,10 +328,9 @@ impl Fling<'_> {
         {
             return None;
         }
-        let next = actor
-            .aimable(self.session, tree, actor.windows_heard)
-            .await
-            .ok()?;
+        let clean = actor.secrets.without_cut_heads(&tree);
+        let mut refs = self.session.refs.clone();
+        let next = actor.render_with_refs(&mut refs, &clean, None);
         let (i, old) = numbered_page(self.before, self.holder, self.until)?;
         let (j, new) = numbered_page(&next, self.holder, self.until)?;
         let a = &self.before.elements[i];
@@ -357,9 +356,13 @@ impl Fling<'_> {
         {
             return None;
         }
-        if actor.now() >= deadline || crate::daemon::progress::client_gone() {
+        if crate::daemon::progress::client_gone() {
             return None;
         }
+        self.session.refs = refs;
+        actor.remember_render(&clean, &next);
+        actor.aim_read(&tree, heard);
+        actor.guard_view = Some((actor.now(), next.clone()));
         self.next = Some(next);
         Some(())
     }
@@ -3962,6 +3965,7 @@ impl Actor {
         let mut moved_any = false;
         let mut last = None;
         let may_fling = frames_flow(&*device) && device.info().id.starts_with("android:");
+        let probe_fling = max.is_none() && direction == Direction::Down && !s.ocr;
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let on_ios = !device.info().id.starts_with("android:");
         let mut cut_short = false;
@@ -4119,13 +4123,15 @@ impl Actor {
             });
             let done = if fling {
                 let started = self.begin_action();
+                if probe_fling {
+                    self.guard_view = None;
+                }
                 device.gesture(g).await?;
                 let mut fling = holder
                     .filter(|&h| {
-                        direction == Direction::Down
+                        probe_fling
                             && dir == direction
                             && gestures + 1 < max
-                            && !s.ocr
                             && numbered_page(&now, h, &until).is_some()
                     })
                     .map(|holder| Fling {

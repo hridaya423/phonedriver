@@ -1813,7 +1813,17 @@ impl Actor {
         settle: Option<SettleLine>,
     ) -> Rendered {
         let tree = &*self.secrets.without_cut_heads(tree);
-        *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
+        let built = self.render_with_refs(&mut s.refs, tree, settle);
+        self.remember_render(tree, &built);
+        built
+    }
+
+    pub(super) fn render_with_refs(
+        &self,
+        refs: &mut phonedriver_core::refs::RefTable,
+        tree: &RawTree,
+        settle: Option<SettleLine>,
+    ) -> Rendered {
         let (info, screen, secure_hidden, notice) = match &self.live {
             Some(l) => (
                 l.device.info().clone(),
@@ -1824,7 +1834,7 @@ impl Actor {
             None => return Rendered::build(Vec::new(), &[], Header::default()),
         };
         let nodes = prune(tree);
-        let refs = s.refs.assign(tree, &nodes);
+        let refs = refs.assign(tree, &nodes);
         let alerts = phonedriver_core::alert::find(tree, screen);
         let front = tree
             .windows
@@ -1880,12 +1890,17 @@ impl Actor {
             too_large: tree.cut && tree.nodes.len() >= phonedriver_core::raw::MAX_NODES,
             unread: tree.unread,
         };
-        if header.secure_hidden {
-            self.claim_hidden(tree);
-        }
         let drawn = nodes.iter().map(|n| tree.drawn(n.raw)).collect();
         let mut built = Rendered::build(nodes, &refs, header);
         built.drawn = drawn;
+        built
+    }
+
+    pub(super) fn remember_render(&self, tree: &RawTree, built: &Rendered) {
+        *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
+        if built.header.secure_hidden {
+            self.claim_hidden(tree);
+        }
         if built
             .elements
             .iter()
@@ -1894,7 +1909,6 @@ impl Actor {
             *self.secret_seen.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(tokio::time::Instant::now());
         }
-        built
     }
 }
 
