@@ -16499,3 +16499,20 @@ Android 14 in a Linux container at 60 fps, testbed event log (`adb logcat -s PUT
 | Five taps that change a cart, 12 runs, median | 3,501 ms | 3,470 ms |
 
 Load 1.7 to 5.0. The second rule has no unit test: the fake device gave the same timing with and without it. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux. `a_step_whose_button_a_sheet_covers_after_the_tap_is_tapped_once` fails without D1540 (2 gestures).
+
+## 2026-12-25 · A keyboard that was closed on purpose is no longer waited for (D1506, D1525)
+
+Android 14 in a Linux container at 60 fps, real apps, release builds of `main` (c8b251e59) and of the change, in turn on the same device. End states read from the apps' own data. Median / slowest in seconds.
+
+| `do` job | `main` | change |
+|---|---|---|
+| Broccoli, new recipe, `back` twice, 6 runs | 7.1 / 8.8 | 3.8 / 4.3 |
+| Contacts, new contact with `back` between fields, 6 runs | 11.3 / 12.9 | 8.9 / 10.0 |
+| Notally, new note, 6 runs | 5.1 / 5.9 | 3.6 / 4.1 |
+| OpenOdo, D1506 alone, 10 runs | 9.3 / 10.7 | 2.7 / 4.4 |
+| SplitSmart, D1506 alone, 10 runs | 12.2 / 13.9 | 6.0 / 7.6 |
+| Markor, D1506 alone, 10 runs | 6.0 / 7.6 | 3.9 / 5.2 |
+
+All end states were right: 36 of 36 in the first three rows, 220 of 220 in the eleven jobs with D1506 alone. Load 1.2 to 6.9.
+
+A test app that brings its keyboard back after every hide, `do ["Name = Ada", "Save"]`, 102 runs per build, counted from the app's log: a key of the keyboard was pressed instead of `Save` and the reply said done 25 times on `main` and 2 times with D1506. With `back` in place of the hide, 16 runs at each of 0, 300, 600 and 1,000 ms: right 0, 0, 14 and 12 times on `main` and 0, 10, 16 and 16 times with the change. What is left is a separate fault of `main`.
