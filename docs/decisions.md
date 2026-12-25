@@ -13934,3 +13934,15 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Rejected.** 500 ms for every drag: 3 s faster still in the calendar, and wrong on a late list. Dropping the long wait for good once the app answered a drag in time: no faster in the calendar.
 
 **Limits.** A list that needs more than 500 ms after the second drag in a row, when the first showed nothing in 2,000 ms, reads as ended. On the late list above the search is slower than before, because it waits in two parts: 4.8 against 4.4 s and 7.9 against 7.1 s for the two names, and 12.0 against 9.4 s for the one that is not there.
+
+## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
+
+**Found.** A read of a page in a WebView is walked whole every time (D636), and nearly all of it was the app handing nodes over: 372 of 390 ms for an article of 657 nodes on Android 14 with WebView 125, against 2 ms of encoding. `getChild` with `FLAG_PREFETCH_SIBLINGS` answers Chromium's virtual nodes many times slower.
+
+**Choice.** At and under an `android.webkit.WebView` node the children are asked for depth-first and uninterruptible only. Everything above it keeps the sibling flag, which native screens need. The cache is still cleared before every read, so no node is older than before.
+
+**Shown by.** One read at the median: 404 to 41 ms for a shop list of 616 nodes, 152 to 86 ms for the article, 11 to 4 ms for a page of 77 nodes. Old, new and old asked back to back, 809 reads on five pages: the new read equalled the old ones in 800, and in the other nine, on a page that was changing, it equalled one of the two. A page that redraws every frame changed between any two reads, so only its time counts. Whole actions with animations on are in `progress.md`: a tap on the shop list 1,592 to 943 ms, none slower.
+
+**Rejected.** Keeping a WebView's nodes between reads, which would trust Chromium to announce every change. No prefetch at all reads about as fast here but costs a request per node, which D1364 saw queue behind frames on a phone.
+
+**Limits.** One WebView version, in a container. Pages under about 100 nodes gain nothing you would notice. Android 13 and later only; below that no flags are passed.
