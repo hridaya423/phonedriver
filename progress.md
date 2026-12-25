@@ -16206,3 +16206,9 @@ On pd-slider-clip, cargo test --locked -p phonedriver --test all a_known_slider 
 Temporary Linux probes on pd-slider-neg reproduced five false successes on ef578ce93. Ignored min and max stayed at 3 on a 0–10 range, 10 accepted 9, a maximum changed to 20 while the slider stopped at 10, and displayed 10 disagreed with raw 3. Native endpoints now require the current range to confirm the endpoint. Native integer requests require the exact number and a valid final read.
 
 PHONEDRIVER_AGENT_JAR=~/agent.jar cargo test --locked -p phonedriver --test all -- set:: guard:: --nocapture passed 37 tests including the temporary probe. All five returned not_set. A dropped connection returned device_gone, and clipped and duplicate identities still took the old gesture path. These simulated reads do not establish device timing. Windows confirmation pending.
+
+## 2026-12-25. Android 8 emulator confirms the SeekBar change
+
+Windows API 26, release full-profile MCP, warm Form through reply. The paired run checked PUTB events and a screen 1.1 seconds later. From b099af112 to the production code in e7d88fc19, three-run medians fell from 5774.71 to 2087.10 ms for Volume 40 and Brightness 7, and from 6878.45 to 4949.51 ms for the five-field form. An extra interleaved main run took 5384.81 and 6798.32 ms. Legacy mobile-mcp 1.0.23 remained faster at 1907.95 and 4562.13 ms with precomputed insets and no numeric tree readback.
+
+One Volume 112 rejection fell from 1574.98 ms and 16 changes ending at 100 to 98.23 ms and zero changes, leaving 30. The max, max, min, min, 30 sequence took 3196.91 ms down from 8790.72 ms. Separate form26.py probes found zero changes on repeated max and min. Evidence in main4/pre, post, final-slide, form-first and final-moves from slidecheck.py and form26.py. Combined Linux run across 18 patches passed fmt, clippy and nextest (506 passed, 36 skipped). No physical phone tested.
