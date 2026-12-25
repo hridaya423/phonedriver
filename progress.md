@@ -16559,3 +16559,18 @@ Android 14 in a Linux container, animations on and read back before every run, r
 Every wrong run on `main` answered `ok`. Eleven app jobs, 3 rounds per build: no job slower beyond its spread. Markor's lost `OK` is another fault and is not cured by this.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, and so does `guard_property::` with `PROPTEST_CASES=60`, because D1516 changes which screen a tap is judged against after the guard has looked at it. One line was added to an existing test: `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` now fails if a scroll is told as the effect of a tap.
+## 2026-12-25 · The page that leaves is no longer listed as part of the new one (D1530)
+
+Android 14 in a Linux container, real apps, animations on and read back before every run, release builds in turn on the same device. Each tap's reply is held against a snapshot 2 s later. A text that was on the page before and is gone by then is counted as left over.
+
+| | Taps per build | Left over, before D1505 | Left over, `main` (dceae65c2) | Left over, change | Median ms, `main` | Median ms, change |
+|---|---|---|---|---|---|---|
+| OpenOdo tabs | 40 | 15 | 15 | 0 | 566 | 940 |
+| Clock tabs | 14 | not run | 0 | 0 | 544 | 594 |
+| Settings pages | 47 and 48 | not run | 0 | 0 | 425 | 424 |
+
+One Settings reply with the change lacked the page's `Navigate up`, which was there 2 s later. The change can only make a wait longer, so it is not the cause; `main` can miss the same button.
+
+Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.

@@ -13892,3 +13892,13 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** Where the call scrolled or hid the keyboard before the touch, the tap is judged against the screen it was aimed on. A tap that changes nothing there says `no change after …`. The lines under it still say what changed from the screen the agent had, so what the scroll brought is not lost, and a tap that fails leaves that screen as the agent's.
 
 **Shown by.** With D1515 left out, the Settings case answers `no change after 1457ms`, 3 of 3, where `main` answers `new screen`. `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` fails on `main` with `changed: true` for a tap that changed nothing.
+
+## D1530. One line of the page before is enough to wait for its end (2026-12-25, amends D1405 and D1505)
+
+**Found.** With animations on, OpenOdo's tabs (Compose, Android 14) were still answered with the page that leaves in the list: 3 of 8 tab changes in each round, on the build before D1505 and on the one after it alike. D1405 asks for two texts of the page before cut to slivers. `Records` has one text the next page cuts, its title `History`, and its `Add record` button is whole. On the way from `Reminders` to `Settings` no text is cut: the new title is drawn on the old one, and both are listed whole.
+
+**Choice.** One such cut text is enough. So is a new text on one of the page before that has not moved, with the same left edge and height and less than half a line away, which is how one title follows another. A text is held against the text of the page before that fits it best, so a small one inside a large one of the same words does not pass for cut.
+
+**Shown by.** `main` and the change in turn, animations on, 40 tab changes of OpenOdo per build: 15 replies listed the page that leaves on `main`, none with the change. The build before D1505 has the same 15 of 40. The reply comes at 940 ms at the median where it came at 566, because the old page stays that long. Clock and Settings listed no old text on either build; Clock answers 50 ms later, Settings no later. Eleven app jobs, 4 rounds: no job slower beyond its spread.
+
+**Limits.** An app that puts a new line exactly on an old one that stays is waited on for up to one second (`HELD_FADING`). A page that leaves without a cut text and without a title in the place of the old one is still not seen.
