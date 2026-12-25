@@ -16449,3 +16449,17 @@ The cloud compiler reported a duplicate local named `at` in TreeCache.encode. Re
 ### Android launch validation
 
 Android 14, four-vCPU Redroid instances. The previous app exited during read-ahead. In ten launches per build, main b099af112 had median 4,664.9 ms and maximum 4,704.9 ms. Runtime 711fcc50b had median 1,162.5 ms and maximum 1,240.7 ms. The 20 launch replies showed Settings. All 20 tap replies and all 20 delayed reads showed Connected devices. None showed the departing screen. Verified with python3 finish.py in ~/honey/wh-evidence/round7 against tenmain.jsonl and tenisolated.jsonl. On the patch all 143 audited reads matched full walks. The older serialized path remains on API 32 and below.
+
+## 2026-12-25 · The launch stall fix on a physical phone (#119)
+
+An Honor X8 (Android 13, MagicOS), release builds of `main` and of `main` with #119, one after the other on the same phone. The departing test activity exits during a background read, then Settings is launched.
+
+| | main | with #119 |
+|---|---|---|
+| Launch after the app exits, 16 each, median (slowest) | 4,634 ms (4,724) | first six: 1,186 ms (1,995) |
+| Switch between Settings and the test app, 28 each | 427, 355, 457, 431 ms | 405, 397, 453, 429 ms |
+| Read after one second at rest, test app and Settings | 9, 18.5 ms | 9.5, 18 ms |
+| Tap a switch, 28 and 8 | 143 to 160 ms | 160 ms |
+| Second read 150 ms after one that found the screen just settled | 6.5 to 9 ms | 72.5 ms |
+
+Every launch and switch showed the right screen. The last row is a cost: the worker fetches one node at a time (338 ms once in the log), so it is not ready for a read that follows at once, and that read walks the tree. Starting the worker 300 ms sooner changed nothing (73 ms) and was dropped; ten launches of that build gave 1,180 ms at the median.
