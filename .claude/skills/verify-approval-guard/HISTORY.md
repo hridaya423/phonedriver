@@ -101,3 +101,5 @@ One paragraph per run, oldest first, moved out of `SKILL.md` unchanged. Add a ne
 2026-12-24, D1420, macOS and Linux: a batch that opens an app of notes, photos, files or music can run again in the next app of that kind, only when its second step touched nothing because its name was not found. An answer still covers the first step alone. `_property::` passed in the full run, and break B7 failed it as it should. Sync commit not moved.
 
 2026-12-24, D1421, Linux: the search of `do` presses `Close` and `Dismiss` less often and goes through ordered lists; what is held is unchanged. `_property::` passed in the full run, and break B7 failed it as it should. Sync commit not moved.
+
+2026-12-25, D1540 and D1541, Linux: `do` no longer taps a step's button a second time after a sheet came in over it, and waits while one rises; what is held is unchanged. `guard_property::` passed in the full run, and break B6 failed it as it should. Sync commit not moved.

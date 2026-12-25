@@ -11,7 +11,7 @@ use phonedriver_core::device::FrameRef;
 use phonedriver_core::geometry::{Rect, Scale};
 use phonedriver_core::motion::{Cells, Picture};
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::FakeDevice;
+use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 const COLS: usize = 90;
@@ -249,4 +249,36 @@ async fn on_android_a_sheet_that_rises_a_second_after_the_press_is_in_the_reply(
             .contains("Delayed sheet"),
         "{r}"
     );
+}
+
+/// A sheet that was still sliding in when a step's tap went out covers the button a moment later. The tap had reached
+/// the button, and `do` swiped and tapped it again (decision D1540).
+#[tokio::test(start_paused = true)]
+async fn a_step_whose_button_a_sheet_covers_after_the_tap_is_tapped_once() {
+    let sheet = |y: i32| {
+        screen(
+            &[node(
+                "android.widget.Button",
+                "Close sheet",
+                [0, y, 360, y + 200],
+                "vVe",
+                true,
+                9,
+            )],
+            None,
+        )
+    };
+    let (d, fake, _home) = setup_on(sheet(600), EMULATOR.into());
+    fake.on_gesture(move |_| Some(vec![sheet(50)]));
+    started(&d, &fake).await;
+    let steps = [json!({"kind": "tap", "target": {"text": "Dead"}})];
+    d.call("default", "batch", json!({"reach": true, "steps": steps}))
+        .await
+        .unwrap();
+    let gestures = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count();
+    assert_eq!(gestures, 1);
 }

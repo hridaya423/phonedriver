@@ -2765,7 +2765,8 @@ impl Actor {
         done: ActionResult,
     ) -> Result<ActionResult, Error> {
         let covered = |r: &ActionResult| matches!(r.nochange, Some(NoChange::Covered { .. }));
-        if !covered(&done) || !matches!(&params.action, Action::Tap { .. }) {
+        let named = matches!(&params.action, Action::Tap { target, .. } if !matches!(target, Target::Point { .. }));
+        if !covered(&done) || !named {
             return Ok(done);
         }
         let nudge = Action::Swipe {
