@@ -105,3 +105,5 @@ One paragraph per run, oldest first, moved out of `SKILL.md` unchanged. Add a ne
 2026-12-25, D1540 and D1541, Linux: `do` no longer taps a step's button a second time after a sheet came in over it, and waits while one rises; what is held is unchanged. `guard_property::` passed in the full run, and break B6 failed it as it should. Sync commit not moved.
 
 2026-12-25, D1515 and D1516, Linux: a drag into the end of a list is answered a little later, and a tap that scrolled is judged against the screen it was aimed on, set after the guard has looked; what is held is unchanged. `guard_property::` passed with `PROPTEST_CASES=60`, and break B7 failed it as it should. The generators send no tap that scrolls. Sync commit not moved.
+
+2026-12-25, D1495, Linux: a run of one-field `set` steps of a `do` goes into one `fill` request, only for fields the guard would not ask about (as D1357); every other step is taken as before. `guard_property::` passed in the full run, and break B7 failed it as it should. The generators send no `set`. Sync commit not moved.

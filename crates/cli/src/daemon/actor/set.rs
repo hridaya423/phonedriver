@@ -796,6 +796,46 @@ impl Actor {
         Ok(Some(Written { done, refs, last }))
     }
 
+    /// How many of the fields of a run of one-field `set` steps, `p`'s, can be written in one request as one `set`
+    /// (decision D1495), with `rest` the steps from the run's first on. Fewer than two is none. A field written so
+    /// takes no focus and brings no keyboard, so the last one is left to its own step unless the step that follows
+    /// needs neither: it names something the screen already shows, or there is none.
+    pub(super) async fn writes_together(
+        &mut self,
+        s: &mut Session,
+        p: &ActParams,
+        rest: &[serde_json::Value],
+    ) -> usize {
+        let Action::Set { fields, .. } = &p.action else {
+            return 0;
+        };
+        let Ok(now) = self.set_read(s).await else {
+            return 0;
+        };
+        let Some(tree) = self.read_tree() else {
+            return 0;
+        };
+        let called: Vec<String> = fields.iter().map(|f| name(&f.field)).collect();
+        let Some((_, run)) = self.writable(s, p, &now, &tree, fields, &called) else {
+            return 0;
+        };
+        let on_screen = |t: &Target| {
+            matches!(
+                s.resolve_read(t, &now),
+                Ok(_) | Err(Error::Ambiguous { .. })
+            )
+        };
+        let stands = match rest.get(run.len()).map(crate::wire::Step::parse) {
+            None => true,
+            Some(Ok(crate::wire::Step::Act(Action::Tap { target, .. }))) => on_screen(&target),
+            Some(Ok(crate::wire::Step::Act(Action::Set { fields, .. }))) => {
+                fields.iter().all(|f| on_screen(&f.field))
+            }
+            Some(_) => false,
+        };
+        run.len() - usize::from(!stands)
+    }
+
     /// The longest leading run of `fields` that one request can write on the screen `now`, read as `tree` in `app`:
     /// each is a native text field of the app in front, enabled, not a password, not a search field, not in a web page,
     /// clear of any window drawn over it, with its own identity in the read, holding something other than its value
@@ -814,8 +854,8 @@ impl Actor {
         let mut run = Vec::new();
         for (f, label) in fields.iter().zip(called) {
             match self.writable_field(s, p, now, tree, f, label) {
-                Some(w) => run.push(w),
-                None => break,
+                Some(w) if run.iter().all(|r: &Writable| r.r#ref != w.r#ref) => run.push(w),
+                _ => break,
             }
         }
         (run.len() > 1).then_some((app, run))

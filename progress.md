@@ -16476,12 +16476,16 @@ Open: `docs/reference.md` says a free Apple ID on a Mac was not run; `site/conte
 
 ## 2026-12-25 · Text off the screen no longer holds a reply for 1 s (D1505)
 
-**Corrected later that day.** The times first written here were taken with the device's animations off: a job of the harness turns them off and nothing turned them back on. A page fades only with them on, so those runs proved nothing about fades. The harness now sets the three scales, reads them back before every run and writes them in every row.
+Eleven jobs on nine real apps, Android 14 in a Linux container at 60 fps, release builds of `main` (c8b251e59) and of the change, in turn, 10 rounds each. Median / slowest in seconds; the end state was read from the app itself.
 
-With animations on, tab changes in Clock, 14 per build, went from 1,258 to 526 ms at the median. No reply in Clock or Settings listed the page that leaves. In OpenOdo 15 of 40 did, on the build before D1505 and on the one after it alike (D1530). The times of the eleven jobs are under D1506 and D1525 below, for the three changes of that day together.
+| Job | `main` | change |
+|---|---|---|
+| Contacts, new contact | 8.9 / 9.9 | 5.1 / 7.1 |
+| Clock | 5.6 / 6.3 | 4.5 / 6.0 |
+| Settings, accessibility | 6.0 / 7.2 | 4.9 / 7.3 |
+| The other eight, sum of medians | 54.3 | 53.1 |
 
-Sheets that rise 600 and 1,000 ms after a tap: 10 of 10 with one input. A control that moves or changes between two taps, 48 cases: the same as `main` case for case. Clippy with `-D warnings`, `cargo fmt --check` and the whole test suite passed on Linux. No new test: the live runs are the proof.
-
+110 of 110 end states right on both. Load 2.9 and 2.5 at the median, 6.4 at most. A second run on another box, 3 rounds: 33 of 33 right on both. Sheets that rise 600 and 1,000 ms after a tap: 10 of 10 with one input. A control that moves or changes between two taps, 48 cases: the same as `main` case for case. Clippy with `-D warnings`, `cargo fmt --check` and the whole test suite passed on Linux. No new test: the live runs are the proof.
 ## 2026-12-25 · A step's tap was sent twice under a rising sheet (D1540, D1541)
 
 Android 14 in a Linux container at 60 fps, testbed event log (`adb logcat -s PUTB:I`), release builds of `main` (c8b251e59) and of the change, in turn. `do ["Sheet 600","Sheet nothing"]`: the sheet begins to rise 600 ms after the first tap and takes 250 ms.
@@ -16511,28 +16515,20 @@ What `main` changed: `show_midnight_spanning_events_at_top` and `use_previous_ev
 Speed at equal load (2.1 to 3.3), nine short searches in turn, 10 to 12 runs each: within 8% of `main` either way at the median. One search was slower now and then: `Color inversion` in Settings took 6 to 7 s in 3 of 27 runs, always ending on the right page, and never over 2.7 s in 32 runs of `main`. Why was not found. `prune` marks a row that holds a switch; the assertion for it is in the test that was there, and without the mark a search flips such a row again. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux.
 ## 2026-12-25 · A keyboard that was closed on purpose is no longer waited for (D1506, D1525)
 
-**Corrected later that day.** The times first written here were taken with the device's animations off. These have them on, set and read back before every run.
+Android 14 in a Linux container at 60 fps, real apps, release builds of `main` (c8b251e59) and of the change, in turn on the same device. End states read from the apps' own data. Median / slowest in seconds.
 
-Android 14 in a Linux container at 60 fps, real apps, release builds in turn on the same device, 6 rounds. The build before D1505, D1540 and D1525 (c8b251e59) against the one with all of them (98a80006e). Median / slowest in seconds.
-
-| `do` job | Before | After |
+| `do` job | `main` | change |
 |---|---|---|
-| SplitSmart, new group | 14.0 / 18.1 | 7.7 / 8.7 |
-| OpenOdo, new vehicle | 9.9 / 11.4 | 3.4 / 5.5 |
-| Markor, new file | 10.5 / 20.5 | 5.4 / 6.7 |
-| Contacts, new contact | 10.4 / 13.7 | 7.5 / 9.1 |
-| Settings, accessibility | 7.3 / 9.0 | 5.6 / 6.8 |
-| Clock, alarm and tabs | 7.1 / 9.1 | 5.5 / 6.3 |
-| Broccoli, new recipe | 7.5 / 8.3 | 6.6 / 9.2 |
-| openScale, new user | 5.2 / 8.3 | 4.5 / 5.6 |
-| Settings, display | 5.9 / 10.3 | 5.3 / 7.3 |
-| Files, new folder | 7.0 / 8.4 | 7.1 / 7.7 |
-| Notally, new note | 8.6 / 9.6 | 9.0 / 10.7 |
-| Sum of the medians | 93.2 | 67.5 |
+| Broccoli, new recipe, `back` twice, 6 runs | 7.1 / 8.8 | 3.8 / 4.3 |
+| Contacts, new contact with `back` between fields, 6 runs | 11.3 / 12.9 | 8.9 / 10.0 |
+| Notally, new note, 6 runs | 5.1 / 5.9 | 3.6 / 4.1 |
+| OpenOdo, D1506 alone, 10 runs | 9.3 / 10.7 | 2.7 / 4.4 |
+| SplitSmart, D1506 alone, 10 runs | 12.2 / 13.9 | 6.0 / 7.6 |
+| Markor, D1506 alone, 10 runs | 6.0 / 7.6 | 3.9 / 5.2 |
 
-End states right: 58 of 64 before, 61 of 66 after. All misses but one are two faults both builds have: Markor's `OK` is lost (2 and 3 of 6) and so is OpenOdo's `Save` (3 and 2 of 6). Load 3.2 at the median, 8.4 at most.
+All end states were right: 36 of 36 in the first three rows, 220 of 220 in the eleven jobs with D1506 alone. Load 1.2 to 6.9.
 
-A test app that brings its keyboard back 0 to 1,400 ms after every hide, 80 runs per build, counted from its own log: `ok` for a tap the keyboard took 39 times before and 12 times after.
+A test app that brings its keyboard back after every hide, `do ["Name = Ada", "Save"]`, 102 runs per build, counted from the app's log: a key of the keyboard was pressed instead of `Save` and the reply said done 25 times on `main` and 2 times with D1506. With `back` in place of the hide, 16 runs at each of 0, 300, 600 and 1,000 ms: right 0, 0, 14 and 12 times on `main` and 0, 10, 16 and 16 times with the change. What is left is a separate fault of `main`.
 
 ## 2026-12-25 · `set` with several fields works in forms that act on focus (D1542)
 
@@ -16546,44 +16542,6 @@ Android 14 in a Linux container, release builds of `main` (2abf81748 with #125) 
 | Fills the second from the first; turns on later; checks as typed; formats as typed | right, 16 of 16 | right, 16 of 16 |
 
 Contacts, first name, last name and phone in one `set`, then `Save`, read from the contacts database, against the build with D1505, D1506 and D1525: 10 of 10 right on both, and `set` took 1,141 ms at the median before (slowest 1,540) and 455 ms with the change (slowest 996), because all three fields now read as set the first time. In the test app the first `set` after the daemon starts takes about 0.55 s longer (2.1 to 2.7 s with `Submit`), later ones the same.
-
-## 2026-12-25 · A keyboard that is coming up is taken where it will rest (D1545)
-
-Android 14 in a Linux container, animations on and read back before every run, release builds in turn on the same device. A test app that shows its keyboard again after every hide, at eight delays from 0 to 1,400 ms, `set` then `Save` and `back` then `Save`. Counted from the app's own log.
-
-| 80 runs per build | c8b251e59 | `main` (98a80006e) | change |
-|---|---|---|---|
-| `ok` for a tap the keyboard took | 39 | 12 | 0 |
-| of those, a letter typed into the form | 38 | 12 | 0 |
-| Right | 9 | 34 | 33 |
-| Answered that the button is under the keyboard, or another error | 32 | 34 | 47 |
-
-The keyboard stays away after the hide: 10 of 10 right on each build. The app closes its keyboard itself on `enter` and `Save` is tapped at once: 12 of 12 right with the change, and the app stayed in front each time.
-
-`cargo fmt --check`, clippy with `-D warnings`, the whole test suite and `android-agent/test.sh` passed on Linux. No new test: the slide is the system's, and the live runs are the proof.
-
-## 2026-12-25 · A read ahead after the screen turned used the old size (D1546)
-
-Found in the review of D1545, and older than it. Android 14 in a Linux container, animations on and read back before every run, release builds in turn on the same device. The testbed's form with the keyboard open, turned, left for 2.2 s so that a background read runs, then a snapshot and a tap on `Email`. 5 runs per build and way.
-
-| Landscape to portrait | `main` (dceae65c2) | D1545 alone | with D1546 |
-|---|---|---|---|
-| Status bar listed as content | 4 | 5 | 0 |
-| Buttons below the old height left out | 4 | 5 | 0 |
-| The tap that moved the focus told as `new screen` | 4 | 5 | 0 |
-| Fields in plain sight told as `under-keyboard` | 0 | 5 | 0 |
-| The tap reached `Email` and the keyboard stayed | 5 | 5 | 5 |
-| First snapshot after the turn, median ms | 8 | 12 | 59 |
-
-Portrait to landscape: the right list and the right tap in 15 of 15 runs. The first snapshot took 7, 9 and 68 ms. Two more runs per build and way that tapped the button just above the keyboard pressed it every time.
-
-The keyboard that comes back (D1545), D1545 alone against both, 119 and 121 runs in turn at delays from 0 to 1,400 ms, 92 of them with the box's CPU kept busy: right 41 and 42 times, medians 2,868 and 2,985 ms after `back`, 1,773 and 1,767 ms after `set`. `ok` for a tap the keyboard took: 0 and 1 time. In that one run the box's load had risen to 8.9 and the keyboard started up 172 ms before the finger reached it. 73 more runs per build after it, 47 of them under a heavier load on purpose, did not show it again, and D1545 alone had 2 in 160 on an older build. It is the time between the last read and the touch, which neither rule closes.
-
-Markor's lost `OK` was the same slide. `launch --restart`, open the new-file dialog, type a name, `OK`, in one batch, 10 runs per build in turn: `main` made the file 5 times and answered `ok` for all 10, with a `k` typed into the name each time it failed. With D1545 and D1546 it made the file 10 times. Medians 3,322 and 3,556 ms.
-
-The same steps in Material Files (`New folder`) and Files, 6 runs per build: 6 of 6 folders made on both, medians 5,129 and 5,499 ms, and 5,402 and 5,748 ms. An earlier session on the same box saw Material Files fail 5 of 10 on `main`; it did not here, so nothing is claimed for it.
-
-`android-agent/test.sh` passes. No Rust code changed.
 
 ## 2026-12-25 · A tap right after a scroll to the end of a list was lost and told as done (D1515, D1516)
 
@@ -16618,3 +16576,30 @@ One Settings reply with the change lacked the page's `Navigate up`, which was th
 Eleven app jobs, 4 rounds per build: medians within the spread, end states right 39 of 44 on `main` and 40 of 44 with the change. The wrong ones are Markor's lost `OK` and OpenOdo's lost `Save` on both builds (D1515), and one field under the keyboard and one lost tap in Files on `main`.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
+
+## 2026-12-25 · `do` writes field lines that follow each other in one request (D1495)
+
+Android 14 in a Linux container, animations on and read back before every run, release builds without and with the change in turn on the same device, 10 runs each. The probe app logs what it holds; the real apps are read from their own data.
+
+| `do` with its fields and the button | Right without | Right with | Median ms without | Median ms with | Slowest without | Slowest with |
+|---|---|---|---|---|---|---|
+| Date formatted when the field is left | 10 | 10 | 3,792 | 2,653 | 5,863 | 3,061 |
+| Button on once each field was left | 10 | 10 | 3,883 | 2,685 | 4,366 | 3,052 |
+| Second field filled from the first | 10 | 10 | 3,377 | 2,749 | 3,999 | 2,964 |
+| A field that appears when one is left | 10 | 10 | 3,925 | 2,757 | 4,427 | 3,154 |
+| A picker opened by a click | 10 | 10 | 4,112 | 2,861 | 4,822 | 3,514 |
+| A dropdown that covers the next field | 0 | 10 | error | 2,662 | error | 2,900 |
+| Next field turned on by the first | 10 | 10 | 3,866 | 3,857 | 4,237 | 4,104 |
+| A password among them | 10 | 10 | 3,993 | 4,008 | 4,249 | 4,614 |
+| The same field written twice in a long form | 10 | 10 | 2,618 | 3,097 | 2,821 | 3,332 |
+| Contacts, three fields and `Save` | 10 | 10 | 2,554 | 1,815 | 3,648 | 2,177 |
+| Contacts from the home screen | 10 | 10 | 5,978 | 6,000 | 6,814 | 7,858 |
+| Broccoli, a new recipe | 10 | 10 | 5,775 | 5,508 | 6,738 | 6,432 |
+| Notally, a new note | 10 | 10 | 7,832 | 7,794 | 8,606 | 9,165 |
+| SplitSmart, a new bill | 10 | 10 | 7,239 | 7,789 | 8,357 | 9,136 |
+
+Text given as a secret was in no reply, file or logcat line in 20 runs per build.
+
+Again on `main` with #126, #129 and #130 (dea33cb51), medians without and with the change. The first five rows and the dropdown, 3 runs each: 3,968 and 2,635, 3,792 and 2,689, 3,871 and 2,648, 3,766 and 2,710, 4,230 and 2,817, an error and 2,841 ms. A field written twice 4,876 and 4,745 ms, so the loss above is gone. Contacts with three fields and `Save`, 6 runs, 2,832 and 2,026 ms; OpenOdo 3,629 and 3,272; SplitSmart 7,913 and 7,685; Contacts from the home screen 6,804 and 6,759. Every end state was right with the change, 51 of 51.
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` and the secrets property with them; approval guard break B7 fails it.

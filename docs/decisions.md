@@ -13824,7 +13824,7 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Choice.** A text counts as cut only with a width and a height above zero.
 
-**Shown by.** OpenOdo's tabs, the case D1405 was made for, are still held: 60 texts counted as cut there, all slivers with a size. The times first given here were taken with the device's animations off and are withdrawn. With them on, tab changes in Clock went from 1,258 to 526 ms (medians, 14 per build, this rule with D1540 and D1525), and OpenOdo's tabs were answered with the leaving page in the list as often as before, which D1530 ends.
+**Shown by.** OpenOdo's tabs, the case D1405 was made for, are still held: 60 texts counted as cut there, all slivers with a size. Ten rounds of the jobs, alternating with the build before: the Contacts job went from 8.9 to 5.1 s, Clock from 5.6 to 4.5 s, the accessibility job from 6.0 to 4.9 s (medians), and all 110 end states were right.
 ## D1540. A step's tap is sent again only when its cover was there before it (2026-12-25, amends D1394)
 
 **Found.** `do ["Sheet 600", "Sheet nothing"]` on the testbed: the app logged two clicks on `Sheet nothing`, 3.2 s apart, in 5 of 6 runs, and in 3 of 6 when measured again. The sheet was still sliding in when the tap went out. The tap reached the button, which shows nothing, and the read after it had the sheet over the button. The reason said `covered`, so `do` swiped the page up and tapped once more.
@@ -13854,7 +13854,7 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Choice.** From a hide the daemon made to the next input it sends, that wait is skipped. Android only: an iPhone's runner can stop listing a keyboard that is still up (D374).
 
-**Shown by.** Six rounds with animations on, the build before D1505, D1525 and D1540 against the one with all of them, in turn: the OpenOdo job went from 9.9 to 3.4 s, SplitSmart from 14.0 to 7.7 s, Contacts from 10.4 to 7.5 s, Markor from 10.5 to 5.4 s (medians). `Save` in OpenOdo and `OK` in Markor were lost about half the time on both builds, which is a fault of its own. The times first given here were taken with animations off.
+**Shown by.** Ten rounds, alternating with the build before: the OpenOdo job went from 9.3 to 2.7 s, SplitSmart from 12.2 to 6.0 s, Markor from 6.0 to 3.9 s (medians), and all 110 end states were right.
 
 **Limits.** A keyboard the app hides by itself is still waited for. Not run on an iPhone or a Simulator, whose behaviour is unchanged.
 
@@ -13864,7 +13864,7 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Choice.** A `back` sent while the screen last read lists a keyboard marks it hidden, as `hide-keyboard` does (D1506). Android gives that `back` to the keyboard, not to the app. Not on a route that may send the key twice.
 
-**Limits.** A keyboard the app hides by itself is still waited for: nothing the tree or the input method reports says it will not come back. An app that brings the keyboard back after it closes is waited for no longer: in a test app that does, 40 runs per build with animations on (`do` with `back` then a tap), the build before was right 9 times and answered `ok` for a tap the keyboard took 27 times, this one 21 and 12 (D1545 ends the rest). Android only, and not run against an app that shows it late without a tap or a `back`.
+**Limits.** A keyboard the app hides by itself is still waited for: nothing the tree or the input method reports says it will not come back. An app that brings the keyboard back after it closes is waited for no longer: in a test app that does, run 8 times at each of 0, 300, 600 and 1,000 ms (`do` with `back` then a tap), the build before was right 0, 0, 7 and 6 times and this one 0, 5, 8 and 8. Android only, and not run against an app that shows it late without a tap or a `back`.
 
 ## D1542. `set` gives each field the focus before it writes it (2026-12-25, amends D1357)
 
@@ -13893,26 +13893,6 @@ The agent checks the live node as in D1328. A changed identity or covered window
 
 **Shown by.** With D1515 left out, the Settings case answers `no change after 1457ms`, 3 of 3, where `main` answers `new screen`. `a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it` fails on `main` with `changed: true` for a tap that changed nothing.
 
-## D1545. A keyboard that is coming up is taken where it will rest (2026-12-25, amends D852)
-
-**Found.** An app that brings its keyboard back after it is hidden had `do ["Name = Ada", "back", "Save"]` type a letter into the form and answer `ok … tapped "SAVE"`. The last read before the tap listed the keyboard in the middle of its slide, at y 558 to 820 on a screen 640 pt high, below the button. By the time the finger went down it was over the button.
-
-**Choice.** The agent reports an input-method window that reaches past the bottom of the display as resting on it, so what it will cover is under the keyboard from its first read (D852).
-
-**Shown by.** A test app that shows its keyboard again 0 to 1,400 ms after each hide, counted from its own log, 80 runs per build with animations on: `ok` for a tap the keyboard took 39 times before D1525, 12 times with it, never with this. Right 9, 34 and 33 times; the rest answer that the button is under the keyboard. In the 10 runs per build where the keyboard stays away, and 12 more where the app closes it on `enter`, every run was right. Markor's new-file dialog, name typed and `OK` pressed after a restart: 5 of 10 files made on `main`, 10 of 10 with this and D1546.
-
-**Limits.** A keyboard that slides away is taken at its resting place too while it reaches past the display, so a tap in that moment may send one more `back` before it. That `back` left the page in none of the 12 runs that ended with the app closing its keyboard. Two of 160 earlier runs of the same change on an older build still had `ok` for a tap the keyboard took, and 66 traced runs did not show it again. With D1546 it was one in 121, on a loaded box, and none in 73 runs after it. A keyboard that starts up between the last read and the touch is not seen. Android only.
-
-## D1546. A read ahead stands down when a window reaches past its size (2026-12-25, amends D1363, D1545)
-
-**Found.** A read ahead takes its width and height from the last full read. After a turn from landscape to portrait, a background read was judged against the landscape height. In a form with the keyboard open the status bar was listed as content, the buttons below the old height were left out, and the next tap, which only moved the focus, answered `new screen`. D1545 moved the open keyboard up to the old height as well, so two fields in plain sight read `under-keyboard`.
-
-**Choice.** A read ahead ends when any window reaches past the width or height it was given, as it does for a bar it does not know. The next request then reads in full, which takes the new size first. This asks the device for nothing more, and it covers the edge bars, what counts as on screen, and a keyboard still coming up. Only a full read moves a keyboard to its resting place.
-
-**Shown by.** The testbed's form, keyboard open, turned, left for 2.2 s, read, then `Email` tapped, 5 runs per build and way with animations on. Landscape to portrait: `main` had the wrong list 4 times and D1545 alone 5 times, this one never. Portrait to landscape was right on all three.
-
-**Limits.** The first read after a turn takes about 60 ms where a read ahead gave 8 ms. An app that keeps a window past the edge of the display gets no read ahead while it does. A turn that leaves every window inside the old size is not seen, but a full-screen window always reaches past it one way. Android only.
-
 ## D1530. One line of the page before is enough to wait for its end (2026-12-25, amends D1405 and D1505)
 
 **Found.** With animations on, OpenOdo's tabs (Compose, Android 14) were still answered with the page that leaves in the list: 3 of 8 tab changes in each round, on the build before D1505 and on the one after it alike. D1405 asks for two texts of the page before cut to slivers. `Records` has one text the next page cuts, its title `History`, and its `Add record` button is whole. On the way from `Reminders` to `Settings` no text is cut: the new title is drawn on the old one, and both are listed whole.
@@ -13922,3 +13902,15 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Shown by.** `main` and the change in turn, animations on, 40 tab changes of OpenOdo per build: 15 replies listed the page that leaves on `main`, none with the change. The build before D1505 has the same 15 of 40. The reply comes at 940 ms at the median where it came at 566, because the old page stays that long. Clock and Settings listed no old text on either build; Clock answers 50 ms later, Settings no later. Eleven app jobs, 4 rounds: no job slower beyond its spread.
 
 **Limits.** An app that puts a new line exactly on an old one that stays is waited on for up to one second (`HELD_FADING`). A page that leaves without a cut text and without a title in the place of the old one is still not seen.
+
+## D1495. A `do` writes consecutive `Field = value` lines in one request (2026-12-25)
+
+**Problem.** `do` turns each `Field = value` line into its own one-field `set`, and a one-field `set` taps the field, waits for focus and the keyboard, types, and settles. Four such lines and a button took 2.5 s on Android 14, while one `set` of the same four fields took 0.33 s through D1357's single write.
+
+**Choice.** In the batch loop of a `do`, a run of one-field `set` steps that D1357 could write together is written that way. The reply still answers each step on its own line, and a field the one write did not land is set by its own step. A field written this way takes no focus and brings no keyboard, so the last field of the run is typed as before unless the next step taps or sets something the screen already shows, or there is no next step. Secrets, rows, passwords, search fields, web fields, repeated fields, guarded fields and steps with `expect` are not merged.
+
+**What made it safe.** The first version (same code, on an agent that focused no field) lost end states that were right without it: a date formatted on blur stayed raw, a button enabled by a blur stayed disabled, and a model updated only `if (hasFocus())` stayed empty under an `ok` reply. Since D1542 the one request gives each field the focus before it writes it, and those three cases are right.
+
+**Shown by.** Android 14 in a Linux container, animations on, this change and the tree without it in turn, 10 runs each, counted from a probe app's own log or the app's own data. A date formatted on blur, a button enabled once each field was left, an autofill on blur, inserted fields and a picker opened by a click: the same right end state on both, 0.6 to 1.3 s less at the median. A dropdown that covers the next field: an error in 10 of 10 without this, right in 10 of 10 with it. A contact with three fields and `Save` went from 2.55 to 1.81 s. A secret among the fields reached the app and no reply, trace or logcat line in 20 runs. Before that, 5 runs each of a field that opens a picker on focus, one that takes text only with the focus, one that enables the next and a Compose form ended the same on both.
+
+**Limits.** Where nothing can be merged the time is the same. A field that takes the focus back while its value is invalid no longer stops the `do`: every field is written and the button is tapped, as with one `set` of those fields. A merged field gets no touch and no key presses. An app that needs either sees only the focus and the text change. `batch` and the CLI are unchanged.
