@@ -1570,7 +1570,7 @@ fn doors(
     let making = tapped.first().is_some_and(|act| act == "add");
     let form = editing(now);
     let choosing = choosing(now);
-    let settings = within || of_settings(now);
+    let settings = of_settings(now);
     // A page of Settings that holds one row and no word more leads on: the languages of the personal dictionary.
     let mut said = now.elements.iter().filter(|e| {
         e.role != Role::Other && e.bounds.center().y >= TITLES && !told(e).trim().is_empty()
@@ -1585,11 +1585,8 @@ fn doors(
         .filter(|e| {
             answers(e)
                 && !e.role.is_text_entry()
-                && !e.state.contains(ElementState::CHECKABLE)
-                && !matches!(
-                    e.role,
-                    Role::Switch | Role::Checkbox | Role::Radio | Role::Slider
-                )
+                && !flips(now, e)
+                && e.role != Role::Slider
                 && guard::category(e, ask).is_none()
         })
         .filter_map(|e| {
@@ -1667,6 +1664,23 @@ fn switches(now: &Rendered, e: &Element) -> bool {
             .elements
             .iter()
             .any(|c| turns(c) && e.bounds.contains(c.bounds))
+}
+
+/// `switches`, or a row whose switch the screen does not list.
+fn flips(now: &Rendered, e: &Element) -> bool {
+    e.state.contains(ElementState::HOLDS_SWITCH) || switches(now, e)
+}
+
+/// A tap a search chose by itself turns this on or off, and `want` is not its name.
+fn flips_unasked(now: &Rendered, e: &Element, want: &str) -> bool {
+    words(&folded(e)) != words(want) && flips(now, e)
+}
+
+/// A search is for a page: what it finds there under another name is not turned on or off.
+fn lands_on_a_flip(s: &Session, action: &Action, now: &Rendered, want: &str) -> bool {
+    wanted(action).is_some_and(|(at, _)| {
+        matches!(s.resolve(&at, now), Ok(r) if r.element.as_ref().is_some_and(|e| flips_unasked(now, e, want)))
+    })
 }
 
 /// Whether the screen is one of the system's Settings.
@@ -2409,6 +2423,7 @@ impl Actor {
                 .or_else(|| less(page, want, field).filter(|_| !field || !of_settings(page)))
                 .or_else(|| holding(page, want).filter(|_| !field))
                 .filter(|e| field || !undoes(&folded(e), want))
+                .filter(|e| field || !flips_unasked(page, e, want))
                 .filter(|e| !s.titles(e))?;
             now.index_of(e.r#ref)
                 .map(|_| Target::Ref { r#ref: e.r#ref })
@@ -2504,6 +2519,10 @@ impl Actor {
             let found = Box::pin(self.search_settings(s, params, want)).await?;
             if found {
                 self.passed.clear();
+                let page = self.fresh(s).await?;
+                if !field && lands_on_a_flip(s, &params.action, &page, want) {
+                    return Ok(None);
+                }
                 let done = self.act_on(s, params.clone()).await;
                 if !lost(&done, &target) {
                     let on = s.last.as_ref().and_then(|now| {
@@ -2562,6 +2581,9 @@ impl Actor {
             && let Some(e) = alike(&now, want, field)
         {
             aimed.action = aimed_at(&params.action, Target::Ref { r#ref: e.r#ref });
+        }
+        if !field && lands_on_a_flip(s, &aimed.action, &now, want) {
+            return Ok(None);
         }
         self.act_on(s, aimed).await.map(|r| Some(said(r, &how)))
     }
@@ -3230,9 +3252,10 @@ impl Actor {
             .or_else(|| by_id(&now, want).filter(|_| !field))
             .filter(|at| {
                 field
-                    || now
-                        .index_of(*at)
-                        .is_none_or(|i| !undoes(&folded(&now.elements[i]), want))
+                    || now.index_of(*at).is_none_or(|i| {
+                        let e = &now.elements[i];
+                        !undoes(&folded(e), want) && !flips_unasked(&now, e, want)
+                    })
             });
         let Some(near) = near else {
             // `New event` brought up a menu of what can be new, and a scroll would close it.
@@ -4366,6 +4389,7 @@ impl Actor {
                     && words(&folded(e)) == of
                     && !matches!(e.role, Role::Button | Role::Tab | Role::Image)
                     && !e.role.is_text_entry()
+                    && !flips(page, e)
             });
             rows.next().filter(|_| rows.next().is_none())
         });
@@ -5538,7 +5562,13 @@ impl Actor {
                                 element: Some(e), ..
                             },
                             _,
-                        )) => Target::Ref { r#ref: e.r#ref },
+                        )) if words(&folded(&e)) == words(&label)
+                            && !e.state.intersects(
+                                ElementState::CHECKABLE | ElementState::HOLDS_SWITCH,
+                            ) =>
+                        {
+                            Target::Ref { r#ref: e.r#ref }
+                        }
                         Err(e) if crate::daemon::dropped(&e) => return Err(e),
                         _ => continue,
                     }
