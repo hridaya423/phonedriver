@@ -1112,7 +1112,6 @@ final class Accessibility {
     private static final class Branch {
         final AccessibilityNodeInfo node;
         final Branch[] kids;
-        /** At or under a WebView, whose nodes are asked for without their siblings (D1535). */
         private final boolean web;
 
         private Branch(AccessibilityNodeInfo node, boolean web) {
