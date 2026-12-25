@@ -463,22 +463,42 @@ fn drop_left_back_button(before: &RawTree, tree: &mut RawTree) -> bool {
     false
 }
 
-/// Whether the page there was before is still listed under one that came: Compose lists only the parts of a text that
-/// nothing covers, so its lines are where they were and cut to slivers.
+/// Whether the page there was before is still listed under one that came. Compose lists only the parts of a text that
+/// nothing opaque covers, so one of its lines is where it was and cut to a sliver; or a new title lies on the old one
+/// (decision D1530).
 fn fading(before: &RawTree, now: &RawTree) -> bool {
     let text = |n: &&RawNode| n.role == Role::Text && n.label.is_some();
     // Android lists a text wholly off the screen with a width or height below zero.
-    let cut = |n: &&RawNode| {
-        let drawn = n.bounds.w > 0.0 && n.bounds.h > 0.0;
-        drawn
-            && before.nodes.iter().filter(text).any(|b| {
-                b.label == n.label
-                    && b.window == n.window
-                    && b.bounds.contains(n.bounds)
-                    && n.bounds.area() < b.bounds.area() * 0.8
-            })
+    let drawn = |n: &&RawNode| n.bounds.w > 0.0 && n.bounds.h > 0.0;
+    let was = |n: &RawNode| {
+        let same = |b: &&RawNode| b.label == n.label && b.window == n.window;
+        before
+            .nodes
+            .iter()
+            .filter(text)
+            .filter(same)
+            .filter(|b| b.bounds.contains(n.bounds))
+            .map(|b| n.bounds.area() / b.bounds.area())
+            .reduce(f32::max)
     };
-    now.nodes.iter().filter(text).filter(cut).nth(1).is_some()
+    let (mut stayed, mut came) = (Vec::new(), Vec::new());
+    for n in now.nodes.iter().filter(text).filter(drawn) {
+        match was(n) {
+            Some(left) if left < 0.8 => return true,
+            Some(_) => stayed.push(n),
+            None => came.push(n),
+        }
+    }
+    stayed.iter().any(|old| {
+        came.iter().any(|new| {
+            let (a, b) = (old.bounds, new.bounds);
+            old.window == new.window
+                && old.label != new.label
+                && (a.x - b.x).abs() < 1.0
+                && (a.h - b.h).abs() < 1.0
+                && (a.y - b.y).abs() < a.h / 2.0
+        })
+    })
 }
 
 fn same_windows(a: &RawTree, b: &RawTree) -> bool {
