@@ -13767,3 +13767,8 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Measured** (2026-12-24, Linux, 4 cores, dependencies built, only the workspace's crates rebuilt, two builds each): 147 s and 146 s at level 1, 55 s and 54 s at level 0. 481 of 481 tests pass both ways.
 
 **What it costs.** Level 1 is what keeps stack frames small (D1114). A frame that outgrows its stack only on macOS or Windows is no longer caught by CI; one that does so everywhere still fails on Linux.
+## D1431. A release builds its archives while CI runs (2026-12-24)
+
+**What.** The agent jar is its own reusable workflow. `release.yml` calls it first, then `ci` (told the jar exists) and the dist builds side by side. `host`, the only job that publishes, still needs `ci`, so a red `ci` publishes nothing. The shipped jar is still the one the tests ran with.
+
+**Why.** v0.2.1 took 40 min: `ci` 21 min, then the builds 17 min.

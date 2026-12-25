@@ -45,14 +45,20 @@ on:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
-  ci:
+  agent-jar:
     if: github.ref_type == 'tag' && !github.event.deleted
+    uses: ./.github/workflows/agent-jar.yml
+
+  # Runs beside the artifact builds: nothing is published unless `host`, which needs it, runs.
+  ci:
+    needs: agent-jar
     uses: ./.github/workflows/ci.yml
+    with:
+      jar-built: true
 
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
-    needs: ci
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.ci.result == 'success') }}
+    if: ${{ !github.event.deleted }}
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
@@ -148,6 +154,7 @@ jobs:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
     # Let the initial task tell us to not run (currently very blunt)
     needs:
+      - agent-jar
       - plan
     if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
     strategy:
