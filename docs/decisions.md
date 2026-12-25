@@ -13962,6 +13962,19 @@ On a list of 30 rows that each have an `Add` button, scrolled down and tapped by
 A field that rejects its value (a date given letters), first in the run: the first version went past it, tapped `Submit` and answered `ok 2 steps`, because the loop had already moved on when no field of the request landed. The loop now goes back to the first field that was not written, whichever it is, and the `do` stops there as it does without this. `a_do_stops_at_the_field_that_was_not_written` holds that.
 
 **Limits.** Where nothing can be merged the time is the same. A field that takes the focus back while its value is invalid no longer stops the `do`: every field is written and the button is tapped, as with one `set` of those fields. A merged field gets no touch and no key presses. An app that needs either sees only the focus and the text change. `batch` and the CLI are unchanged.
+## D1590. A web page's `<label>` is not a page bar (Android, 2026-12-25)
+
+**Found.** Chromium WebView 125, a form with the keyboard up: `tap "Above button"` was refused `under the page's bar` 10 of 10, with no bar on the page. The keyboard shortened the web view, whose edge then cut the `<label>` of the next field, so the block ended flush with the foot like a fixed bar. A label's bounds are the union of its inline pieces, which took in the button on the line above.
+
+**Choice.** The agent marks a node whose `chromeRole` is `labelText` (`l`), and `prune` does not keep it as a fixed bar. A label wraps a field's name; it is not a bar.
+
+**Rejected.** A block that Chromium says is cut (`unclippedBottom` past its bounds) is no bar: a fixed footer or sheet that peeks past the edge is cut too, and a tap would go to it.
+
+**Shown by.** The same form, `main` and the change in turn, animations on, counted from the page's own events, 10 runs per build: refused 10 of 10 on `main`, pressed 10 of 10 with the change. A row under a fixed `<nav>` of two buttons is refused 10 of 10 on both, as is one under a `<nav>` with padding, and a button in the bar is pressed 10 of 10 on both.
+
+**Limits.** Another inline element that wraps a block (`<span>`, `<a>`) and is cut at an edge is still taken for a bar, which refuses and presses nothing. A fixed `<div>` with one button in it is not in Chromium's tree at all, so a tap under it presses the bar and reads `ok`, with and without this change.
+
+**Reopen if.** A page's bar is a `<label>`.
 
 ## D1535. A WebView's nodes are asked for without their siblings (Android, 2026-12-25)
 

@@ -16705,6 +16705,20 @@ When no field of the request landed, the first version went past the first field
 The ordinary forms again, `main` at 8f1f689ef against the fixed build, 3 runs each on one box, animations read back as on: blur 4.0 to 2.7 s, touched 3.9 to 2.8 s, autofill 3.9 to 2.8 s, a field that appears 3.8 to 2.8 s, a picker 4.0 to 2.7 s, a covering dropdown from an error to 2.6 s, password 4.0 and 4.0 s, secret 3.9 and 4.0 s. All right, and the secret in no reply, file or logcat line. A field named again further down the same `do` is slower, 4.3 to 5.1 s, and ends right.
 
 `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux, `guard_property::` and the secrets property with them; approval guard break B7 fails it.
+## 2026-12-25 · A web page's `<label>` is not taken for a page bar (D1590)
+
+Android 14 in a Linux container, Chromium WebView 125, animation scales set and read back before every run, `main` at 8f1f689ef and the change in turn, right by the page's own events:
+
+| Tap | Runs per build | `main`, right / median ms | change, right / median ms |
+|---|---|---|---|
+| a button above the keyboard, next to a `<label>` | 10 | 0 (refused) / 614 | 10 / 510 |
+| a row under a fixed `<nav>`, to be refused | 10 | 10 / 645 | 10 / 708 |
+| the same, the bar with padding | 10 | 10 / 561 | 10 / 591 |
+| a button in the bar | 10 | 10 / 523 | 10 / 516 |
+| a checkbox | 5 | 5 / 536 | 5 / 540 |
+| a link | 5 | 5 / 556 | 5 / 563 |
+
+`cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
 ## 2026-12-25 · Reads of long web pages take a fraction of the time (D1535)
 
