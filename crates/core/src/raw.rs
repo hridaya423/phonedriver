@@ -400,6 +400,24 @@ impl RawTree {
                 })
     }
 
+    /// A node whose edges moved since `before` lies over `at`, or gets there if they go on the way they went: a sheet
+    /// that rises towards a button. Android lists only the part of it that is on the screen, so it grows as it comes.
+    /// Both trees list the same nodes.
+    pub fn comes_over(&self, before: &RawTree, at: Rect) -> bool {
+        let passes = |now: f32, was: f32, side: f32| now < side || now < was - 1.0;
+        let holds = |r: Rect| r.contains(at);
+        self.nodes.iter().zip(&before.nodes).any(|(now, was)| {
+            let (now, was) = (now.bounds, was.bounds);
+            let edges = |r: Rect| [r.x, r.y, -(r.x + r.w), -(r.y + r.h)];
+            let (now_at, was_at) = (edges(now), edges(was));
+            let sides = [at.x + at.w, at.y + at.h, -at.x, -at.y];
+            let moved = now_at.iter().zip(&was_at).any(|(a, b)| (a - b).abs() > 1.0);
+            moved
+                && !(holds(now) && holds(was))
+                && (0..4).all(|i| passes(now_at[i], was_at[i], sides[i]))
+        })
+    }
+
     /// A progress indicator is visible, or a web view has no children yet.
     pub fn loading(&self) -> bool {
         self.web_view_pending()

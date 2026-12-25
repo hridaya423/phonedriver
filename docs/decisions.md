@@ -13825,3 +13825,16 @@ The agent checks the live node as in D1328. A changed identity or covered window
 **Choice.** A text counts as cut only with a width and a height above zero.
 
 **Shown by.** OpenOdo's tabs, the case D1405 was made for, are still held: 60 texts counted as cut there, all slivers with a size. Ten rounds of the jobs, alternating with the build before: the Contacts job went from 8.9 to 5.1 s, Clock from 5.6 to 4.5 s, the accessibility job from 6.0 to 4.9 s (medians), and all 110 end states were right.
+## D1540. A step's tap is sent again only when its cover was there before it (2026-12-25, amends D1394)
+
+**Found.** `do ["Sheet 600", "Sheet nothing"]` on the testbed: the app logged two clicks on `Sheet nothing`, 3.2 s apart, in 5 of 6 runs, and in 3 of 6 when measured again. The sheet was still sliding in when the tap went out. The tap reached the button, which shows nothing, and the read after it had the sheet over the button. The reason said `covered`, so `do` swiped the page up and tapped once more.
+
+**Choice.** A tap is `covered` only when the element named as the cover stood in the same place on the screen the tap was aimed on. A cover that came or moved after that proves nothing about where the tap went, so no reason is given and nothing is sent again. A step that taps a point is never sent again either.
+
+## D1541. A sheet on its way over the next target is waited for (2026-12-25, amends D127)
+
+**Found.** In the same job the tap for `Sheet nothing` went out about 200 ms after the sheet began its 250 ms slide in about half of the runs on `main`, and twice it pressed the sheet's own `Close sheet`. After the first tap the reads that wait for the page to agree end early once two of them have the next step's target in one place with the same number of nodes (D127). A rising sheet is in the tree from its first read and leaves the button where it is, so those reads counted while the sheet was still moving.
+
+**Choice.** Two such reads do not count when a node whose edges moved between them lies over the target, or would if the edges went on the same way. Edges, not positions: Android lists only the part of a sheet that is on the screen, so a rising sheet grows. A node that held the target in both reads is its page and does not count. The reads then go on as they do without a next step, for up to 1 s in all. Text that ticks and things that move elsewhere on the page do not hold the step back.
+
+**Limits.** A sheet that begins to move after the next tap went out is not foreseen by this.

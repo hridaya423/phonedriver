@@ -142,10 +142,12 @@ impl Actor {
             // Observed in Files on the API 37 emulator, 1 cold open of the storage root in 6: cards were still being
             // added 1.2 s after the tap, and the reply listed 6 of 17. A clock or a counter changes without growing.
             let growing = next.nodes.len() > tree.nodes.len();
-            tree = next;
+            let earlier = std::mem::replace(&mut tree, next);
             let before = held.take();
             held = self.held(&mut on, &tree);
-            if before.is_some() && before == held {
+            if let Some((at, _)) = before.filter(|before| held.as_ref() == Some(before))
+                && !tree.comes_over(&earlier, at)
+            {
                 return Ok((tree, true));
             }
             let limit = if tree.web_view_pending() {

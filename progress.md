@@ -16486,3 +16486,16 @@ Eleven jobs on nine real apps, Android 14 in a Linux container at 60 fps, releas
 | The other eight, sum of medians | 54.3 | 53.1 |
 
 110 of 110 end states right on both. Load 2.9 and 2.5 at the median, 6.4 at most. A second run on another box, 3 rounds: 33 of 33 right on both. Sheets that rise 600 and 1,000 ms after a tap: 10 of 10 with one input. A control that moves or changes between two taps, 48 cases: the same as `main` case for case. Clippy with `-D warnings`, `cargo fmt --check` and the whole test suite passed on Linux. No new test: the live runs are the proof.
+## 2026-12-25 · A step's tap was sent twice under a rising sheet (D1540, D1541)
+
+Android 14 in a Linux container at 60 fps, testbed event log (`adb logcat -s PUTB:I`), release builds of `main` (c8b251e59) and of the change, in turn. `do ["Sheet 600","Sheet nothing"]`: the sheet begins to rise 600 ms after the first tap and takes 250 ms.
+
+| | `main` | change |
+|---|---|---|
+| Runs with one tap on `Sheet nothing`, last 10 rounds | 9 of 10 | 10 of 10 |
+| Same, earlier runs on the same box | about 11 double taps and 2 presses of the sheet's own `Close sheet` in 40 | 0 in 35 |
+| Second tap goes out after the first, 17 runs with both fixes | 841 to 1,513 ms, some during the slide | 1,091 to 1,593 ms, none during it |
+| The job, median | 2,653 ms | 2,866 ms |
+| Five taps that change a cart, 12 runs, median | 3,501 ms | 3,470 ms |
+
+Load 1.7 to 5.0. The second rule has no unit test: the fake device gave the same timing with and without it. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` passed on Linux. `a_step_whose_button_a_sheet_covers_after_the_tap_is_tapped_once` fails without D1540 (2 gestures).
