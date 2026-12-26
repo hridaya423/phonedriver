@@ -16841,3 +16841,9 @@ Ran `cargo fmt -p phonedriver --check`, `cargo clippy --locked -p phonedriver --
 Reproduced the missing step with `do` in Clock, followed by `replay` with `save: true`. On cf9809464 the live job returned five successful steps and the database showed 07:15 with weekday mask 31. The saved file had four steps and ended at Time. The new recording keeps one manual Repeat step after a successful choice. Automatic replay of weekday selection remains unsupported.
 
 Ran the release on Android 14 ten times with OK and ten without. `python3 summary.py journal/green.log` verified 20 exact saves and 20 saved files with one Repeat instruction apiece. Each job sent ten taps. Starting replay at the final step in the first job of each variant stopped at step five with the requested schedule. Median and worst milliseconds were 7135.9 and 7582.2 without OK, 7103.8 and 9984.2 with OK. The original database rows matched after restore. Linux `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` passed. The formatted source hash matched the release build.
+
+## Release 0.2.5 (2026-12-26)
+
+Every version string moved from 0.2.1 to 0.2.5, except the site's, which says what npm serves and follows the npm publish. `CHANGELOG.md` gained the changes merged on 25 and 26 December and two known problems. The alarm that is saved switched off when it is due within about half an hour is not fixed: 2 of 5 runs on Android 14, cause not proven.
+
+Speed against 0.2.1 is in `docs/bench/speed.md`, raw samples in `docs/bench/data/speed-2026-12-26`. The Honor X8 and the iOS Simulator were not timed on this build.

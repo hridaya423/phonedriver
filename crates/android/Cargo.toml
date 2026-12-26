@@ -10,10 +10,10 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["unbounded_depth"] }
 async-trait = "0.1.92"
 getrandom = "0.4.3"
-phonedriver-core = { version = "0.2.1", path = "../core" }
+phonedriver-core = { version = "0.2.5", path = "../core" }
 sha2 = "0.11.1"
 tokio = { version = "1.54.1", features = ["net", "io-util", "rt", "macros", "time", "process", "sync"] }
-phonedriver-video = { version = "0.2.1", path = "../video" }
+phonedriver-video = { version = "0.2.5", path = "../video" }
 flate2 = "1.1.11"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 

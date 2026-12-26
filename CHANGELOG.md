@@ -2,7 +2,14 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
-## Unreleased
+## 0.2.5
+
+The biggest change is `do`, which takes a whole job in one call. Replies come sooner on every platform. Two known problems are listed first, because each can report a success that did not happen.
+
+### Known problems
+
+- **On Android, an alarm set to ring within about half an hour can be saved switched off** while the reply says it worked. It happened in 2 of 5 runs of `Alarm`, `Add alarm`, `Time = …`, `Repeat = weekdays`, `Label = …` with the time 20 minutes ahead, on Android 14's Clock. The build before the last fixes did it too. With a time hours ahead, 20 of 20 were right. Check an alarm for the next half hour by hand.
+- **A tap on something under a web page's banner can press the banner** and be reported as the thing you named. A bar that phonedriver recognises is refused; a floating card or a round button is not.
 
 ### `do`: a whole job in one call
 
@@ -14,6 +21,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **It works on pages that are only drawn** (D1402, D1406, D1411): the reply carries the picture, points on it are steps, and `look around` puts a map larger than the screen together in one picture.
 - **It drags, reorders and draws** (D1408, D1409, D1416): `move X before Y`, `drag Gallery to Remove`, `draw x,y x,y …`.
 - **QR codes and barcodes in a picture are read on your computer** (D1410), and their text is in the reply.
+- **It writes several fields at once** (D1495): a contact with three fields and `Save` went from 2.55 to 1.81 s on Android 14.
 - `secret Password = …` marks a line of a job as secret, masked as `secret` on `type` is (D1413).
 
 ### Changed
@@ -23,6 +31,12 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Speed
 
+- **A tap that reports what changed takes about half as long as in 0.2.1**: 588 to 302 ms on Android 14 in a Linux container, the mean of two machines' medians ([data](docs/bench/speed.md#the-run-of-2026-12-26-025-against-021)). Reading Settings went from 25 to 14 ms. A tap alone, a screenshot, a cold start and typing 100 letters did not clearly change.
+- **Scrolling to a far row of a numbered list is one jump on Android** (D1424, D1700): `Row 150` of 1,000 went from 8.1 to 0.64 s on an Honor X8, `Row 999` from 37.3 to 1.1 s on Android 14.
+- **Long web pages are read up to ten times sooner on Android** (D1535): a list of 616 nodes went from 404 to 41 ms.
+- **No waiting for what will not come** on Android (D1505, D1506, D1525, D1510): a keyboard that was just closed, text off the screen, and the end of a list right after a launch. A calendar search went from 12.6 to 9.6 s.
+- **Opening Settings no longer stalls behind the window that closed** on Android 13 and later (#119).
+- **Setting a form to the values it already has sends nothing to its dropdowns** on Android (#116).
 - **Android replies come as soon as the screen's content is there** (D1356), where they waited for a quarter of a second without a moving pixel. On an API 37 emulator a tap that changes the page in place went from 353 to 184 ms, and back from 831 to 439 ms. A new screen or a launch gains less, since most of that time is the app's own.
 - **Faster on real Android phones** (D1360 to D1365). On an Honor X8 with Android 13, against 0.2.1, medians over three rounds: back 824 to 323 ms, a tap that changes the page in place 617 to 360, a scroll 1,135 to 599, a warm launch 970 to 532, a tap that opens a new screen 1,144 to 834. The agent on the phone reads a tree's branches at once, reads a new window before Android lists it, and reads a quiet screen ahead of the next request; a page that is sliding in is answered for where it will rest; the crash log is followed instead of read after every action.
 - **An Android session starts sooner** (D1366): the first launch on an Honor X8 went from 1,696 to 1,350 ms and a launch of an app already running from 543 to 454 (medians, 3 and 6 each), against the build before this change.
@@ -48,6 +62,18 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
+- **A button is never pressed twice when a sheet rises over it** (D1540, D1541). `do` took the sheet for what had stopped its tap and tapped again, so a button that adds or sends could have done so twice.
+- **A search no longer changes other settings on its way** (D1520). In an app's own settings, looking for a control could turn a switch on or off without saying so.
+- **`set` gives each field the focus before it writes it** on Android (D1542), so a form that formats or checks a field when it is left does so.
+- **An alarm made in Android's Clock keeps its time, days and label** (D1670, D1790, D1801). The time picker and the label dialog moved while they were being tapped. A value typed in a dialog now counts only once the row behind it shows it.
+- **A tap on the first row of a list is sent** (D1740). `do` took the row for the page's title and answered `already on`.
+- **A tap right after a page slides in, a list reaches its end or a keyboard comes up lands on its target** on Android (D1680, D1515, D1545).
+- **A tap further down a web form, with the keyboard up, is no longer lost under an `ok`** on Android (D1560).
+- **A tap on a row under a page's fixed bar no longer presses the bar's one button** (D1610), and a web form's label is not taken for a bar (D1590).
+- **A reply after a tab change no longer lists the page that is leaving** on Android (D1530).
+- **On phones with side gesture windows, such as Honor's, scrolling to a row works, and a tab off to the left is found** (D1700).
+- **A slider set past its limits is refused before it moves**, and one set to a limit goes straight there, on Android (#117).
+- **`do` picks among search results instead of tapping the search field again** (D1423).
 - **A tap that only put the keyboard away on a web page no longer counts as a press** (D1413): in a job the keyboard is closed first.
 - **`Location = off` no longer answers `already off` with location on** (D1401). It did so when the switch was cut by the edge of the screen.
 - **A dialog that is the only window lists all its controls at their real places** (D1399). Time pickers were missing their header.

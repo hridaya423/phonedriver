@@ -81,6 +81,27 @@ What to know about this run:
 | cold start, first screen read | 2.3x | 2.2 to 2.3 | 2.5x | 2.4 to 2.6 |
 | screenshot (first pass) | 11.5x | 11.0 to 14.7 | 12.9x | 12.5 to 16.3 |
 
+## The run of 2026-12-26: 0.2.5 against 0.2.1
+
+The README chart is not from this run: the machine is a different one. The 0.2.5 build is main at `e846dad1` before the version bump, so its `--version` says 0.2.1. The 0.2.1 build is the released Linux binary. Two cloud machines (8 cores, 16 GB) each ran Android 14 in a container (redroid) with nothing else on it. One ran 0.2.5 then 0.2.1, the other 0.2.1 then 0.2.5, about 45 minutes apart. 50 runs per operation, 10 for a cold start. Medians in ms, first machine / second:
+
+| op | 0.2.5 | 0.2.1 | adb beside 0.2.5 |
+|---|---|---|---|
+| tap, then what changed | 301.5 / 302.8 | 587.0 / 589.7 | 2,112 / 2,126 |
+| tree, Settings | 13.4 / 15.0 | 22.1 / 27.1 | 1,970 / 1,982 |
+| tap, paced | 8.3 / 21.6 | 39.6 / 28.0 | 22.6 / 29.5 |
+| tree, list | 8.1 / 10.3 | 18.4 / 9.3 | 1,953 / 1,961 |
+| screenshot | 3.0 / 4.0 | 4.5 / 3.6 | 86.2 / 109.6 |
+| tap | 3.1 / 5.3 | 3.7 / 3.7 | 17.4 / 23.4 |
+| cold start, first screen read | 598 / 709 | 793 / 634 | 1,958 / 2,019 |
+| type 100 characters | 130.4 / 127.6 | 129.8 / 130.0 | 6,623 / 6,607 |
+
+The first three rows are faster on both machines. In the next four the machines disagree, so no change is claimed, and typing did not change.
+
+The tap alone looked slower on the second machine, where adb and phone-harness were slower in the same run. Run again on one clean machine with the two builds taking 24 turns of 100 taps, the median of the turns was 3.9 ms for 0.2.5 and 4.1 ms for 0.2.1, and the 95% interval of the difference was -1.3 to 1.1 ms. That is no difference this test can see.
+
+Not run on this build: the Honor X8, which was not connected, and an iOS Simulator, whose machine was busy. Raw samples: [data/speed-2026-12-26](data/speed-2026-12-26).
+
 ## 0.2.0 against its speed fixes (2026-12-04)
 
 A before-and-after pass, not a rerun of the chart. The large, repeatable wins are on the iOS Simulator; on Android the difference stayed inside the noise.
