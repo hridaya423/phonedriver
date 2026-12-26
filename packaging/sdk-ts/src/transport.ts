@@ -6,7 +6,7 @@ import { ERROR_CLASSES, ERROR_CODES, VersionMismatch } from "./generated.js";
 import { checkSamePlan, refuse, type Args } from "./plan.js";
 import { dial, socketPath } from "./socket.js";
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.2.5";
 
 const START_TIMEOUT_MS = 30_000;
 const READY_WAIT_MS = 3000;

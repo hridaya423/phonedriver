@@ -1,0 +1,1431 @@
+op,tool,i,ms
+tap,phonedriver,0,5.380
+tap,phonedriver,1,3.887
+tap,phonedriver,2,598.348
+tap,phonedriver,3,3.959
+tap,phonedriver,4,3.052
+tap,phonedriver,5,4.733
+tap,phonedriver,6,3.824
+tap,phonedriver,7,3.348
+tap,phonedriver,8,3.347
+tap,phonedriver,9,2.924
+tap,phonedriver,10,3.317
+tap,phonedriver,11,2.990
+tap,phonedriver,12,4.075
+tap,phonedriver,13,3.291
+tap,phonedriver,14,7.115
+tap,phonedriver,15,3.184
+tap,phonedriver,16,3.637
+tap,phonedriver,17,3.411
+tap,phonedriver,18,3.967
+tap,phonedriver,19,3.680
+tap,phonedriver,20,4.201
+tap,phonedriver,21,4.143
+tap,phonedriver,22,4.779
+tap,phonedriver,23,3.745
+tap,phonedriver,24,3.151
+tap,phonedriver,25,5.897
+tap,phonedriver,26,564.693
+tap,phonedriver,27,3.796
+tap,phonedriver,28,3.137
+tap,phonedriver,29,3.111
+tap,phonedriver,30,2.780
+tap,phonedriver,31,2.349
+tap,phonedriver,32,2.751
+tap,phonedriver,33,2.571
+tap,phonedriver,34,3.594
+tap,phonedriver,35,2.645
+tap,phonedriver,36,2.548
+tap,phonedriver,37,2.993
+tap,phonedriver,38,3.260
+tap,phonedriver,39,5.753
+tap,phonedriver,40,4.180
+tap,phonedriver,41,4.246
+tap,phonedriver,42,6.916
+tap,phonedriver,43,3.157
+tap,phonedriver,44,5.610
+tap,phonedriver,45,5.498
+tap,phonedriver,46,3.582
+tap,phonedriver,47,3.936
+tap,phonedriver,48,7.064
+tap,phonedriver,49,3.888
+tap,phone-harness,0,22.597
+tap,phone-harness,1,21.782
+tap,phone-harness,2,23.307
+tap,phone-harness,3,18.839
+tap,phone-harness,4,18.455
+tap,phone-harness,5,22.400
+tap,phone-harness,6,18.387
+tap,phone-harness,7,23.329
+tap,phone-harness,8,20.248
+tap,phone-harness,9,18.541
+tap,phone-harness,10,16.232
+tap,phone-harness,11,18.460
+tap,phone-harness,12,47.304
+tap,phone-harness,13,17.245
+tap,phone-harness,14,16.062
+tap,phone-harness,15,17.066
+tap,phone-harness,16,20.006
+tap,phone-harness,17,17.535
+tap,phone-harness,18,18.967
+tap,phone-harness,19,18.003
+tap,phone-harness,20,17.562
+tap,phone-harness,21,20.114
+tap,phone-harness,22,20.382
+tap,phone-harness,23,21.376
+tap,phone-harness,24,18.496
+tap,phone-harness,25,19.628
+tap,phone-harness,26,18.137
+tap,phone-harness,27,18.014
+tap,phone-harness,28,18.527
+tap,phone-harness,29,17.144
+tap,phone-harness,30,15.802
+tap,phone-harness,31,15.760
+tap,phone-harness,32,18.176
+tap,phone-harness,33,19.778
+tap,phone-harness,34,17.436
+tap,phone-harness,35,17.272
+tap,phone-harness,36,14.088
+tap,phone-harness,37,13.338
+tap,phone-harness,38,14.946
+tap,phone-harness,39,18.528
+tap,phone-harness,40,19.411
+tap,phone-harness,41,21.412
+tap,phone-harness,42,17.370
+tap,phone-harness,43,18.119
+tap,phone-harness,44,19.400
+tap,phone-harness,45,17.867
+tap,phone-harness,46,17.898
+tap,phone-harness,47,21.875
+tap,phone-harness,48,52.682
+tap,phone-harness,49,19.662
+tap,adb,0,19.106
+tap,adb,1,18.411
+tap,adb,2,21.634
+tap,adb,3,19.481
+tap,adb,4,20.419
+tap,adb,5,22.963
+tap,adb,6,20.675
+tap,adb,7,18.957
+tap,adb,8,18.999
+tap,adb,9,15.582
+tap,adb,10,18.535
+tap,adb,11,18.217
+tap,adb,12,20.315
+tap,adb,13,17.712
+tap,adb,14,16.736
+tap,adb,15,19.366
+tap,adb,16,19.002
+tap,adb,17,16.293
+tap,adb,18,18.830
+tap,adb,19,18.477
+tap,adb,20,19.061
+tap,adb,21,25.061
+tap,adb,22,20.760
+tap,adb,23,19.881
+tap,adb,24,19.459
+tap,adb,25,19.829
+tap,adb,26,16.957
+tap,adb,27,17.907
+tap,adb,28,20.235
+tap,adb,29,19.161
+tap,adb,30,15.671
+tap,adb,31,16.532
+tap,adb,32,14.838
+tap,adb,33,13.961
+tap,adb,34,19.256
+tap,adb,35,17.255
+tap,adb,36,15.659
+tap,adb,37,16.467
+tap,adb,38,14.509
+tap,adb,39,17.592
+tap,adb,40,20.603
+tap,adb,41,22.516
+tap,adb,42,25.388
+tap,adb,43,18.705
+tap,adb,44,19.283
+tap,adb,45,19.314
+tap,adb,46,18.770
+tap,adb,47,17.615
+tap,adb,48,21.892
+tap,adb,49,20.025
+"tap, paced",phonedriver,0,35.540
+"tap, paced",phonedriver,1,47.130
+"tap, paced",phonedriver,2,24.097
+"tap, paced",phonedriver,3,29.370
+"tap, paced",phonedriver,4,36.469
+"tap, paced",phonedriver,5,26.878
+"tap, paced",phonedriver,6,25.713
+"tap, paced",phonedriver,7,38.357
+"tap, paced",phonedriver,8,48.435
+"tap, paced",phonedriver,9,55.579
+"tap, paced",phonedriver,10,52.750
+"tap, paced",phonedriver,11,30.830
+"tap, paced",phonedriver,12,36.081
+"tap, paced",phonedriver,13,44.575
+"tap, paced",phonedriver,14,40.130
+"tap, paced",phonedriver,15,37.783
+"tap, paced",phonedriver,16,38.046
+"tap, paced",phonedriver,17,47.193
+"tap, paced",phonedriver,18,29.204
+"tap, paced",phonedriver,19,33.679
+"tap, paced",phonedriver,20,55.008
+"tap, paced",phonedriver,21,30.803
+"tap, paced",phonedriver,22,38.691
+"tap, paced",phonedriver,23,35.617
+"tap, paced",phonedriver,24,43.222
+"tap, paced",phonedriver,25,36.487
+"tap, paced",phonedriver,26,44.272
+"tap, paced",phonedriver,27,52.669
+"tap, paced",phonedriver,28,51.545
+"tap, paced",phonedriver,29,28.858
+"tap, paced",phonedriver,30,46.916
+"tap, paced",phonedriver,31,30.200
+"tap, paced",phonedriver,32,28.358
+"tap, paced",phonedriver,33,29.331
+"tap, paced",phonedriver,34,33.832
+"tap, paced",phonedriver,35,55.318
+"tap, paced",phonedriver,36,59.712
+"tap, paced",phonedriver,37,35.511
+"tap, paced",phonedriver,38,62.954
+"tap, paced",phonedriver,39,83.186
+"tap, paced",phonedriver,40,40.957
+"tap, paced",phonedriver,41,47.437
+"tap, paced",phonedriver,42,44.193
+"tap, paced",phonedriver,43,44.563
+"tap, paced",phonedriver,44,45.747
+"tap, paced",phonedriver,45,40.067
+"tap, paced",phonedriver,46,33.474
+"tap, paced",phonedriver,47,47.118
+"tap, paced",phonedriver,48,39.065
+"tap, paced",phonedriver,49,53.193
+"tap, paced",phone-harness,0,72.939
+"tap, paced",phone-harness,1,67.020
+"tap, paced",phone-harness,2,75.035
+"tap, paced",phone-harness,3,72.296
+"tap, paced",phone-harness,4,55.609
+"tap, paced",phone-harness,5,86.038
+"tap, paced",phone-harness,6,63.839
+"tap, paced",phone-harness,7,97.989
+"tap, paced",phone-harness,8,144.249
+"tap, paced",phone-harness,9,90.079
+"tap, paced",phone-harness,10,75.034
+"tap, paced",phone-harness,11,72.102
+"tap, paced",phone-harness,12,81.474
+"tap, paced",phone-harness,13,96.406
+"tap, paced",phone-harness,14,67.761
+"tap, paced",phone-harness,15,71.566
+"tap, paced",phone-harness,16,54.275
+"tap, paced",phone-harness,17,82.775
+"tap, paced",phone-harness,18,65.174
+"tap, paced",phone-harness,19,72.134
+"tap, paced",phone-harness,20,81.435
+"tap, paced",phone-harness,21,82.688
+"tap, paced",phone-harness,22,79.229
+"tap, paced",phone-harness,23,80.374
+"tap, paced",phone-harness,24,58.763
+"tap, paced",phone-harness,25,77.128
+"tap, paced",phone-harness,26,67.479
+"tap, paced",phone-harness,27,77.079
+"tap, paced",phone-harness,28,88.285
+"tap, paced",phone-harness,29,64.669
+"tap, paced",phone-harness,30,84.136
+"tap, paced",phone-harness,31,71.479
+"tap, paced",phone-harness,32,89.878
+"tap, paced",phone-harness,33,78.682
+"tap, paced",phone-harness,34,72.386
+"tap, paced",phone-harness,35,83.506
+"tap, paced",phone-harness,36,78.462
+"tap, paced",phone-harness,37,87.663
+"tap, paced",phone-harness,38,77.026
+"tap, paced",phone-harness,39,124.379
+"tap, paced",phone-harness,40,91.924
+"tap, paced",phone-harness,41,91.171
+"tap, paced",phone-harness,42,93.954
+"tap, paced",phone-harness,43,80.628
+"tap, paced",phone-harness,44,67.440
+"tap, paced",phone-harness,45,79.107
+"tap, paced",phone-harness,46,75.712
+"tap, paced",phone-harness,47,66.304
+"tap, paced",phone-harness,48,90.518
+"tap, paced",phone-harness,49,95.420
+"tap, paced",adb,0,32.506
+"tap, paced",adb,1,25.578
+"tap, paced",adb,2,23.270
+"tap, paced",adb,3,20.063
+"tap, paced",adb,4,24.347
+"tap, paced",adb,5,25.320
+"tap, paced",adb,6,23.380
+"tap, paced",adb,7,33.139
+"tap, paced",adb,8,25.458
+"tap, paced",adb,9,29.313
+"tap, paced",adb,10,22.758
+"tap, paced",adb,11,30.791
+"tap, paced",adb,12,34.304
+"tap, paced",adb,13,32.223
+"tap, paced",adb,14,24.458
+"tap, paced",adb,15,24.463
+"tap, paced",adb,16,27.363
+"tap, paced",adb,17,36.273
+"tap, paced",adb,18,55.642
+"tap, paced",adb,19,21.407
+"tap, paced",adb,20,24.911
+"tap, paced",adb,21,23.328
+"tap, paced",adb,22,29.574
+"tap, paced",adb,23,27.677
+"tap, paced",adb,24,27.349
+"tap, paced",adb,25,22.143
+"tap, paced",adb,26,27.071
+"tap, paced",adb,27,125.377
+"tap, paced",adb,28,23.789
+"tap, paced",adb,29,22.167
+"tap, paced",adb,30,20.184
+"tap, paced",adb,31,34.837
+"tap, paced",adb,32,21.303
+"tap, paced",adb,33,25.976
+"tap, paced",adb,34,27.875
+"tap, paced",adb,35,37.032
+"tap, paced",adb,36,26.772
+"tap, paced",adb,37,22.994
+"tap, paced",adb,38,29.891
+"tap, paced",adb,39,31.613
+"tap, paced",adb,40,27.059
+"tap, paced",adb,41,26.676
+"tap, paced",adb,42,30.001
+"tap, paced",adb,43,27.376
+"tap, paced",adb,44,34.587
+"tap, paced",adb,45,35.165
+"tap, paced",adb,46,21.741
+"tap, paced",adb,47,23.640
+"tap, paced",adb,48,34.949
+"tap, paced",adb,49,23.745
+screenshot,phonedriver,0,4.204
+screenshot,phonedriver,1,3.838
+screenshot,phonedriver,2,2.891
+screenshot,phonedriver,3,4.472
+screenshot,phonedriver,4,4.048
+screenshot,phonedriver,5,6.073
+screenshot,phonedriver,6,4.930
+screenshot,phonedriver,7,4.553
+screenshot,phonedriver,8,4.351
+screenshot,phonedriver,9,4.892
+screenshot,phonedriver,10,3.831
+screenshot,phonedriver,11,5.889
+screenshot,phonedriver,12,5.305
+screenshot,phonedriver,13,5.593
+screenshot,phonedriver,14,4.490
+screenshot,phonedriver,15,4.164
+screenshot,phonedriver,16,4.733
+screenshot,phonedriver,17,9.689
+screenshot,phonedriver,18,5.615
+screenshot,phonedriver,19,5.570
+screenshot,phonedriver,20,4.923
+screenshot,phonedriver,21,5.413
+screenshot,phonedriver,22,5.026
+screenshot,phonedriver,23,4.007
+screenshot,phonedriver,24,4.179
+screenshot,phonedriver,25,4.059
+screenshot,phonedriver,26,5.658
+screenshot,phonedriver,27,4.226
+screenshot,phonedriver,28,5.871
+screenshot,phonedriver,29,3.551
+screenshot,phonedriver,30,4.513
+screenshot,phonedriver,31,4.929
+screenshot,phonedriver,32,5.594
+screenshot,phonedriver,33,3.381
+screenshot,phonedriver,34,4.072
+screenshot,phonedriver,35,4.283
+screenshot,phonedriver,36,3.552
+screenshot,phonedriver,37,3.271
+screenshot,phonedriver,38,4.459
+screenshot,phonedriver,39,5.604
+screenshot,phonedriver,40,6.282
+screenshot,phonedriver,41,6.465
+screenshot,phonedriver,42,4.733
+screenshot,phonedriver,43,5.755
+screenshot,phonedriver,44,3.412
+screenshot,phonedriver,45,6.469
+screenshot,phonedriver,46,4.095
+screenshot,phonedriver,47,3.061
+screenshot,phonedriver,48,3.283
+screenshot,phonedriver,49,4.416
+screenshot,phone-harness,0,147.682
+screenshot,phone-harness,1,146.457
+screenshot,phone-harness,2,135.865
+screenshot,phone-harness,3,140.694
+screenshot,phone-harness,4,146.143
+screenshot,phone-harness,5,122.991
+screenshot,phone-harness,6,134.502
+screenshot,phone-harness,7,135.631
+screenshot,phone-harness,8,136.706
+screenshot,phone-harness,9,141.066
+screenshot,phone-harness,10,134.034
+screenshot,phone-harness,11,130.597
+screenshot,phone-harness,12,151.731
+screenshot,phone-harness,13,155.786
+screenshot,phone-harness,14,134.294
+screenshot,phone-harness,15,142.969
+screenshot,phone-harness,16,140.455
+screenshot,phone-harness,17,125.520
+screenshot,phone-harness,18,140.981
+screenshot,phone-harness,19,135.549
+screenshot,phone-harness,20,139.423
+screenshot,phone-harness,21,135.119
+screenshot,phone-harness,22,137.138
+screenshot,phone-harness,23,124.859
+screenshot,phone-harness,24,128.715
+screenshot,phone-harness,25,129.077
+screenshot,phone-harness,26,139.982
+screenshot,phone-harness,27,134.946
+screenshot,phone-harness,28,143.103
+screenshot,phone-harness,29,128.825
+screenshot,phone-harness,30,142.368
+screenshot,phone-harness,31,130.844
+screenshot,phone-harness,32,143.317
+screenshot,phone-harness,33,136.799
+screenshot,phone-harness,34,143.257
+screenshot,phone-harness,35,138.369
+screenshot,phone-harness,36,132.358
+screenshot,phone-harness,37,143.190
+screenshot,phone-harness,38,145.254
+screenshot,phone-harness,39,156.813
+screenshot,phone-harness,40,152.058
+screenshot,phone-harness,41,141.157
+screenshot,phone-harness,42,132.698
+screenshot,phone-harness,43,133.090
+screenshot,phone-harness,44,145.339
+screenshot,phone-harness,45,145.941
+screenshot,phone-harness,46,145.271
+screenshot,phone-harness,47,138.044
+screenshot,phone-harness,48,137.224
+screenshot,phone-harness,49,148.439
+screenshot,adb,0,113.499
+screenshot,adb,1,113.397
+screenshot,adb,2,107.203
+screenshot,adb,3,103.031
+screenshot,adb,4,106.806
+screenshot,adb,5,98.133
+screenshot,adb,6,123.816
+screenshot,adb,7,113.245
+screenshot,adb,8,119.349
+screenshot,adb,9,112.540
+screenshot,adb,10,108.991
+screenshot,adb,11,110.280
+screenshot,adb,12,113.990
+screenshot,adb,13,104.745
+screenshot,adb,14,104.525
+screenshot,adb,15,111.807
+screenshot,adb,16,104.758
+screenshot,adb,17,120.834
+screenshot,adb,18,106.625
+screenshot,adb,19,113.491
+screenshot,adb,20,106.946
+screenshot,adb,21,113.924
+screenshot,adb,22,103.800
+screenshot,adb,23,98.086
+screenshot,adb,24,111.112
+screenshot,adb,25,114.492
+screenshot,adb,26,109.494
+screenshot,adb,27,112.664
+screenshot,adb,28,116.730
+screenshot,adb,29,108.829
+screenshot,adb,30,128.992
+screenshot,adb,31,114.550
+screenshot,adb,32,116.501
+screenshot,adb,33,122.332
+screenshot,adb,34,116.425
+screenshot,adb,35,111.311
+screenshot,adb,36,118.414
+screenshot,adb,37,108.612
+screenshot,adb,38,106.302
+screenshot,adb,39,114.541
+screenshot,adb,40,115.540
+screenshot,adb,41,105.412
+screenshot,adb,42,106.593
+screenshot,adb,43,106.589
+screenshot,adb,44,112.935
+screenshot,adb,45,116.365
+screenshot,adb,46,118.232
+screenshot,adb,47,107.764
+screenshot,adb,48,118.204
+screenshot,adb,49,112.727
+"tap, device side",phonedriver,0,6.149
+"tap, device side",phonedriver,1,3.459
+"tap, device side",phonedriver,2,31.510
+"tap, device side",phonedriver,3,3.452
+"tap, device side",phonedriver,4,5.292
+"tap, device side",phonedriver,5,30.546
+"tap, device side",phonedriver,6,2.853
+"tap, device side",phonedriver,7,3.351
+"tap, device side",phonedriver,8,35.099
+"tap, device side",phonedriver,9,8.350
+"tap, device side",phonedriver,10,4.550
+"tap, device side",phonedriver,11,31.568
+"tap, device side",phonedriver,12,2.445
+"tap, device side",phonedriver,13,3.719
+"tap, device side",phonedriver,14,30.509
+"tap, device side",phonedriver,15,2.953
+"tap, device side",phonedriver,16,3.600
+"tap, device side",phonedriver,17,27.719
+"tap, device side",phonedriver,18,2.812
+"tap, device side",phonedriver,19,2.313
+"tap, device side",phonedriver,20,31.904
+"tap, device side",phonedriver,21,2.734
+"tap, device side",phonedriver,22,3.369
+"tap, device side",phonedriver,23,19.934
+"tap, device side",phonedriver,24,4.589
+"tap, device side",phonedriver,25,2.919
+"tap, device side",phonedriver,26,31.287
+"tap, device side",phonedriver,27,3.590
+"tap, device side",phonedriver,28,3.305
+"tap, device side",phonedriver,29,25.937
+"tap, device side",phonedriver,30,7.476
+"tap, device side",phonedriver,31,4.424
+"tap, device side",phonedriver,32,25.083
+"tap, device side",phonedriver,33,4.559
+"tap, device side",phonedriver,34,2.000
+"tap, device side",phonedriver,35,28.414
+"tap, device side",phonedriver,36,2.673
+"tap, device side",phonedriver,37,3.646
+"tap, device side",phonedriver,38,26.660
+"tap, device side",phonedriver,39,4.245
+"tap, device side",phonedriver,40,3.809
+"tap, device side",phonedriver,41,26.231
+"tap, device side",phonedriver,42,4.393
+"tap, device side",phonedriver,43,4.752
+"tap, device side",phonedriver,44,27.442
+"tap, device side",phonedriver,45,4.356
+"tap, device side",phonedriver,46,2.744
+"tap, device side",phonedriver,47,24.604
+"tap, device side",phonedriver,48,2.395
+"tap, device side",phonedriver,49,1.705
+"tap, device side",phone-harness,0,118.369
+"tap, device side",phone-harness,1,31.533
+"tap, device side",phone-harness,2,30.794
+"tap, device side",phone-harness,3,27.942
+"tap, device side",phone-harness,4,30.211
+"tap, device side",phone-harness,5,106.303
+"tap, device side",phone-harness,6,25.974
+"tap, device side",phone-harness,7,26.067
+"tap, device side",phone-harness,8,27.199
+"tap, device side",phone-harness,9,73.906
+"tap, device side",phone-harness,10,20.715
+"tap, device side",phone-harness,11,26.087
+"tap, device side",phone-harness,12,27.380
+"tap, device side",phone-harness,13,29.810
+"tap, device side",phone-harness,14,89.157
+"tap, device side",phone-harness,15,29.331
+"tap, device side",phone-harness,16,26.997
+"tap, device side",phone-harness,17,27.533
+"tap, device side",phone-harness,18,111.780
+"tap, device side",phone-harness,19,27.071
+"tap, device side",phone-harness,20,35.042
+"tap, device side",phone-harness,21,26.708
+"tap, device side",phone-harness,22,26.364
+"tap, device side",phone-harness,23,104.607
+"tap, device side",phone-harness,24,31.311
+"tap, device side",phone-harness,25,22.427
+"tap, device side",phone-harness,26,23.021
+"tap, device side",phone-harness,27,83.888
+"tap, device side",phone-harness,28,23.888
+"tap, device side",phone-harness,29,22.573
+"tap, device side",phone-harness,30,29.984
+"tap, device side",phone-harness,31,25.585
+"tap, device side",phone-harness,32,85.075
+"tap, device side",phone-harness,33,22.146
+"tap, device side",phone-harness,34,28.702
+"tap, device side",phone-harness,35,30.257
+"tap, device side",phone-harness,36,107.120
+"tap, device side",phone-harness,37,30.608
+"tap, device side",phone-harness,38,24.199
+"tap, device side",phone-harness,39,45.473
+"tap, device side",phone-harness,40,92.803
+"tap, device side",phone-harness,41,24.062
+"tap, device side",phone-harness,42,28.405
+"tap, device side",phone-harness,43,28.416
+"tap, device side",phone-harness,44,90.269
+"tap, device side",phone-harness,45,23.544
+"tap, device side",phone-harness,46,23.549
+"tap, device side",phone-harness,47,30.913
+"tap, device side",phone-harness,48,88.575
+"tap, device side",phone-harness,49,29.808
+"tap, device side",adb,0,24.979
+"tap, device side",adb,1,21.317
+"tap, device side",adb,2,24.128
+"tap, device side",adb,3,31.153
+"tap, device side",adb,4,28.404
+"tap, device side",adb,5,24.383
+"tap, device side",adb,6,24.406
+"tap, device side",adb,7,22.117
+"tap, device side",adb,8,30.352
+"tap, device side",adb,9,20.566
+"tap, device side",adb,10,28.085
+"tap, device side",adb,11,25.239
+"tap, device side",adb,12,21.591
+"tap, device side",adb,13,24.800
+"tap, device side",adb,14,27.005
+"tap, device side",adb,15,31.936
+"tap, device side",adb,16,23.330
+"tap, device side",adb,17,24.541
+"tap, device side",adb,18,27.159
+"tap, device side",adb,19,32.130
+"tap, device side",adb,20,28.804
+"tap, device side",adb,21,22.915
+"tap, device side",adb,22,18.500
+"tap, device side",adb,23,18.281
+"tap, device side",adb,24,28.989
+"tap, device side",adb,25,24.748
+"tap, device side",adb,26,22.718
+"tap, device side",adb,27,103.481
+"tap, device side",adb,28,26.453
+"tap, device side",adb,29,22.098
+"tap, device side",adb,30,24.194
+"tap, device side",adb,31,23.705
+"tap, device side",adb,32,21.657
+"tap, device side",adb,33,31.605
+"tap, device side",adb,34,24.130
+"tap, device side",adb,35,20.429
+"tap, device side",adb,36,22.741
+"tap, device side",adb,37,33.794
+"tap, device side",adb,38,25.223
+"tap, device side",adb,39,22.475
+"tap, device side",adb,40,28.306
+"tap, device side",adb,41,25.289
+"tap, device side",adb,42,29.211
+"tap, device side",adb,43,25.305
+"tap, device side",adb,44,34.830
+"tap, device side",adb,45,27.020
+"tap, device side",adb,46,25.327
+"tap, device side",adb,47,25.537
+"tap, device side",adb,48,39.176
+"tap, device side",adb,49,25.022
+"tap, then what changed",phonedriver,0,736.365
+"tap, then what changed",phonedriver,1,606.716
+"tap, then what changed",phonedriver,2,798.000
+"tap, then what changed",phonedriver,3,528.322
+"tap, then what changed",phonedriver,4,649.082
+"tap, then what changed",phonedriver,5,616.812
+"tap, then what changed",phonedriver,6,807.011
+"tap, then what changed",phonedriver,7,594.008
+"tap, then what changed",phonedriver,8,819.186
+"tap, then what changed",phonedriver,9,580.427
+"tap, then what changed",phonedriver,10,609.165
+"tap, then what changed",phonedriver,11,660.669
+"tap, then what changed",phonedriver,12,596.838
+"tap, then what changed",phonedriver,13,670.159
+"tap, then what changed",phonedriver,14,599.191
+"tap, then what changed",phonedriver,15,665.454
+"tap, then what changed",phonedriver,16,595.743
+"tap, then what changed",phonedriver,17,669.541
+"tap, then what changed",phonedriver,18,596.424
+"tap, then what changed",phonedriver,19,667.603
+"tap, then what changed",phonedriver,20,760.851
+"tap, then what changed",phonedriver,21,600.875
+"tap, then what changed",phonedriver,22,562.005
+"tap, then what changed",phonedriver,23,511.123
+"tap, then what changed",phonedriver,24,555.681
+"tap, then what changed",phonedriver,25,678.857
+"tap, then what changed",phonedriver,26,600.977
+"tap, then what changed",phonedriver,27,691.664
+"tap, then what changed",phonedriver,28,498.273
+"tap, then what changed",phonedriver,29,592.110
+"tap, then what changed",phonedriver,30,582.769
+"tap, then what changed",phonedriver,31,482.122
+"tap, then what changed",phonedriver,32,587.507
+"tap, then what changed",phonedriver,33,547.159
+"tap, then what changed",phonedriver,34,582.404
+"tap, then what changed",phonedriver,35,481.554
+"tap, then what changed",phonedriver,36,584.577
+"tap, then what changed",phonedriver,37,479.951
+"tap, then what changed",phonedriver,38,584.146
+"tap, then what changed",phonedriver,39,555.069
+"tap, then what changed",phonedriver,40,480.740
+"tap, then what changed",phonedriver,41,583.323
+"tap, then what changed",phonedriver,42,481.353
+"tap, then what changed",phonedriver,43,586.588
+"tap, then what changed",phonedriver,44,480.829
+"tap, then what changed",phonedriver,45,585.982
+"tap, then what changed",phonedriver,46,482.180
+"tap, then what changed",phonedriver,47,582.173
+"tap, then what changed",phonedriver,48,483.359
+"tap, then what changed",phonedriver,49,580.238
+"tap, then what changed",adb,0,2171.359
+"tap, then what changed",adb,1,2171.368
+"tap, then what changed",adb,2,2154.867
+"tap, then what changed",adb,3,2162.890
+"tap, then what changed",adb,4,2174.474
+"tap, then what changed",adb,5,2178.443
+"tap, then what changed",adb,6,2118.002
+"tap, then what changed",adb,7,2142.373
+"tap, then what changed",adb,8,2172.945
+"tap, then what changed",adb,9,2157.556
+"tap, then what changed",adb,10,2177.274
+"tap, then what changed",adb,11,2113.611
+"tap, then what changed",adb,12,2131.245
+"tap, then what changed",adb,13,2134.849
+"tap, then what changed",adb,14,2148.301
+"tap, then what changed",adb,15,2116.441
+"tap, then what changed",adb,16,2129.926
+"tap, then what changed",adb,17,2108.744
+"tap, then what changed",adb,18,2106.904
+"tap, then what changed",adb,19,2124.155
+"tap, then what changed",adb,20,2115.931
+"tap, then what changed",adb,21,2147.947
+"tap, then what changed",adb,22,2049.081
+"tap, then what changed",adb,23,2076.649
+"tap, then what changed",adb,24,2066.281
+"tap, then what changed",adb,25,2122.458
+"tap, then what changed",adb,26,2072.131
+"tap, then what changed",adb,27,2061.409
+"tap, then what changed",adb,28,2071.516
+"tap, then what changed",adb,29,2119.140
+"tap, then what changed",adb,30,2105.327
+"tap, then what changed",adb,31,2126.897
+"tap, then what changed",adb,32,2111.488
+"tap, then what changed",adb,33,2089.394
+"tap, then what changed",adb,34,2055.552
+"tap, then what changed",adb,35,2058.110
+"tap, then what changed",adb,36,2074.708
+"tap, then what changed",adb,37,2125.021
+"tap, then what changed",adb,38,2077.317
+"tap, then what changed",adb,39,2138.877
+"tap, then what changed",adb,40,2179.011
+"tap, then what changed",adb,41,2073.245
+"tap, then what changed",adb,42,2076.579
+"tap, then what changed",adb,43,2076.755
+"tap, then what changed",adb,44,2073.276
+"tap, then what changed",adb,45,2064.722
+"tap, then what changed",adb,46,2125.154
+"tap, then what changed",adb,47,2067.088
+"tap, then what changed",adb,48,2064.903
+"tap, then what changed",adb,49,2067.189
+"tree, Settings",phonedriver,0,10.636
+"tree, Settings",phonedriver,1,11.335
+"tree, Settings",phonedriver,2,12.245
+"tree, Settings",phonedriver,3,11.078
+"tree, Settings",phonedriver,4,8.595
+"tree, Settings",phonedriver,5,8.797
+"tree, Settings",phonedriver,6,9.490
+"tree, Settings",phonedriver,7,9.488
+"tree, Settings",phonedriver,8,8.115
+"tree, Settings",phonedriver,9,9.484
+"tree, Settings",phonedriver,10,20.721
+"tree, Settings",phonedriver,11,27.859
+"tree, Settings",phonedriver,12,38.950
+"tree, Settings",phonedriver,13,33.208
+"tree, Settings",phonedriver,14,21.730
+"tree, Settings",phonedriver,15,21.176
+"tree, Settings",phonedriver,16,29.064
+"tree, Settings",phonedriver,17,23.911
+"tree, Settings",phonedriver,18,28.207
+"tree, Settings",phonedriver,19,29.848
+"tree, Settings",phonedriver,20,38.916
+"tree, Settings",phonedriver,21,22.906
+"tree, Settings",phonedriver,22,32.118
+"tree, Settings",phonedriver,23,30.000
+"tree, Settings",phonedriver,24,33.117
+"tree, Settings",phonedriver,25,37.921
+"tree, Settings",phonedriver,26,32.044
+"tree, Settings",phonedriver,27,22.206
+"tree, Settings",phonedriver,28,19.215
+"tree, Settings",phonedriver,29,26.959
+"tree, Settings",phonedriver,30,34.455
+"tree, Settings",phonedriver,31,35.192
+"tree, Settings",phonedriver,32,37.943
+"tree, Settings",phonedriver,33,32.851
+"tree, Settings",phonedriver,34,46.433
+"tree, Settings",phonedriver,35,22.082
+"tree, Settings",phonedriver,36,34.010
+"tree, Settings",phonedriver,37,38.712
+"tree, Settings",phonedriver,38,31.371
+"tree, Settings",phonedriver,39,24.433
+"tree, Settings",phonedriver,40,15.650
+"tree, Settings",phonedriver,41,13.563
+"tree, Settings",phonedriver,42,16.650
+"tree, Settings",phonedriver,43,12.265
+"tree, Settings",phonedriver,44,13.097
+"tree, Settings",phonedriver,45,19.397
+"tree, Settings",phonedriver,46,17.739
+"tree, Settings",phonedriver,47,11.124
+"tree, Settings",phonedriver,48,13.090
+"tree, Settings",phonedriver,49,12.983
+"tree, Settings",phone-harness,0,2001.316
+"tree, Settings",phone-harness,1,1972.505
+"tree, Settings",phone-harness,2,2028.689
+"tree, Settings",phone-harness,3,1979.784
+"tree, Settings",phone-harness,4,2011.963
+"tree, Settings",phone-harness,5,1969.842
+"tree, Settings",phone-harness,6,2020.652
+"tree, Settings",phone-harness,7,1996.220
+"tree, Settings",phone-harness,8,2004.704
+"tree, Settings",phone-harness,9,1994.874
+"tree, Settings",phone-harness,10,2067.116
+"tree, Settings",phone-harness,11,2094.618
+"tree, Settings",phone-harness,12,2085.417
+"tree, Settings",phone-harness,13,2084.197
+"tree, Settings",phone-harness,14,2094.700
+"tree, Settings",phone-harness,15,2095.303
+"tree, Settings",phone-harness,16,2043.630
+"tree, Settings",phone-harness,17,2077.977
+"tree, Settings",phone-harness,18,2090.942
+"tree, Settings",phone-harness,19,2098.879
+"tree, Settings",phone-harness,20,2125.772
+"tree, Settings",phone-harness,21,2091.189
+"tree, Settings",phone-harness,22,2093.271
+"tree, Settings",phone-harness,23,2071.889
+"tree, Settings",phone-harness,24,2084.441
+"tree, Settings",phone-harness,25,2046.232
+"tree, Settings",phone-harness,26,2064.581
+"tree, Settings",phone-harness,27,2077.821
+"tree, Settings",phone-harness,28,2099.250
+"tree, Settings",phone-harness,29,2094.825
+"tree, Settings",phone-harness,30,2122.614
+"tree, Settings",phone-harness,31,2117.267
+"tree, Settings",phone-harness,32,2068.327
+"tree, Settings",phone-harness,33,2090.377
+"tree, Settings",phone-harness,34,2066.985
+"tree, Settings",phone-harness,35,2062.036
+"tree, Settings",phone-harness,36,2080.940
+"tree, Settings",phone-harness,37,2058.134
+"tree, Settings",phone-harness,38,2135.382
+"tree, Settings",phone-harness,39,2071.351
+"tree, Settings",phone-harness,40,1973.300
+"tree, Settings",phone-harness,41,2002.477
+"tree, Settings",phone-harness,42,1990.960
+"tree, Settings",phone-harness,43,2036.091
+"tree, Settings",phone-harness,44,1996.689
+"tree, Settings",phone-harness,45,2036.939
+"tree, Settings",phone-harness,46,1987.348
+"tree, Settings",phone-harness,47,2037.354
+"tree, Settings",phone-harness,48,1988.879
+"tree, Settings",phone-harness,49,2036.476
+"tree, Settings",adb,0,1972.907
+"tree, Settings",adb,1,2002.600
+"tree, Settings",adb,2,1963.053
+"tree, Settings",adb,3,1980.504
+"tree, Settings",adb,4,1977.226
+"tree, Settings",adb,5,1993.079
+"tree, Settings",adb,6,2004.215
+"tree, Settings",adb,7,1996.363
+"tree, Settings",adb,8,1974.300
+"tree, Settings",adb,9,1967.180
+"tree, Settings",adb,10,2012.176
+"tree, Settings",adb,11,2006.827
+"tree, Settings",adb,12,2002.463
+"tree, Settings",adb,13,1993.124
+"tree, Settings",adb,14,2008.452
+"tree, Settings",adb,15,2010.361
+"tree, Settings",adb,16,1984.512
+"tree, Settings",adb,17,1994.919
+"tree, Settings",adb,18,1986.743
+"tree, Settings",adb,19,1989.170
+"tree, Settings",adb,20,2003.250
+"tree, Settings",adb,21,1992.195
+"tree, Settings",adb,22,1982.577
+"tree, Settings",adb,23,1976.667
+"tree, Settings",adb,24,1992.183
+"tree, Settings",adb,25,1993.153
+"tree, Settings",adb,26,1985.734
+"tree, Settings",adb,27,1994.567
+"tree, Settings",adb,28,2004.478
+"tree, Settings",adb,29,1993.677
+"tree, Settings",adb,30,1982.921
+"tree, Settings",adb,31,1986.506
+"tree, Settings",adb,32,1991.741
+"tree, Settings",adb,33,1971.020
+"tree, Settings",adb,34,1973.778
+"tree, Settings",adb,35,1951.031
+"tree, Settings",adb,36,1962.564
+"tree, Settings",adb,37,1953.327
+"tree, Settings",adb,38,1967.299
+"tree, Settings",adb,39,1958.454
+"tree, Settings",adb,40,1980.256
+"tree, Settings",adb,41,1964.785
+"tree, Settings",adb,42,1982.713
+"tree, Settings",adb,43,1977.323
+"tree, Settings",adb,44,1980.654
+"tree, Settings",adb,45,1975.245
+"tree, Settings",adb,46,1969.166
+"tree, Settings",adb,47,1969.738
+"tree, Settings",adb,48,1977.892
+"tree, Settings",adb,49,1961.702
+"tree, Settings","phonedriver, unchanged screen",0,1.562
+"tree, Settings","phonedriver, unchanged screen",1,1.546
+"tree, Settings","phonedriver, unchanged screen",2,0.953
+"tree, Settings","phonedriver, unchanged screen",3,1.200
+"tree, Settings","phonedriver, unchanged screen",4,1.083
+"tree, Settings","phonedriver, unchanged screen",5,0.735
+"tree, Settings","phonedriver, unchanged screen",6,1.596
+"tree, Settings","phonedriver, unchanged screen",7,1.072
+"tree, Settings","phonedriver, unchanged screen",8,1.435
+"tree, Settings","phonedriver, unchanged screen",9,2.103
+"tree, Settings","phonedriver, unchanged screen",10,19.565
+"tree, Settings","phonedriver, unchanged screen",11,20.645
+"tree, Settings","phonedriver, unchanged screen",12,18.391
+"tree, Settings","phonedriver, unchanged screen",13,12.075
+"tree, Settings","phonedriver, unchanged screen",14,11.904
+"tree, Settings","phonedriver, unchanged screen",15,23.652
+"tree, Settings","phonedriver, unchanged screen",16,17.407
+"tree, Settings","phonedriver, unchanged screen",17,13.848
+"tree, Settings","phonedriver, unchanged screen",18,22.424
+"tree, Settings","phonedriver, unchanged screen",19,19.273
+"tree, Settings","phonedriver, unchanged screen",20,25.053
+"tree, Settings","phonedriver, unchanged screen",21,31.592
+"tree, Settings","phonedriver, unchanged screen",22,30.969
+"tree, Settings","phonedriver, unchanged screen",23,31.059
+"tree, Settings","phonedriver, unchanged screen",24,31.843
+"tree, Settings","phonedriver, unchanged screen",25,29.636
+"tree, Settings","phonedriver, unchanged screen",26,28.162
+"tree, Settings","phonedriver, unchanged screen",27,39.283
+"tree, Settings","phonedriver, unchanged screen",28,42.428
+"tree, Settings","phonedriver, unchanged screen",29,26.579
+"tree, Settings","phonedriver, unchanged screen",30,26.346
+"tree, Settings","phonedriver, unchanged screen",31,29.925
+"tree, Settings","phonedriver, unchanged screen",32,28.122
+"tree, Settings","phonedriver, unchanged screen",33,22.289
+"tree, Settings","phonedriver, unchanged screen",34,31.902
+"tree, Settings","phonedriver, unchanged screen",35,22.771
+"tree, Settings","phonedriver, unchanged screen",36,22.543
+"tree, Settings","phonedriver, unchanged screen",37,21.455
+"tree, Settings","phonedriver, unchanged screen",38,36.786
+"tree, Settings","phonedriver, unchanged screen",39,32.008
+"tree, Settings","phonedriver, unchanged screen",40,13.604
+"tree, Settings","phonedriver, unchanged screen",41,13.827
+"tree, Settings","phonedriver, unchanged screen",42,14.567
+"tree, Settings","phonedriver, unchanged screen",43,11.898
+"tree, Settings","phonedriver, unchanged screen",44,13.339
+"tree, Settings","phonedriver, unchanged screen",45,8.024
+"tree, Settings","phonedriver, unchanged screen",46,12.406
+"tree, Settings","phonedriver, unchanged screen",47,7.945
+"tree, Settings","phonedriver, unchanged screen",48,9.247
+"tree, Settings","phonedriver, unchanged screen",49,10.757
+"tree, Settings","phonedriver, settled",0,0.852
+"tree, Settings","phonedriver, settled",1,1.115
+"tree, Settings","phonedriver, settled",2,1.277
+"tree, Settings","phonedriver, settled",3,1.981
+"tree, Settings","phonedriver, settled",4,1.023
+"tree, Settings","phonedriver, settled",5,0.873
+"tree, Settings","phonedriver, settled",6,2.052
+"tree, Settings","phonedriver, settled",7,0.954
+"tree, Settings","phonedriver, settled",8,0.851
+"tree, Settings","phonedriver, settled",9,1.647
+"tree, Settings","phonedriver, settled",10,16.475
+"tree, Settings","phonedriver, settled",11,14.663
+"tree, Settings","phonedriver, settled",12,19.657
+"tree, Settings","phonedriver, settled",13,15.974
+"tree, Settings","phonedriver, settled",14,17.917
+"tree, Settings","phonedriver, settled",15,12.770
+"tree, Settings","phonedriver, settled",16,14.786
+"tree, Settings","phonedriver, settled",17,18.367
+"tree, Settings","phonedriver, settled",18,16.326
+"tree, Settings","phonedriver, settled",19,24.337
+"tree, Settings","phonedriver, settled",20,26.907
+"tree, Settings","phonedriver, settled",21,31.340
+"tree, Settings","phonedriver, settled",22,31.656
+"tree, Settings","phonedriver, settled",23,36.915
+"tree, Settings","phonedriver, settled",24,43.766
+"tree, Settings","phonedriver, settled",25,32.942
+"tree, Settings","phonedriver, settled",26,37.853
+"tree, Settings","phonedriver, settled",27,33.573
+"tree, Settings","phonedriver, settled",28,29.301
+"tree, Settings","phonedriver, settled",29,2.045
+"tree, Settings","phonedriver, settled",30,29.784
+"tree, Settings","phonedriver, settled",31,29.643
+"tree, Settings","phonedriver, settled",32,38.069
+"tree, Settings","phonedriver, settled",33,30.072
+"tree, Settings","phonedriver, settled",34,32.727
+"tree, Settings","phonedriver, settled",35,42.435
+"tree, Settings","phonedriver, settled",36,26.745
+"tree, Settings","phonedriver, settled",37,2.493
+"tree, Settings","phonedriver, settled",38,2.591
+"tree, Settings","phonedriver, settled",39,2.173
+"tree, Settings","phonedriver, settled",40,20.317
+"tree, Settings","phonedriver, settled",41,23.059
+"tree, Settings","phonedriver, settled",42,15.240
+"tree, Settings","phonedriver, settled",43,10.590
+"tree, Settings","phonedriver, settled",44,13.806
+"tree, Settings","phonedriver, settled",45,14.235
+"tree, Settings","phonedriver, settled",46,15.493
+"tree, Settings","phonedriver, settled",47,15.729
+"tree, Settings","phonedriver, settled",48,18.752
+"tree, Settings","phonedriver, settled",49,17.470
+"tree, list",phonedriver,0,10.933
+"tree, list",phonedriver,1,9.959
+"tree, list",phonedriver,2,11.315
+"tree, list",phonedriver,3,12.664
+"tree, list",phonedriver,4,11.693
+"tree, list",phonedriver,5,8.196
+"tree, list",phonedriver,6,8.291
+"tree, list",phonedriver,7,8.918
+"tree, list",phonedriver,8,10.821
+"tree, list",phonedriver,9,12.507
+"tree, list",phonedriver,10,13.507
+"tree, list",phonedriver,11,17.231
+"tree, list",phonedriver,12,14.776
+"tree, list",phonedriver,13,11.964
+"tree, list",phonedriver,14,13.622
+"tree, list",phonedriver,15,14.058
+"tree, list",phonedriver,16,19.179
+"tree, list",phonedriver,17,18.170
+"tree, list",phonedriver,18,13.929
+"tree, list",phonedriver,19,14.443
+"tree, list",phonedriver,20,14.189
+"tree, list",phonedriver,21,18.572
+"tree, list",phonedriver,22,22.737
+"tree, list",phonedriver,23,21.667
+"tree, list",phonedriver,24,13.500
+"tree, list",phonedriver,25,22.830
+"tree, list",phonedriver,26,25.507
+"tree, list",phonedriver,27,16.257
+"tree, list",phonedriver,28,20.421
+"tree, list",phonedriver,29,24.727
+"tree, list",phonedriver,30,19.459
+"tree, list",phonedriver,31,23.813
+"tree, list",phonedriver,32,14.166
+"tree, list",phonedriver,33,22.501
+"tree, list",phonedriver,34,25.025
+"tree, list",phonedriver,35,20.439
+"tree, list",phonedriver,36,18.700
+"tree, list",phonedriver,37,20.873
+"tree, list",phonedriver,38,27.842
+"tree, list",phonedriver,39,23.060
+"tree, list",phonedriver,40,17.190
+"tree, list",phonedriver,41,19.826
+"tree, list",phonedriver,42,22.763
+"tree, list",phonedriver,43,26.839
+"tree, list",phonedriver,44,21.547
+"tree, list",phonedriver,45,21.781
+"tree, list",phonedriver,46,20.901
+"tree, list",phonedriver,47,18.979
+"tree, list",phonedriver,48,14.286
+"tree, list",phonedriver,49,21.526
+"tree, list",phone-harness,0,1993.278
+"tree, list",phone-harness,1,1962.600
+"tree, list",phone-harness,2,1999.101
+"tree, list",phone-harness,3,1969.277
+"tree, list",phone-harness,4,2004.787
+"tree, list",phone-harness,5,1963.993
+"tree, list",phone-harness,6,1992.152
+"tree, list",phone-harness,7,1960.626
+"tree, list",phone-harness,8,1988.455
+"tree, list",phone-harness,9,1973.575
+"tree, list",phone-harness,10,1961.180
+"tree, list",phone-harness,11,1993.402
+"tree, list",phone-harness,12,1961.819
+"tree, list",phone-harness,13,1997.257
+"tree, list",phone-harness,14,1978.253
+"tree, list",phone-harness,15,2014.843
+"tree, list",phone-harness,16,1977.143
+"tree, list",phone-harness,17,2018.376
+"tree, list",phone-harness,18,1991.049
+"tree, list",phone-harness,19,1996.220
+"tree, list",phone-harness,20,2086.294
+"tree, list",phone-harness,21,2085.955
+"tree, list",phone-harness,22,2065.881
+"tree, list",phone-harness,23,2154.511
+"tree, list",phone-harness,24,2298.825
+"tree, list",phone-harness,25,2191.042
+"tree, list",phone-harness,26,2122.411
+"tree, list",phone-harness,27,2093.277
+"tree, list",phone-harness,28,2120.074
+"tree, list",phone-harness,29,2164.166
+"tree, list",phone-harness,30,2160.088
+"tree, list",phone-harness,31,2094.033
+"tree, list",phone-harness,32,2111.300
+"tree, list",phone-harness,33,2099.239
+"tree, list",phone-harness,34,2114.618
+"tree, list",phone-harness,35,2119.694
+"tree, list",phone-harness,36,2126.710
+"tree, list",phone-harness,37,2141.226
+"tree, list",phone-harness,38,2153.304
+"tree, list",phone-harness,39,2139.652
+"tree, list",phone-harness,40,2034.494
+"tree, list",phone-harness,41,2057.893
+"tree, list",phone-harness,42,1997.829
+"tree, list",phone-harness,43,2052.814
+"tree, list",phone-harness,44,2045.153
+"tree, list",phone-harness,45,2033.880
+"tree, list",phone-harness,46,1990.358
+"tree, list",phone-harness,47,2052.552
+"tree, list",phone-harness,48,1981.736
+"tree, list",phone-harness,49,2041.032
+"tree, list",adb,0,1954.432
+"tree, list",adb,1,1963.617
+"tree, list",adb,2,1953.937
+"tree, list",adb,3,1952.841
+"tree, list",adb,4,1953.433
+"tree, list",adb,5,1950.336
+"tree, list",adb,6,1966.708
+"tree, list",adb,7,1974.320
+"tree, list",adb,8,1954.510
+"tree, list",adb,9,1953.785
+"tree, list",adb,10,1963.483
+"tree, list",adb,11,1977.508
+"tree, list",adb,12,1950.576
+"tree, list",adb,13,1962.059
+"tree, list",adb,14,1954.539
+"tree, list",adb,15,1966.112
+"tree, list",adb,16,1959.472
+"tree, list",adb,17,1967.366
+"tree, list",adb,18,1963.232
+"tree, list",adb,19,1964.120
+"tree, list",adb,20,1966.428
+"tree, list",adb,21,1971.329
+"tree, list",adb,22,1965.862
+"tree, list",adb,23,1964.026
+"tree, list",adb,24,1965.182
+"tree, list",adb,25,1978.195
+"tree, list",adb,26,1984.490
+"tree, list",adb,27,1996.407
+"tree, list",adb,28,1970.794
+"tree, list",adb,29,1967.709
+"tree, list",adb,30,1997.785
+"tree, list",adb,31,2019.292
+"tree, list",adb,32,2027.762
+"tree, list",adb,33,2024.845
+"tree, list",adb,34,2035.353
+"tree, list",adb,35,2023.550
+"tree, list",adb,36,2032.282
+"tree, list",adb,37,1991.798
+"tree, list",adb,38,1998.603
+"tree, list",adb,39,1999.931
+"tree, list",adb,40,1980.771
+"tree, list",adb,41,1963.231
+"tree, list",adb,42,1958.927
+"tree, list",adb,43,1975.835
+"tree, list",adb,44,1956.938
+"tree, list",adb,45,1976.327
+"tree, list",adb,46,1960.356
+"tree, list",adb,47,1965.820
+"tree, list",adb,48,1958.714
+"tree, list",adb,49,1949.205
+"tree, list","phonedriver, unchanged screen",0,14.700
+"tree, list","phonedriver, unchanged screen",1,10.543
+"tree, list","phonedriver, unchanged screen",2,14.237
+"tree, list","phonedriver, unchanged screen",3,10.403
+"tree, list","phonedriver, unchanged screen",4,9.078
+"tree, list","phonedriver, unchanged screen",5,10.017
+"tree, list","phonedriver, unchanged screen",6,11.273
+"tree, list","phonedriver, unchanged screen",7,10.073
+"tree, list","phonedriver, unchanged screen",8,3.433
+"tree, list","phonedriver, unchanged screen",9,2.735
+"tree, list","phonedriver, unchanged screen",10,11.281
+"tree, list","phonedriver, unchanged screen",11,12.044
+"tree, list","phonedriver, unchanged screen",12,11.550
+"tree, list","phonedriver, unchanged screen",13,14.494
+"tree, list","phonedriver, unchanged screen",14,11.076
+"tree, list","phonedriver, unchanged screen",15,13.322
+"tree, list","phonedriver, unchanged screen",16,11.841
+"tree, list","phonedriver, unchanged screen",17,11.729
+"tree, list","phonedriver, unchanged screen",18,10.607
+"tree, list","phonedriver, unchanged screen",19,16.277
+"tree, list","phonedriver, unchanged screen",20,13.432
+"tree, list","phonedriver, unchanged screen",21,13.123
+"tree, list","phonedriver, unchanged screen",22,14.881
+"tree, list","phonedriver, unchanged screen",23,17.389
+"tree, list","phonedriver, unchanged screen",24,11.709
+"tree, list","phonedriver, unchanged screen",25,12.167
+"tree, list","phonedriver, unchanged screen",26,11.794
+"tree, list","phonedriver, unchanged screen",27,10.815
+"tree, list","phonedriver, unchanged screen",28,10.566
+"tree, list","phonedriver, unchanged screen",29,10.895
+"tree, list","phonedriver, unchanged screen",30,28.521
+"tree, list","phonedriver, unchanged screen",31,28.924
+"tree, list","phonedriver, unchanged screen",32,24.318
+"tree, list","phonedriver, unchanged screen",33,20.385
+"tree, list","phonedriver, unchanged screen",34,27.162
+"tree, list","phonedriver, unchanged screen",35,37.639
+"tree, list","phonedriver, unchanged screen",36,14.731
+"tree, list","phonedriver, unchanged screen",37,14.467
+"tree, list","phonedriver, unchanged screen",38,16.891
+"tree, list","phonedriver, unchanged screen",39,38.067
+"tree, list","phonedriver, unchanged screen",40,6.457
+"tree, list","phonedriver, unchanged screen",41,7.783
+"tree, list","phonedriver, unchanged screen",42,6.665
+"tree, list","phonedriver, unchanged screen",43,5.920
+"tree, list","phonedriver, unchanged screen",44,5.836
+"tree, list","phonedriver, unchanged screen",45,6.039
+"tree, list","phonedriver, unchanged screen",46,5.385
+"tree, list","phonedriver, unchanged screen",47,5.675
+"tree, list","phonedriver, unchanged screen",48,5.817
+"tree, list","phonedriver, unchanged screen",49,5.698
+"tree, list","phonedriver, settled",0,7.803
+"tree, list","phonedriver, settled",1,12.091
+"tree, list","phonedriver, settled",2,10.009
+"tree, list","phonedriver, settled",3,10.467
+"tree, list","phonedriver, settled",4,11.710
+"tree, list","phonedriver, settled",5,7.900
+"tree, list","phonedriver, settled",6,7.833
+"tree, list","phonedriver, settled",7,14.152
+"tree, list","phonedriver, settled",8,14.927
+"tree, list","phonedriver, settled",9,14.220
+"tree, list","phonedriver, settled",10,16.487
+"tree, list","phonedriver, settled",11,14.949
+"tree, list","phonedriver, settled",12,12.463
+"tree, list","phonedriver, settled",13,16.811
+"tree, list","phonedriver, settled",14,12.629
+"tree, list","phonedriver, settled",15,8.972
+"tree, list","phonedriver, settled",16,9.244
+"tree, list","phonedriver, settled",17,11.676
+"tree, list","phonedriver, settled",18,15.486
+"tree, list","phonedriver, settled",19,17.049
+"tree, list","phonedriver, settled",20,16.684
+"tree, list","phonedriver, settled",21,21.596
+"tree, list","phonedriver, settled",22,26.787
+"tree, list","phonedriver, settled",23,21.830
+"tree, list","phonedriver, settled",24,23.848
+"tree, list","phonedriver, settled",25,17.833
+"tree, list","phonedriver, settled",26,20.256
+"tree, list","phonedriver, settled",27,17.762
+"tree, list","phonedriver, settled",28,14.628
+"tree, list","phonedriver, settled",29,15.357
+"tree, list","phonedriver, settled",30,23.128
+"tree, list","phonedriver, settled",31,22.124
+"tree, list","phonedriver, settled",32,17.529
+"tree, list","phonedriver, settled",33,25.175
+"tree, list","phonedriver, settled",34,21.518
+"tree, list","phonedriver, settled",35,19.067
+"tree, list","phonedriver, settled",36,27.774
+"tree, list","phonedriver, settled",37,15.971
+"tree, list","phonedriver, settled",38,22.257
+"tree, list","phonedriver, settled",39,17.631
+"tree, list","phonedriver, settled",40,17.511
+"tree, list","phonedriver, settled",41,18.374
+"tree, list","phonedriver, settled",42,17.987
+"tree, list","phonedriver, settled",43,15.061
+"tree, list","phonedriver, settled",44,22.266
+"tree, list","phonedriver, settled",45,18.185
+"tree, list","phonedriver, settled",46,17.228
+"tree, list","phonedriver, settled",47,19.736
+"tree, list","phonedriver, settled",48,17.878
+"tree, list","phonedriver, settled",49,26.874
+type 100 characters,phonedriver,0,66.157
+type 100 characters,phonedriver,1,134.030
+type 100 characters,phonedriver,2,129.531
+type 100 characters,phonedriver,3,135.645
+type 100 characters,phonedriver,4,63.040
+type 100 characters,phonedriver,5,131.432
+type 100 characters,phonedriver,6,129.669
+type 100 characters,phonedriver,7,130.062
+type 100 characters,phonedriver,8,66.941
+type 100 characters,phonedriver,9,130.823
+type 100 characters,phonedriver,10,135.379
+type 100 characters,phonedriver,11,126.485
+type 100 characters,phonedriver,12,67.463
+type 100 characters,phonedriver,13,137.589
+type 100 characters,phonedriver,14,130.827
+type 100 characters,phonedriver,15,131.658
+type 100 characters,phonedriver,16,65.801
+type 100 characters,phonedriver,17,130.831
+type 100 characters,phonedriver,18,126.375
+type 100 characters,phonedriver,19,130.423
+type 100 characters,phonedriver,20,126.840
+type 100 characters,phonedriver,21,132.219
+type 100 characters,phonedriver,22,129.991
+type 100 characters,phonedriver,23,131.563
+type 100 characters,phonedriver,24,68.790
+type 100 characters,phonedriver,25,126.508
+type 100 characters,phonedriver,26,127.661
+type 100 characters,phonedriver,27,131.865
+type 100 characters,phonedriver,28,65.880
+type 100 characters,phonedriver,29,129.046
+type 100 characters,phonedriver,30,128.552
+type 100 characters,phonedriver,31,130.956
+type 100 characters,phonedriver,32,70.195
+type 100 characters,phonedriver,33,131.054
+type 100 characters,phonedriver,34,133.808
+type 100 characters,phonedriver,35,296.484
+type 100 characters,phonedriver,36,66.533
+type 100 characters,phonedriver,37,135.235
+type 100 characters,phonedriver,38,129.304
+type 100 characters,phonedriver,39,117.653
+type 100 characters,phonedriver,40,67.464
+type 100 characters,phonedriver,41,135.655
+type 100 characters,phonedriver,42,129.031
+type 100 characters,phonedriver,43,125.581
+type 100 characters,phonedriver,44,66.001
+type 100 characters,phonedriver,45,130.747
+type 100 characters,phonedriver,46,129.863
+type 100 characters,phonedriver,47,130.832
+type 100 characters,phonedriver,48,69.427
+type 100 characters,phonedriver,49,141.975
+type 100 characters,phone-harness,0,6530.900
+type 100 characters,phone-harness,1,6594.917
+type 100 characters,phone-harness,2,6665.657
+type 100 characters,phone-harness,3,6665.530
+type 100 characters,phone-harness,4,6660.229
+type 100 characters,phone-harness,5,6662.206
+type 100 characters,phone-harness,6,6664.460
+type 100 characters,phone-harness,7,6601.429
+type 100 characters,phone-harness,8,6735.144
+type 100 characters,phone-harness,9,6530.690
+type 100 characters,phone-harness,10,6725.915
+type 100 characters,phone-harness,11,6665.504
+type 100 characters,phone-harness,12,6598.321
+type 100 characters,phone-harness,13,6666.764
+type 100 characters,phone-harness,14,6729.867
+type 100 characters,phone-harness,15,6665.250
+type 100 characters,phone-harness,16,6664.263
+type 100 characters,phone-harness,17,6661.353
+type 100 characters,phone-harness,18,6731.702
+type 100 characters,phone-harness,19,6731.340
+type 100 characters,phone-harness,20,6660.394
+type 100 characters,phone-harness,21,6537.137
+type 100 characters,phone-harness,22,6599.632
+type 100 characters,phone-harness,23,6599.191
+type 100 characters,phone-harness,24,6665.115
+type 100 characters,phone-harness,25,6663.883
+type 100 characters,phone-harness,26,6600.077
+type 100 characters,phone-harness,27,6729.615
+type 100 characters,phone-harness,28,6668.174
+type 100 characters,phone-harness,29,6663.021
+type 100 characters,phone-harness,30,6604.668
+type 100 characters,phone-harness,31,6596.366
+type 100 characters,phone-harness,32,6670.444
+type 100 characters,phone-harness,33,6727.951
+type 100 characters,phone-harness,34,6980.759
+type 100 characters,phone-harness,35,7255.722
+type 100 characters,phone-harness,36,6664.725
+type 100 characters,phone-harness,37,6732.210
+type 100 characters,phone-harness,38,6544.218
+type 100 characters,phone-harness,39,6665.673
+type 100 characters,phone-harness,40,6729.148
+type 100 characters,phone-harness,41,6668.685
+type 100 characters,phone-harness,42,6663.696
+type 100 characters,phone-harness,43,6656.589
+type 100 characters,phone-harness,44,6728.221
+type 100 characters,phone-harness,45,6604.098
+type 100 characters,phone-harness,46,6726.044
+type 100 characters,phone-harness,47,6731.099
+type 100 characters,phone-harness,48,6737.405
+type 100 characters,phone-harness,49,6731.617
+type 100 characters,adb,0,6466.872
+type 100 characters,adb,1,6663.237
+type 100 characters,adb,2,6665.355
+type 100 characters,adb,3,6670.013
+type 100 characters,adb,4,6669.307
+type 100 characters,adb,5,6599.728
+type 100 characters,adb,6,6660.630
+type 100 characters,adb,7,6666.285
+type 100 characters,adb,8,6664.182
+type 100 characters,adb,9,6666.070
+type 100 characters,adb,10,6603.857
+type 100 characters,adb,11,6664.888
+type 100 characters,adb,12,6600.912
+type 100 characters,adb,13,6661.759
+type 100 characters,adb,14,6666.613
+type 100 characters,adb,15,6667.115
+type 100 characters,adb,16,6667.910
+type 100 characters,adb,17,6600.090
+type 100 characters,adb,18,6668.457
+type 100 characters,adb,19,6665.132
+type 100 characters,adb,20,6676.776
+type 100 characters,adb,21,6666.196
+type 100 characters,adb,22,6663.520
+type 100 characters,adb,23,6463.541
+type 100 characters,adb,24,6667.157
+type 100 characters,adb,25,6608.260
+type 100 characters,adb,26,6593.448
+type 100 characters,adb,27,6659.402
+type 100 characters,adb,28,6600.462
+type 100 characters,adb,29,6665.634
+type 100 characters,adb,30,6666.830
+type 100 characters,adb,31,6599.852
+type 100 characters,adb,32,6608.563
+type 100 characters,adb,33,6597.667
+type 100 characters,adb,34,6598.700
+type 100 characters,adb,35,6727.102
+type 100 characters,adb,36,6665.719
+type 100 characters,adb,37,6664.238
+type 100 characters,adb,38,6600.692
+type 100 characters,adb,39,6608.366
+type 100 characters,adb,40,6673.005
+type 100 characters,adb,41,6597.461
+type 100 characters,adb,42,6665.569
+type 100 characters,adb,43,6674.130
+type 100 characters,adb,44,6665.072
+type 100 characters,adb,45,6463.853
+type 100 characters,adb,46,6673.342
+type 100 characters,adb,47,6669.447
+type 100 characters,adb,48,6660.878
+type 100 characters,adb,49,6603.665
+type 100 characters,"phonedriver, mixed Unicode",0,67.222
+type 100 characters,"phonedriver, mixed Unicode",1,69.128
+type 100 characters,"phonedriver, mixed Unicode",2,68.917
+type 100 characters,"phonedriver, mixed Unicode",3,132.454
+type 100 characters,"phonedriver, mixed Unicode",4,68.800
+type 100 characters,"phonedriver, mixed Unicode",5,65.531
+type 100 characters,"phonedriver, mixed Unicode",6,132.601
+type 100 characters,"phonedriver, mixed Unicode",7,133.331
+type 100 characters,"phonedriver, mixed Unicode",8,69.822
+type 100 characters,"phonedriver, mixed Unicode",9,67.487
+type 100 characters,"phonedriver, mixed Unicode",10,64.609
+type 100 characters,"phonedriver, mixed Unicode",11,64.386
+type 100 characters,"phonedriver, mixed Unicode",12,69.631
+type 100 characters,"phonedriver, mixed Unicode",13,66.832
+type 100 characters,"phonedriver, mixed Unicode",14,68.466
+type 100 characters,"phonedriver, mixed Unicode",15,68.048
+type 100 characters,"phonedriver, mixed Unicode",16,69.831
+type 100 characters,"phonedriver, mixed Unicode",17,132.923
+type 100 characters,"phonedriver, mixed Unicode",18,64.461
+type 100 characters,"phonedriver, mixed Unicode",19,69.187
+type 100 characters,"phonedriver, mixed Unicode",20,71.639
+type 100 characters,"phonedriver, mixed Unicode",21,67.204
+type 100 characters,"phonedriver, mixed Unicode",22,65.137
+type 100 characters,"phonedriver, mixed Unicode",23,68.919
+type 100 characters,"phonedriver, mixed Unicode",24,130.758
+type 100 characters,"phonedriver, mixed Unicode",25,71.567
+type 100 characters,"phonedriver, mixed Unicode",26,67.516
+type 100 characters,"phonedriver, mixed Unicode",27,64.799
+type 100 characters,"phonedriver, mixed Unicode",28,70.055
+type 100 characters,"phonedriver, mixed Unicode",29,70.007
+type 100 characters,"phonedriver, mixed Unicode",30,69.530
+type 100 characters,"phonedriver, mixed Unicode",31,70.368
+type 100 characters,"phonedriver, mixed Unicode",32,61.363
+type 100 characters,"phonedriver, mixed Unicode",33,67.334
+type 100 characters,"phonedriver, mixed Unicode",34,67.449
+type 100 characters,"phonedriver, mixed Unicode",35,91.581
+type 100 characters,"phonedriver, mixed Unicode",36,68.713
+type 100 characters,"phonedriver, mixed Unicode",37,67.459
+type 100 characters,"phonedriver, mixed Unicode",38,70.097
+type 100 characters,"phonedriver, mixed Unicode",39,71.496
+type 100 characters,"phonedriver, mixed Unicode",40,71.458
+type 100 characters,"phonedriver, mixed Unicode",41,70.277
+type 100 characters,"phonedriver, mixed Unicode",42,67.811
+type 100 characters,"phonedriver, mixed Unicode",43,62.537
+type 100 characters,"phonedriver, mixed Unicode",44,64.467
+type 100 characters,"phonedriver, mixed Unicode",45,71.276
+type 100 characters,"phonedriver, mixed Unicode",46,79.050
+type 100 characters,"phonedriver, mixed Unicode",47,125.554
+type 100 characters,"phonedriver, mixed Unicode",48,67.380
+type 100 characters,"phonedriver, mixed Unicode",49,119.970
+"cold start, first screen read",phonedriver,0,747.975
+"cold start, first screen read",phonedriver,1,642.352
+"cold start, first screen read",phonedriver,2,800.286
+"cold start, first screen read",phonedriver,3,847.913
+"cold start, first screen read",phonedriver,4,801.583
+"cold start, first screen read",phonedriver,5,790.455
+"cold start, first screen read",phonedriver,6,801.198
+"cold start, first screen read",phonedriver,7,791.839
+"cold start, first screen read",phonedriver,8,794.238
+"cold start, first screen read",phonedriver,9,739.723
+"cold start, first screen read",phone-harness,0,2209.536
+"cold start, first screen read",phone-harness,1,2108.968
+"cold start, first screen read",phone-harness,2,2229.453
+"cold start, first screen read",phone-harness,3,2224.987
+"cold start, first screen read",phone-harness,4,2178.926
+"cold start, first screen read",phone-harness,5,2171.993
+"cold start, first screen read",phone-harness,6,2164.183
+"cold start, first screen read",phone-harness,7,2226.871
+"cold start, first screen read",phone-harness,8,2219.950
+"cold start, first screen read",phone-harness,9,2190.480
+"cold start, first screen read",adb,0,2033.702
+"cold start, first screen read",adb,1,1994.869
+"cold start, first screen read",adb,2,2003.104
+"cold start, first screen read",adb,3,2035.463
+"cold start, first screen read",adb,4,2010.141
+"cold start, first screen read",adb,5,1994.510
+"cold start, first screen read",adb,6,1975.605
+"cold start, first screen read",adb,7,2029.338
+"cold start, first screen read",adb,8,2112.435
+"cold start, first screen read",adb,9,2021.172

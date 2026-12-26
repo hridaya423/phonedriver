@@ -1,0 +1,145 @@
+{
+ "load": {
+  "before tap": [
+   2.7,
+   0.6,
+   0.7,
+   0.5,
+   0.5
+  ],
+  "after tap": [
+   10.3,
+   4.0,
+   1.1,
+   1.5,
+   0.3
+  ],
+  "before tap, paced": [
+   1.2,
+   0.3,
+   0.2,
+   0.4,
+   0.3
+  ],
+  "after tap, paced": [
+   6.8,
+   1.9,
+   2.0,
+   1.2,
+   1.7
+  ],
+  "before screenshot": [
+   4.5,
+   2.0,
+   2.0,
+   2.5,
+   2.1
+  ],
+  "after screenshot": [
+   2.3,
+   5.0,
+   3.8,
+   1.7,
+   1.4
+  ],
+  "before tap, then what changed": [
+   1.2,
+   1.9,
+   1.5,
+   1.1,
+   2.6
+  ],
+  "after tap, then what changed": [
+   1.0,
+   1.2,
+   1.1,
+   2.0,
+   1.4
+  ],
+  "before tree, Settings": [
+   2.1,
+   2.0,
+   1.2,
+   0.9,
+   2.4
+  ],
+  "after tree, Settings": [
+   2.6,
+   1.2,
+   0.5,
+   0.9,
+   0.6
+  ],
+  "before tree, list": [
+   0.9,
+   0.9,
+   0.7,
+   1.1,
+   1.0
+  ],
+  "after tree, list": [
+   0.9,
+   1.4,
+   1.2,
+   1.4,
+   1.2
+  ],
+  "before type 100 characters": [
+   5.0,
+   4.7,
+   5.1,
+   4.7,
+   5.3
+  ],
+  "after type 100 characters": [
+   6.8,
+   3.9,
+   4.5,
+   10.0,
+   4.7
+  ],
+  "before cold start": [
+   0.9,
+   0.6,
+   0.6,
+   0.6,
+   1.0
+  ],
+  "after cold start": [
+   1.7,
+   1.1,
+   0.9,
+   0.7,
+   0.7
+  ]
+ },
+ "date": "2026-12-26 07:45:39",
+ "phonedriver_version": "phonedriver 0.2.1",
+ "adb_version": [
+  "Android Debug Bridge version 1.0.41",
+  "Version 37.0.1-15733141"
+ ],
+ "serial": "emulator-5554",
+ "model": "redroid14_x86_64",
+ "api": "34",
+ "fingerprint": "redroid/redroid_x86_64/redroid_x86_64:14/UD2A.240505.001.W1/eng.frank.20240527.141332:userdebug/test-keys",
+ "wm_size": "Physical size: 720x1280",
+ "wm_density": "Physical density: 320",
+ "devices": [
+  "emulator-5554\tdevice",
+  ""
+ ],
+ "runs": 50,
+ "warmup": 20,
+ "blocks": 5,
+ "clock_offset_s": {
+  "before": 0.0013217926025390625,
+  "after": 0.0014693737030029297,
+  "rtt_before_ms": 3.6406517028808594,
+  "rtt_after_ms": 3.621816635131836
+ },
+ "screen_same_after": {
+  "tree, Settings": true,
+  "tree, list": true
+ }
+}
