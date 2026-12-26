@@ -14019,3 +14019,13 @@ After switching to text entry, wait 400 ms before checking the window. Checking 
 Clock can also save the alarm and then show a confirmation message beside Add alarm. Discard the nearest neighbour if its resource ID ends in `/snackbar_text`. Filtering it out before choosing a neighbour made an unrelated time farther away look like the field's value.
 
 The delay applies to other typed time pickers too. Two matching reads cannot rule out a later resize. A missing keyboard can add 1.5 seconds per attempt plus polling and read time. No change to dial gestures or the confirmation tap.
+
+## D1790. Verify the saved value after a field opens a text dialog (2026-12-26)
+
+Android 14 Clock sometimes moved its label dialog as the keyboard appeared. In 14 of 20 attempts across two builds, `Label = Run` reported success while the editor still showed `Running` and the database held a blank label. The last tap landed at y=331 or 332 in all 14 failures and at y=225 in all six saves.
+
+When a field opens a dialog for text entry, identify one ordinary editor and one confirmation button in a separate window of the same app. Keep a resolved list choice ahead of typing. If the requested text matches a dialog action such as OK or Cancel, treat it as text only after checking the editor and excluding competing choices. Refuse ambiguous editors, secure fields and same-window dialogs before typing.
+
+Read the complete text, wait for the windows to settle as in D1670, then check the editor and the same enabled button again. Tap once through the normal approval guard. Require the editor window to disappear and the source row to show the requested value. A renamed row can acquire a new reference. For a single button require the same platform identity. For a list item require the same field ID and position under a uniquely matching parent in the same slot. Bounds alone cannot identify a saved row.
+
+The receipt proves what the app shows. A slow update, a changed layout or a missing identity can leave a real save unverified. Without a visible keyboard, the wait can add 1.5 seconds plus reads. D148 still compares a closed choice before opening it. In one Clock trial this treated `run` and `Run` as equal and skipped a case-only rename. The closed row alone does not distinguish an editor from a list of choices.
