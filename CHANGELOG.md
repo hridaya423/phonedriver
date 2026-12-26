@@ -31,7 +31,7 @@ The biggest change is `do`, which takes a whole job in one call. Replies come so
 
 ### Speed
 
-- **A tap that reports what changed takes about half as long as in 0.2.1**: 588 to 302 ms on Android 14 in a Linux container, the mean of two machines' medians ([data](docs/bench/speed.md#the-run-of-2026-12-26-025-against-021)). Reading Settings went from 25 to 14 ms. A tap alone, a screenshot, a cold start and typing 100 letters did not clearly change.
+- **A tap that reports what changed takes about half as long as in 0.2.1**: 588 to 302 ms on Android 14 in a Linux container, the mean of two machines' medians ([data](https://github.com/hridaya423/phonedriver/blob/main/docs/bench/speed.md#the-run-of-2026-12-26-025-against-021)). Reading Settings went from 25 to 14 ms. A tap alone, a screenshot, a cold start and typing 100 letters did not clearly change.
 - **Scrolling to a far row of a numbered list is one jump on Android** (D1424, D1700): `Row 150` of 1,000 went from 8.1 to 0.64 s on an Honor X8, `Row 999` from 37.3 to 1.1 s on Android 14.
 - **Long web pages are read up to ten times sooner on Android** (D1535): a list of 616 nodes went from 404 to 41 ms.
 - **No waiting for what will not come** on Android (D1505, D1506, D1525, D1510): a keyboard that was just closed, text off the screen, and the end of a list right after a launch. A calendar search went from 12.6 to 9.6 s.
