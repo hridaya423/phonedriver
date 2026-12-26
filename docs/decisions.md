@@ -14019,3 +14019,11 @@ A field that rejects its value (a date given letters), first in the run: the fir
 **Shown by.** The Honor X8, the testbed's own list and tabs, 5 runs per build, turn about with an app restart before each. `Row 150`: 0.2.1 5 of 5 at 8.1 s, before the jump 5 of 5 at 4.5 s, `main` 0 of 5, this 5 of 5 at 0.64 s. `List`: 0 of 5, 0 of 5, 0 of 5, this 5 of 5 at 4.0 s.
 
 **Limits.** A tap on a name that is nowhere can now drag a strip up to 12 times where it stopped at 6 in all. The long press by name and the direct fill of a field use the same `covered` and were not run on this phone.
+
+## D1740. A row near the top of a list can handle a touch itself
+
+The Android testbed handles touches on a row without advertising a click. Near the top of the screen, `do` mistook that row for the page title. Even `tap "Row 0"` in a job returned `already on` without touching the row.
+
+Outside an edit, let the usual tap path handle a resolved, enabled cell directly under a single-column list outside web content. The cell must have no children in the source tree and carry neither the heading nor the password flag. Ambiguous names keep the previous behavior.
+
+Checking the rendered children alone let a tap on Account reach an unnamed child that handled Remove. The source tree still contained that child. A child omitted by the device remains invisible to this check, and an unmarked inert cell can look just like one that handles touch.

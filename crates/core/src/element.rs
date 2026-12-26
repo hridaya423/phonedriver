@@ -213,6 +213,8 @@ bitflags! {
         const SPINNER_SELECTION = 1 << 11;
         /// A pressable row around a checkbox, switch or radio that is not printed as one.
         const HOLDS_SWITCH = 1 << 12;
+        /// A non-heading cell with no children before pruning.
+        const LEAF_CELL = 1 << 13;
     }
 }
 
