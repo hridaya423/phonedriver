@@ -2285,8 +2285,16 @@ impl Actor {
     /// in, the tree can hold it partly below the screen and the dialog where it was, for two reads alike; the dialog
     /// then goes 90 points up (API 34), and a tap aimed before that misses.
     async fn picker_rests(&mut self, hour: bool) -> Result<(), Error> {
+        if self.dialog_rests(hour).await? {
+            Ok(())
+        } else {
+            Err(not_picked("the time picker is still moving"))
+        }
+    }
+
+    pub(super) async fn dialog_rests(&mut self, expect: bool) -> Result<bool, Error> {
         let bottom = self.screen_size().h + 1.0;
-        let expect_keyboard = hour && !self.keyboard_hidden;
+        let expect_keyboard = expect && !self.keyboard_hidden;
         let device = self.device()?;
         let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
         let mut tree = device.tree().await?;
@@ -2301,10 +2309,10 @@ impl Actor {
                         && (a.kind != "input_method" || a.bounds.y + a.bounds.h <= bottom)
                 });
             if still && (!due || expired) {
-                return Ok(());
+                return Ok(true);
             }
             if expired {
-                return Err(not_picked("the time picker is still moving"));
+                return Ok(false);
             }
             tree = again;
         }
