@@ -820,6 +820,33 @@ fn spinner(owner: &'static str, selected: &'static str, closes_at: usize) -> Rig
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_full_page_editor_leaves_save_to_the_next_step() {
+    let page = |value: &str| {
+        let mut tree = drawn(&[
+            n("Name", FIELD, row(1)).value(value).flags("EF"),
+            n("Save", BUTTON, row(2)),
+        ]);
+        tree.windows[0].id = 2;
+        for node in &mut tree.nodes {
+            node.window = 2;
+        }
+        tree
+    };
+    let rig = rig(Form::new());
+    rig.fake.set_tree(drawn(&[n("Name", BUTTON, row(0))]));
+    rig.fake.on_gesture(move |_| Some(vec![page("")]));
+    rig.fake.on_text(move |_| Some(vec![page("X")]));
+    let r = rig.set(&[("Name", "X")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Name", "X")]), "{r}");
+    assert!(
+        !rig.fake
+            .calls()
+            .iter()
+            .any(|c| { matches!(c, Call::Gesture(g) if g.fingers[0][0].at.y >= top(2)) })
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_spinner_confirms_only_its_own_selected_row() {
     for owner in ["Plan", "Account"] {
         let rig = spinner(owner, "Pro", 6);

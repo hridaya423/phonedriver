@@ -472,17 +472,103 @@ fn in_web_page(now: &Rendered, at: Ref) -> bool {
 
 /// The button that takes the choice made in the dialog in front.
 pub(super) fn agree(now: &Rendered) -> Option<Ref> {
-    const AGREE: &[&str] = &["ok", "okay", "done", "set", "save", "apply", "select"];
     now.elements
         .iter()
-        .find(|e| {
-            e.role == Role::Button
-                && e.state.contains(ElementState::ENABLED)
-                && e.label.as_deref().is_some_and(|l| {
-                    AGREE.contains(&phonedriver_core::text::fold(l.trim()).as_str())
-                })
-        })
+        .find(|e| affirmative(e) && e.state.contains(ElementState::ENABLED))
         .map(|e| e.r#ref)
+}
+
+fn affirmative(e: &Element) -> bool {
+    const AGREE: &[&str] = &["ok", "okay", "done", "set", "save", "apply", "select"];
+    e.role == Role::Button
+        && e.label
+            .as_deref()
+            .is_some_and(|l| AGREE.contains(&phonedriver_core::text::fold(l.trim()).as_str()))
+}
+
+fn saved_row(
+    before: &Rendered,
+    row: &Element,
+    after: &Rendered,
+    current: &Element,
+    same_node: impl FnOnce() -> bool,
+    f: &SetField,
+) -> bool {
+    if current.role != row.role || current.state.contains(ElementState::CUT) || is_secure(current) {
+        return false;
+    }
+    let exact = match (&current.value, &f.field) {
+        (Some(value), _) if !value.is_empty() => value == &f.value,
+        (_, Target::Text { text, .. }) if current.label.as_ref() == Some(text) => {
+            phonedriver_core::render::shown_hint(current).as_ref() == Some(&f.value)
+                && current.hint != row.hint
+        }
+        (_, Target::Text { text, .. }) => current
+            .label
+            .as_deref()
+            .and_then(|l| l.strip_prefix(text.as_str()))
+            .is_some_and(|rest| {
+                [" ", ": ", ", "]
+                    .iter()
+                    .any(|sep| rest.strip_prefix(sep) == Some(f.value.as_str()))
+            }),
+        _ => false,
+    };
+    if !exact || current.r#ref == row.r#ref {
+        return exact;
+    }
+    if before.elements.len() == 1 && after.elements.len() == 1 && row.role == Role::Button {
+        return row.position == current.position
+            && row.id == current.id
+            && matches!(&f.field, Target::Text { text, .. } if row.label.as_ref() == Some(text))
+            && same_node();
+    }
+    if row.id.is_none() || row.id != current.id || after.index_of(row.r#ref).is_some() {
+        return false;
+    }
+    let (Some(i), Some(j)) = (before.index_of(row.r#ref), after.index_of(current.r#ref)) else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (before.parents[i], after.parents[j]) else {
+        return false;
+    };
+    let old = &before.elements[a];
+    let new = &after.elements[b];
+    let Some(prefix) = new
+        .label
+        .as_deref()
+        .and_then(|l| l.strip_suffix(f.value.as_str()))
+        .filter(|p| p.ends_with(' ') && !p.trim().is_empty())
+    else {
+        return false;
+    };
+    let unique = |page: &Rendered, i| {
+        page.elements
+            .iter()
+            .enumerate()
+            .filter(|(j, n)| {
+                page.parents[*j] == page.parents[i]
+                    && n.role == old.role
+                    && n.label.as_deref().is_some_and(|l| l.starts_with(prefix))
+            })
+            .count()
+            == 1
+    };
+    let slot = |page: &Rendered, i: usize| {
+        page.elements[page.parents[i]?]
+            .children
+            .iter()
+            .position(|&j| j == i)
+    };
+    old.role == new.role
+        && old.position == new.position
+        && old.label.as_deref().is_some_and(|l| l.starts_with(prefix))
+        && unique(before, a)
+        && unique(after, b)
+        && slot(before, a).is_some()
+        && slot(before, a) == slot(after, b)
+        && slot(before, i).is_some()
+        && slot(before, i) == slot(after, j)
 }
 
 /// One field of a `set` that one agent request can write: the node it was read as, the text for it, and the name a
@@ -1949,6 +2035,21 @@ impl Actor {
         holds.next().filter(|_| holds.next().is_none())
     }
 
+    async fn read_opened_page(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        for poll in 0..=CLOSING {
+            if poll > 0 {
+                tokio::time::sleep(CLOSING_POLL).await;
+            }
+            let page = self.set_read(s).await?;
+            if !page.front_unclear() {
+                return Ok(page);
+            }
+        }
+        Err(Error::NotSet {
+            detail: "the page is still moving".into(),
+        })
+    }
+
     async fn set_dropdown(
         &mut self,
         s: &mut Session,
@@ -1989,9 +2090,18 @@ impl Actor {
                 select: None,
             })
         };
+        let source = s.refs.window_of(e.r#ref);
+        let single = seen.elements.len() == 1 && e.role == Role::Button;
+        let original = single.then(|| self.read_tree()).flatten().and_then(|tree| {
+            s.refs
+                .checked_node(seen, &tree, e.r#ref)
+                .ok()?
+                .source_id
+                .clone()
+        });
         let was = held;
         Box::pin(self.act_now(s, tap(e.r#ref))).await?;
-        let mut now = self.set_read(s).await?;
+        let mut now = self.read_opened_page(s).await?;
         let target = Target::Text {
             text: f.value.clone(),
             role: None,
@@ -2005,7 +2115,7 @@ impl Actor {
                     Box::pin(self.act_now(s, tap)).await?;
                 }
             }
-            now = self.set_read(s).await?;
+            now = self.read_opened_page(s).await?;
         }
         let mut option = s.resolve(&target, &now);
         if matches!(option, Err(Error::NotFound { .. }))
@@ -2029,20 +2139,158 @@ impl Actor {
             };
             return Ok((result, Some(picked), Some(e.r#ref), Some(now)));
         }
-        if matches!(option, Err(Error::NotFound { .. }))
-            && super::reach::sentence(&now, &f.value).is_none()
-            && let Some(field) = opened_field(seen, &now, was.as_deref())
+        let opened = opened_field(seen, &now, was.as_deref());
+        let action = now.dialog_over()
+            && option
+                .as_ref()
+                .ok()
+                .and_then(|r| r.element.as_ref())
+                .is_some_and(|n| {
+                    n.role == Role::Button
+                        && (affirmative(n)
+                            || n.label
+                                .as_deref()
+                                .is_some_and(|l| l.eq_ignore_ascii_case("cancel")))
+                })
+            && now
+                .elements
+                .iter()
+                .any(|n| n.role.is_text_entry() && seen.index_of(n.r#ref).is_none());
+        if action && opened.is_none() {
+            return Err(Error::NotSet {
+                detail: format!("could not identify the editor for {label}"),
+            });
+        }
+        if (action || matches!(option, Err(Error::NotFound { .. })))
+            && (action || super::reach::sentence(&now, &f.value).is_none())
+            && let Some(field) = opened
         {
-            let into = Target::Ref { r#ref: field.r#ref };
+            let editor = field.r#ref;
+            let window = s.refs.window_of(editor);
+            let secure = f.secret || is_secure(&field);
+            let uncertain = || Error::NotSet {
+                detail: format!("could not verify the dialog for {label}"),
+            };
+            let app = now.header.app.clone();
+            if window != source && (app.is_none() || app != seen.header.app) {
+                return Err(uncertain());
+            }
+            let into = Target::Ref { r#ref: editor };
+            if !now.dialog_over() {
+                let typed = Box::pin(self.set_text(s, f, label, Some(field), &into, &sub)).await?;
+                let after = self.read_opened_page(s).await?;
+                if after.dialog_over() || after.header.app != app {
+                    return Err(uncertain());
+                }
+                return Ok(typed);
+            }
+            if window == source {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "cannot verify {label} in this dialog. Tap the text field, type the value, then tap OK when enabled"
+                    ),
+                });
+            }
+            let mut pinned = None;
+            let mut inspect = |s: &Session, page: &Rendered, written: bool| {
+                let owns = |n: &Element| s.refs.window_of(n.r#ref) == window;
+                let mut fields = page
+                    .elements
+                    .iter()
+                    .filter(|n| n.role.is_text_entry() && owns(n));
+                let n = fields.next().ok_or_else(uncertain)?;
+                if secure
+                    || n.role != Role::TextField
+                    || page.elements.iter().any(|b| {
+                        owns(b)
+                            && matches!(
+                                b.role,
+                                Role::List
+                                    | Role::Radio
+                                    | Role::Menu
+                                    | Role::MenuItem
+                                    | Role::Checkbox
+                            )
+                    })
+                    || app.is_none()
+                    || page.header.app != app
+                    || source.is_none()
+                    || window.is_none()
+                    || fields.next().is_some()
+                    || n.r#ref != editor
+                    || is_secure(n)
+                    || (written
+                        && (n.state.contains(ElementState::CUT)
+                            || n.value_read() != Some(f.value.as_str())))
+                {
+                    return Err(uncertain());
+                }
+                let mut buttons = page.elements.iter().filter(|b| affirmative(b) && owns(b));
+                let Some(ok) = buttons.next() else {
+                    return if written { Ok(None) } else { Err(uncertain()) };
+                };
+                let identity = (ok.r#ref, ok.label.clone());
+                if buttons.next().is_some()
+                    || seen.index_of(ok.r#ref).is_some()
+                    || pinned.as_ref().is_some_and(|r| r != &identity)
+                {
+                    return Err(uncertain());
+                }
+                pinned = Some(identity);
+                Ok(ok.state.contains(ElementState::ENABLED).then_some(ok.r#ref))
+            };
+            inspect(s, &now, false)?;
             let mut typed = Box::pin(self.set_text(s, f, label, Some(field), &into, &sub)).await?;
-            now = self.set_read(s).await?;
-            if now.header.popup
-                && let Some(ok) = agree(&now)
-            {
+            now = self.read_opened_page(s).await?;
+            inspect(s, &now, true)?;
+            if !now.dialog_over() || !self.dialog_rests(true).await? {
+                return Err(uncertain());
+            }
+            for attempt in 0..=CLOSING {
+                if attempt > 0 {
+                    tokio::time::sleep(CLOSING_POLL).await;
+                }
+                now = self.set_read(s).await?;
+                if !now.dialog_over() {
+                    return Err(uncertain());
+                }
+                let Some(ok) = inspect(s, &now, true)? else {
+                    continue;
+                };
                 typed.1 = Some(Box::pin(self.act_now(s, tap(ok))).await?);
                 typed.3 = None;
+                for poll in 0..=CLOSING {
+                    if poll > 0 {
+                        tokio::time::sleep(CLOSING_POLL).await;
+                    }
+                    now = self.set_read(s).await?;
+                    if now.header.app != app
+                        || now.dialog_over() != seen.dialog_over()
+                        || now.front_unclear()
+                        || now.index_of(editor).is_some()
+                        || now
+                            .elements
+                            .iter()
+                            .any(|n| s.refs.window_of(n.r#ref) == window)
+                    {
+                        continue;
+                    }
+                    let same_node = |r| {
+                        let id = original.as_ref()?;
+                        let tree = self.read_tree()?;
+                        let node = s.refs.checked_node(&now, &tree, r).ok()?;
+                        Some(node.source_id.as_ref() == Some(id))
+                    };
+                    if now.elements.iter().any(|n| {
+                        s.refs.window_of(n.r#ref) == source
+                            && saved_row(seen, &e, &now, n, || same_node(n.r#ref) == Some(true), f)
+                    }) {
+                        return Ok(typed);
+                    }
+                }
+                return Err(uncertain());
             }
-            return Ok(typed);
+            return Err(uncertain());
         }
         if matches!(option, Err(Error::NotFound { .. }))
             && let Some(said) = super::reach::sentence(&now, &f.value)

@@ -568,6 +568,7 @@ impl Actor {
                         }
                         false => along,
                     };
+                    let named_repeat = p.reach && matches!(reach::wanted(&params.action), Some((Target::Text { text, .. }, true)) if text.trim().eq_ignore_ascii_case("repeat"));
                     let mut params = params;
                     let other_row = match p.reach {
                         true => Box::pin(self.in_the_row_made(s, &mut params)).await.err(),
@@ -582,7 +583,7 @@ impl Actor {
                     let done_sooner = sooner.is_some();
                     let mut acted = match sooner {
                         Some(done) => done,
-                        None => self.act(s, params.clone()).await,
+                        None => self.act_in_row(s, &params, named_repeat).await,
                     };
                     if p.reach
                         && matches!(params.action, Action::Tap { .. } | Action::Set { .. })
@@ -590,12 +591,12 @@ impl Actor {
                         && self.under_a_banner(e)
                     {
                         self.banner_gone(s).await?;
-                        acted = self.act(s, params.clone()).await;
+                        acted = self.act_in_row(s, &params, named_repeat).await;
                     }
                     if matches!(&acted, Err(Error::Refused { detail }) if detail.contains(reach::ANOTHER_ROW))
                     {
                         acted = match Box::pin(self.in_the_row_made(s, &mut params)).await {
-                            Ok(()) => self.act(s, params.clone()).await,
+                            Ok(()) => self.act_in_row(s, &params, named_repeat).await,
                             Err(e) => Err(e),
                         };
                     }
@@ -682,11 +683,11 @@ impl Actor {
                         }) = &acted
                     {
                         let way = *scroll_hint;
-                        acted = Box::pin(self.out_from_under(s, &params, way)).await;
+                        acted = Box::pin(self.out_from_under(s, &params, way, named_repeat)).await;
                     }
                     if p.reach && Self::unfocused(&acted) && reach::wanted(&params.action).is_some()
                     {
-                        acted = Box::pin(self.out_from_under(s, &params, Direction::Down)).await;
+                        acted = Box::pin(self.out_from_under(s, &params, Direction::Down, false)).await;
                     }
                     if p.reach
                         && let Ok(r) = acted

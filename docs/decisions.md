@@ -14020,6 +14020,15 @@ A field that rejects its value (a date given letters), first in the run: the fir
 
 **Limits.** A tap on a name that is nowhere can now drag a strip up to 12 times where it stopped at 6 in all. The long press by name and the direct fill of a field use the same `covered` and were not run on this phone.
 
+## D1670. Let the time picker finish moving before the next input (2026-12-26)
+
+Android 14 Clock exposed the hour and minute fields while the window still had the dial's bounds. A tap aimed at the old hour position missed after a 34-point shift. The recovery swipe began outside the dialog and dismissed it. Later, the keyboard moved the dialog up another 90 points. Two reads could agree while the keyboard still extended to y 791 on a 640-point display.
+
+After switching to text entry, wait 400 ms before checking the window. Checking immediately still missed once in four attempts. Before touching the hour, and after typing each part, require two agreeing trees with the same window bounds and the keyboard bottom within one point of the screen. Stop if the picker still moves at the deadline. Only the hour waits for a focused field's keyboard to appear. A stable screen without a keyboard can proceed at the deadline.
+
+Clock can also save the alarm and then show a confirmation message beside Add alarm. Discard the nearest neighbour if its resource ID ends in `/snackbar_text`. Filtering it out before choosing a neighbour made an unrelated time farther away look like the field's value.
+
+The delay applies to other typed time pickers too. Two matching reads cannot rule out a later resize. A missing keyboard can add 1.5 seconds per attempt plus polling and read time. No change to dial gestures or the confirmation tap.
 ## D1740. A row near the top of a list can handle a touch itself
 
 The Android testbed handles touches on a row without advertising a click. Near the top of the screen, `do` mistook that row for the page title. Even `tap "Row 0"` in a job returned `already on` without touching the row.
@@ -14027,3 +14036,25 @@ The Android testbed handles touches on a row without advertising a click. Near t
 Outside an edit, let the usual tap path handle a resolved, enabled cell directly under a single-column list outside web content. The cell must have no children in the source tree and carry neither the heading nor the password flag. Ambiguous names keep the previous behavior.
 
 Checking the rendered children alone let a tap on Account reach an unnamed child that handled Remove. The source tree still contained that child. A child omitted by the device remains invisible to this check, and an unmarked inert cell can look just like one that handles touch.
+
+## D1790. Verify the saved value after a field opens a text dialog (2026-12-26)
+
+Android 14 Clock sometimes moved its label dialog as the keyboard appeared. In 14 of 20 attempts across two builds, `Label = Run` reported success while the editor still showed `Running` and the database held a blank label. The last tap landed at y=331 or 332 in all 14 failures and at y=225 in all six saves.
+
+When a field opens a dialog for text entry, identify one ordinary editor and one confirmation button in a separate window of the same app. Keep a resolved list choice ahead of typing. If the requested text matches a dialog action such as OK or Cancel, treat it as text only after checking the editor and excluding competing choices. Refuse ambiguous editors, secure fields and same-window dialogs before typing.
+
+Read the complete text, wait for the windows to settle as in D1670, then check the editor and the same enabled button again. Tap once through the normal approval guard. Require the editor window to disappear and the source row to show the requested value. A renamed row can acquire a new reference. For a single button require the same platform identity. For a list item require the same field ID and position under a uniquely matching parent in the same slot. Bounds alone cannot identify a saved row.
+
+The receipt proves what the app shows. A slow update, a changed layout or a missing identity can leave a real save unverified. Without a visible keyboard, the wait can add 1.5 seconds plus reads. D148 still compares a closed choice before opening it. In one Clock trial this treated `run` and `Run` as equal and skipped a case-only rename. The closed row alone does not distinguish an editor from a list of choices.
+
+A new Android activity can occupy another window without covering the page as a dialog. Wait while the front screen is unclear. If the editor is on a page, type and leave Save to the job. The strict confirmation checks apply only to dialogs. A dialog in the original window, including an iOS alert in the app tree, still needs separate actions. The error describes them. The daemon cannot prove from a window change that such an alert closed.
+
+Accept a changed hint on the named row and a value following the name with a space, colon and space, or comma and space. Compare the remaining text literally. The general check reader strips punctuation and can read a nearby control. Either could certify a different value, such as `-Run` for `Run`. A summary displayed only on another element can still leave a save unverified.
+
+## D1801. Keep weekday taps in the newly added alarm (2026-12-26)
+
+Expanding a row or scrolling can turn a named Repeat step into a reference. Preserve the original name so the step can still choose days. A reference supplied by the caller keeps its usual meaning.
+
+Only a unique Repeat checkbox in the uniquely matched row qualifies. If days are visible, require Repeat on and seven distinct day controls before choosing any. Check the row, field and choices again after each tap. Stop on a lost match. Trying the ordinary set again could undo the first tap or change a different row.
+
+Choosing several days goes through the `do` helper. A saved `act` can set a checkbox on or off, but it cannot reconstruct the row that `do` added and pick its days. Save one manual Repeat step after a successful choice. Replay must stop there and name the schedule. Recording the individual taps could toggle days on the wrong alarm.
