@@ -498,15 +498,20 @@ fn saved_row(
         return false;
     }
     let exact = match (&current.value, &f.field) {
-        (Some(value), _) => value == &f.value,
-        (None, Target::Text { text, .. }) => {
-            current
-                .label
-                .as_deref()
-                .and_then(|l| l.strip_prefix(text.as_str()))
-                .and_then(|v| v.strip_prefix(' '))
-                == Some(f.value.as_str())
+        (Some(value), _) if !value.is_empty() => value == &f.value,
+        (_, Target::Text { text, .. }) if current.label.as_ref() == Some(text) => {
+            phonedriver_core::render::shown_hint(current).as_ref() == Some(&f.value)
+                && current.hint != row.hint
         }
+        (_, Target::Text { text, .. }) => current
+            .label
+            .as_deref()
+            .and_then(|l| l.strip_prefix(text.as_str()))
+            .is_some_and(|rest| {
+                [" ", ": ", ", "]
+                    .iter()
+                    .any(|sep| rest.strip_prefix(sep) == Some(f.value.as_str()))
+            }),
         _ => false,
     };
     if !exact || current.r#ref == row.r#ref {
@@ -2030,6 +2035,21 @@ impl Actor {
         holds.next().filter(|_| holds.next().is_none())
     }
 
+    async fn read_opened_page(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        for poll in 0..=CLOSING {
+            if poll > 0 {
+                tokio::time::sleep(CLOSING_POLL).await;
+            }
+            let page = self.set_read(s).await?;
+            if !page.front_unclear() {
+                return Ok(page);
+            }
+        }
+        Err(Error::NotSet {
+            detail: "the page is still moving".into(),
+        })
+    }
+
     async fn set_dropdown(
         &mut self,
         s: &mut Session,
@@ -2081,7 +2101,7 @@ impl Actor {
         });
         let was = held;
         Box::pin(self.act_now(s, tap(e.r#ref))).await?;
-        let mut now = self.set_read(s).await?;
+        let mut now = self.read_opened_page(s).await?;
         let target = Target::Text {
             text: f.value.clone(),
             role: None,
@@ -2095,7 +2115,7 @@ impl Actor {
                     Box::pin(self.act_now(s, tap)).await?;
                 }
             }
-            now = self.set_read(s).await?;
+            now = self.read_opened_page(s).await?;
         }
         let mut option = s.resolve(&target, &now);
         if matches!(option, Err(Error::NotFound { .. }))
@@ -2152,6 +2172,25 @@ impl Actor {
                 detail: format!("could not verify the dialog for {label}"),
             };
             let app = now.header.app.clone();
+            if window != source && (app.is_none() || app != seen.header.app) {
+                return Err(uncertain());
+            }
+            let into = Target::Ref { r#ref: editor };
+            if !now.dialog_over() {
+                let typed = Box::pin(self.set_text(s, f, label, Some(field), &into, &sub)).await?;
+                let after = self.read_opened_page(s).await?;
+                if after.dialog_over() || after.header.app != app {
+                    return Err(uncertain());
+                }
+                return Ok(typed);
+            }
+            if window == source {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "cannot verify {label} in this dialog. Tap the text field, type the value, then tap OK when enabled"
+                    ),
+                });
+            }
             let mut pinned = None;
             let mut inspect = |s: &Session, page: &Rendered, written: bool| {
                 let owns = |n: &Element| s.refs.window_of(n.r#ref) == window;
@@ -2174,11 +2213,9 @@ impl Actor {
                             )
                     })
                     || app.is_none()
-                    || app != seen.header.app
                     || page.header.app != app
                     || source.is_none()
                     || window.is_none()
-                    || window == source
                     || fields.next().is_some()
                     || n.r#ref != editor
                     || is_secure(n)
@@ -2202,16 +2239,9 @@ impl Actor {
                 pinned = Some(identity);
                 Ok(ok.state.contains(ElementState::ENABLED).then_some(ok.r#ref))
             };
-            let inline = window == source && !seen.dialog_over() && !now.dialog_over();
-            if !inline {
-                inspect(s, &now, false)?;
-            }
-            let into = Target::Ref { r#ref: editor };
+            inspect(s, &now, false)?;
             let mut typed = Box::pin(self.set_text(s, f, label, Some(field), &into, &sub)).await?;
-            now = self.set_read(s).await?;
-            if inline && !now.dialog_over() {
-                return Ok(typed);
-            }
+            now = self.read_opened_page(s).await?;
             inspect(s, &now, true)?;
             if !now.dialog_over() || !self.dialog_rests(true).await? {
                 return Err(uncertain());
