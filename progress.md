@@ -16767,6 +16767,16 @@ Android 14 in a Linux container, Chromium WebView 125, animations on and read ba
 
 A page of rows that each sit alone in a block, with no bar: the same 7 of 10 taps landed on both builds, in 2 runs of 2 pages each. The three others are one row the foot of the screen cuts and one the head cuts, where Chromium gives the touch to the page and not to the button, and a `Row 29` that is refused because `Row 7` is on screen. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
+## D1680. Wait for the Settings window when Android clips its root
+
+A full-screen application window away from the origin now counts as moving even if Android clips the root to the screen. This keeps a following tap from using the switch position while Display slides in.
+
+Compared release builds of cc4b23f92 with and without the window check on the same Android 14 container. The runner alternated builds and set and checked all three animation scales at 1 before every run. For the Settings check, run `do ["Display", "Dark theme = on"]` from Settings with night mode off, then read `cmd uimode night`. With the patch, Android confirmed 10 of 10 changes at each inset. Main changed 4 of 10 with the standard inset and none with a tall cutout, reporting six false successes with the cutout. In the testbed, main pressed b2 seven times and the switch three times. The patch pressed the switch all ten times.
+
+Screen timeout, Display, Auto-rotate, a smaller freeform Settings window and dialog cancellation worked on both builds. Auto-rotate took 179.5 ms longer at the median over 20 runs per build. A synthetic tree with a displaced full-screen window behind a stationary dialog counts as moving. All 40 offset dialog runs logged Cancel. The window manager showed the offset after cancellation. Whether accessibility listed both windows during the dialog remains unknown.
+
+On macOS, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` exited 0.
+
 ## 2026-12-25: two faults only a real phone showed (D1700)
 
 An Honor X8 failed `scroll` until `Row 150` 5 of 5 on `main`, since its side gesture windows counted as covering the list, and every build said a tab off to the left was not there. `covered` now leaves out the system's own side strips, a row jump refused for anything but a cover falls back to a drag, and each way along a strip has six drags to itself. A loop of 5 runs per build on the phone: `Row 150` 0 of 5 on `main`, 5 of 5 now (569 to 744 ms); `List` 0 of 5 on `main`, 5 of 5 now (3.6 to 4.3 s). A draft that took only `android` and System UI as the strips' owner failed 0 of 5: `uiautomator dump --windows` shows theirs is `gesture`. `cargo test --locked -p phonedriver` on macOS: 57 and 284 passed, 0 failed. Not run: other phones with side windows, and the cost of the extra drags for a name that is nowhere.
@@ -16778,3 +16788,10 @@ Compared release builds based on cc4b23f92 in one Android 14 container with anim
 Median and maximum milliseconds include failures. Direct 18:45 went from 4020.5 / 7017 to 5287 / 7244. Explicit 07:15 with OK went from 3706 / 6799 to 8941.5 / 9724. With no keyboard, 7291.5 / 8712 became 9430.5 / 10282. WebView's change callback, Clock's running timer and a Notally database entry were correct 10/10 each on both. The explicit OK step searches the new row after the picker has already confirmed. It expanded the alarm ten times and scrolled six times. No second save. See round19/alarmfocus/verified.txt and steps.txt.
 
 On the measured Linux tree, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` passed with 490 tests passed and 34 ignored. The two edited Rust files have the same hashes after applying the change on bab1d21e0 with PR 139. The device comparison used the earlier base.
+## D1740. The first visible list row
+
+On Android 14 with all animation scales at 1, `python3 trial.py 10 implicit explicit direct one scroll` alternated release builds of cc4b23f92 and the same revision with this change. The testbed logged exactly one Row 0 event on 30/30 revised calls and none on 30/30 baseline calls. The cases were a bare name, an explicit tap in `do` and a bare name after a separate scroll from Row 40. Median and worst milliseconds went from 21.5 / 25 to 547.5 / 694, 18.5 / 22 to 520 / 525 and 17.5 / 22 to 534.5 / 541. Direct taps passed 10/10 on both at 534 / 543 and 521 / 526. Row 1 passed 10/10 at 518 / 523 and 519.5 / 527.
+
+In the Android fixture an earlier build pressed Remove under Account once. After moving the child check before pruning, the app logged no touch in 80/80 negative controls per build, including the unnamed touch listener and visible Details and Remove buttons. The touch-only row went from 0/10 to 10/10. Accept worked 10/10 on both. `python3 trial.py 10 network settings display` reached Network and Display 10/10 each per build according to Android activity records. The worst Display call rose from 2085 to 2191 ms. Both builds still reported an unnecessary tap on the expanded Settings title.
+
+`python3 summary.py native4.log control4.log settings4.log` covered 360 records. Linux `cargo fmt --check` and `cargo clippy -j 5 --locked --workspace --all-targets -- -D warnings` passed. The 185-second command limit expired during the workspace test run. All three Rust file hashes match the measured build after applying the patch on bab1d21e0. No phone or iOS run.

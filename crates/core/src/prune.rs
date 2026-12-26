@@ -323,7 +323,14 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
                 ElementState::HOLDS_SWITCH
             } else {
                 ElementState::empty()
-            } | if role == Role::ProgressIndicator && node.shows_amount() {
+            } | if role == Role::Cell
+                && children[i].is_empty()
+                && !node
+                    .flags
+                    .intersects(NodeFlags::HEADING | NodeFlags::PASSWORD)
+            {
+                state_of(node.flags) | ElementState::LEAF_CELL
+            } else if role == Role::ProgressIndicator && node.shows_amount() {
                 state_of(node.flags) | ElementState::DETERMINATE
             } else if role == Role::Slider && node.range.is_some_and(|r| r.cur < r.max) {
                 state_of(node.flags) | ElementState::BELOW_MAX

@@ -371,7 +371,17 @@ impl RawTree {
 
     /// A window is still on its way to where it rests, and Android may not give it a touch.
     pub fn moving_in(&self, screen: Size) -> bool {
-        self.arriving || self.at_rest(screen).is_some()
+        let full = |a: f32, b: f32| (a - b).abs() <= 1.0;
+        self.arriving
+            || self.at_rest(screen).is_some()
+            // Android 14 slides an activity in with its window off the origin and its nodes cut to what shows of it.
+            || self.windows.iter().any(|w| {
+                let b = w.bounds;
+                w.kind == "application"
+                    && full(b.w, screen.w)
+                    && full(b.h, screen.h)
+                    && !(full(b.x, 0.0) && full(b.y, 0.0))
+            })
     }
 
     /// The same content in the same places, to within a point: a sliding window's edges are rounded as it moves.

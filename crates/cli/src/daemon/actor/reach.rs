@@ -795,9 +795,22 @@ fn only_names_the_page(s: &Session, target: &Target, now: &Rendered) -> bool {
     let mut named = (0..now.elements.len())
         .filter(|&i| folded(&now.elements[i]) == want)
         .peekable();
+    let list_row = |e: &Element| {
+        e.state
+            .contains(ElementState::LEAF_CELL | ElementState::ENABLED)
+            && !now.in_web_view(e.r#ref)
+            && !editing(now)
+            && now
+                .index_of(e.r#ref)
+                .and_then(|i| now.parents[i])
+                .is_some_and(|p| {
+                    let list = &now.elements[p];
+                    list.role == Role::List && list.collection.is_some_and(|c| c.cols == 1)
+                })
+    };
     named.peek().is_some()
         && match s.resolve(target, now) {
-            Ok(one) => one.at.y < TITLES,
+            Ok(one) => one.at.y < TITLES && !one.element.as_ref().is_some_and(list_row),
             Err(e) => matches!(e, Error::Ambiguous { .. }),
         }
         && named.all(|i| {
