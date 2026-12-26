@@ -16786,3 +16786,9 @@ On Android 14, ran `Alarm`, `Add alarm`, `Time = 07:15` and `Repeat = weekdays` 
 Median and worst milliseconds include failures. Without OK they rose from 6276 and 7236 to 7340 and 9030. With OK they rose from 6978 and 8662 to 7072 and 10529. The baseline uses the time picker change from D1670. The trial ends before setting a label.
 
 Ran `cargo fmt -p phonedriver --check`, `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` on Linux. All passed. A temporary probe also rejected tied or missing rows, duplicate or incomplete day controls, a shared Tuesday and Thursday reference, an unchecked Repeat with days visible, Vibrate and a menu. These were synthetic checks. The app trials used full day names.
+
+### D1801 review, keep Repeat in saved jobs
+
+Reproduced the missing step with `do` in Clock, followed by `replay` with `save: true`. On cf9809464 the live job returned five successful steps and the database showed 07:15 with weekday mask 31. The saved file had four steps and ended at Time. The new recording keeps one manual Repeat step after a successful choice. Automatic replay of weekday selection remains unsupported.
+
+Ran the release on Android 14 ten times with OK and ten without. `python3 summary.py journal/green.log` verified 20 exact saves and 20 saved files with one Repeat instruction apiece. Each job sent ten taps. Starting replay at the final step in the first job of each variant stopped at step five with the requested schedule. Median and worst milliseconds were 7135.9 and 7582.2 without OK, 7103.8 and 9984.2 with OK. The original database rows matched after restore. Linux `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` passed. The formatted source hash matched the release build.

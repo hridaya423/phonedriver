@@ -4026,6 +4026,18 @@ impl Actor {
         if !no.is_empty() {
             done.summary.push_str(&format!(" · off: {}", no.join(", ")));
         }
+        if let Action::Set { fields, .. } = &params.action
+            && let [one] = fields.as_slice()
+            && !one.secret
+            && (required.is_some()
+                || matches!(field, Target::Text { text, .. } if text.trim().eq_ignore_ascii_case("repeat")))
+            && names.iter().all(|n| WEEK.contains(&n.as_str()))
+        {
+            s.journal.push(journal::manual(&format!(
+                "set Repeat = {} on the row you just edited, then resume",
+                one.value
+            )));
+        }
         Ok(Some(done))
     }
 
