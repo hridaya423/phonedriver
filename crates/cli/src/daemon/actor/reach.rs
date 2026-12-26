@@ -1201,8 +1201,25 @@ fn named(e: &Element, name: &str) -> bool {
         || WEEK.contains(&name) && label.len() >= 2 && name.starts_with(label.trim_end_matches('.'))
 }
 
+fn checkbox_row(now: &Rendered, made: &[String], field: Ref) -> Option<usize> {
+    let i = now.index_of(field)?;
+    let row = row_made(now, made)?;
+    let mut repeat = now.elements.iter().enumerate().filter(|(j, e)| {
+        e.role == Role::Checkbox && folded(e) == "repeat" && row_of(now, *j) == Some(row)
+    });
+    if now.dialog_in_front() || repeat.next()?.0 != i || repeat.next().is_some() {
+        return None;
+    }
+    let days_visible = now
+        .elements
+        .iter()
+        .enumerate()
+        .any(|(j, e)| row_of(now, j) == Some(row) && WEEK.iter().any(|day| named(e, day)));
+    (!days_visible || now.elements[i].state.contains(ElementState::CHECKED)).then_some(row)
+}
+
 /// The boxes a value's names are of, and the boxes beside them, each with whether the value names it.
-fn boxes(now: &Rendered, names: &[String]) -> Option<Vec<(Ref, String, bool)>> {
+fn boxes(now: &Rendered, names: &[String], row: Option<usize>) -> Option<Vec<(Ref, String, bool)>> {
     let box_of = |e: &Element| {
         answers(e)
             && (e.state.contains(ElementState::CHECKABLE)
@@ -1210,7 +1227,7 @@ fn boxes(now: &Rendered, names: &[String]) -> Option<Vec<(Ref, String, bool)>> {
             && e.role != Role::Radio
     };
     let all: Vec<usize> = (0..now.elements.len())
-        .filter(|&i| box_of(&now.elements[i]))
+        .filter(|&i| box_of(&now.elements[i]) && row.is_none_or(|r| row_of(now, i) == Some(r)))
         .collect();
     let at: Vec<usize> = names
         .iter()
@@ -1220,6 +1237,15 @@ fn boxes(now: &Rendered, names: &[String]) -> Option<Vec<(Ref, String, bool)>> {
         })
         .collect::<Option<_>>()?;
     let of_days = names.iter().all(|n| WEEK.contains(&n.as_str()));
+    if row.is_some() && of_days {
+        let mut days = std::collections::HashSet::new();
+        for d in WEEK {
+            let mut matches = all.iter().filter(|&&i| named(&now.elements[i], d));
+            if !days.insert(now.elements[*matches.next()?].r#ref) || matches.next().is_some() {
+                return None;
+            }
+        }
+    }
     let beside = |i: usize| match of_days {
         true => WEEK.iter().any(|d| named(&now.elements[i], d)),
         false => at.iter().any(|&a| now.parents[a] == now.parents[i]),
@@ -2827,6 +2853,7 @@ impl Actor {
         s: &mut Session,
         params: &ActParams,
         direction: Direction,
+        named_repeat: bool,
     ) -> Result<ActionResult, Error> {
         let Some(target) = aimed_by(&params.action).map(|(t, _)| t.clone()) else {
             return self.act(s, params.clone()).await;
@@ -2850,7 +2877,7 @@ impl Actor {
         self.press_for(s, params, scroll).await?;
         let mut again = params.clone();
         again.action = aimed_at(&params.action, target);
-        self.act(s, again).await
+        self.act_in_row(s, &again, named_repeat).await
     }
 
     /// A tap by a name that is further up a page read to its end before. `None` where it is not there either: the
@@ -3888,6 +3915,7 @@ impl Actor {
         field: &Target,
         names: &[String],
         mut opened: bool,
+        required: Option<Ref>,
     ) -> Result<Option<ActionResult>, Error> {
         let mut now = self.fresh(s).await?;
         let mut last = None;
@@ -3902,7 +3930,17 @@ impl Actor {
             on: None,
             ..params.clone()
         };
-        if boxes(&now, names).is_none() {
+        let scope = |now: &Rendered, s: &Session| {
+            required
+                .map(|at| {
+                    checkbox_row(now, &s.made, at).ok_or_else(|| Error::NotSet {
+                        detail: "the checkbox is no longer in the added row".into(),
+                    })
+                })
+                .transpose()
+        };
+        let row = scope(&now, s)?;
+        if boxes(&now, names, row).is_none() {
             let Ok(Resolved {
                 element: Some(e), ..
             }) = s.resolve(field, &now)
@@ -3920,13 +3958,16 @@ impl Actor {
                 opened = now.index_of(e.r#ref).is_none() || now.dialog_in_front() && !had;
                 // A web page's list of choices comes a moment after the tap (WebView 125).
                 let waits = e.state.contains(ElementState::COLLAPSED);
-                if boxes(&now, names).is_some() || !waits || began.elapsed() > PAGE_LISTS {
+                if boxes(&now, names, scope(&now, s)?).is_some()
+                    || !waits
+                    || began.elapsed() > PAGE_LISTS
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        let Some(all) = boxes(&now, names) else {
+        let Some(all) = boxes(&now, names, scope(&now, s)?) else {
             return Ok(None);
         };
         let on = |e: &Element| {
@@ -3934,22 +3975,43 @@ impl Actor {
                 .intersects(ElementState::SELECTED | ElementState::CHECKED)
         };
         let (mut yes, mut no) = (Vec::new(), Vec::new());
-        for (at, label, want) in all {
+        for &(at, ref label, want) in &all {
             let is = |now: &Rendered| now.index_of(at).map(|i| on(&now.elements[i]));
             if is(&now) == Some(!want) {
-                last = Some(Box::pin(self.act_now(s, tap(at))).await?);
+                let tapped = Box::pin(self.act_now(s, tap(at))).await;
+                last = Some(tapped.map_err(|e| {
+                    if required.is_some() && last.is_some() {
+                        Error::NotSet {
+                            detail: format!("could not finish choosing boxes: {e}"),
+                        }
+                    } else {
+                        e
+                    }
+                })?);
                 now = self.fresh(s).await?;
+                if required.is_some() && boxes(&now, names, scope(&now, s)?).as_ref() != Some(&all)
+                {
+                    return Ok(None);
+                }
             }
             if is(&now) != Some(want) {
                 return Err(Error::NotSet {
-                    detail: format!("{} did not change when it was tapped", quote(&label)),
+                    detail: format!("{} did not change when it was tapped", quote(label)),
                 });
             }
             if want {
-                yes.push(label)
+                yes.push(label.as_str())
             } else {
-                no.push(label)
+                no.push(label.as_str())
             }
+        }
+        if required.is_some()
+            && all.iter().any(|(at, _, want)| {
+                now.index_of(*at)
+                    .is_none_or(|i| on(&now.elements[i]) != *want)
+            })
+        {
+            return Ok(None);
         }
         if opened && let Some(ok) = super::set::agree(&now) {
             last = Some(Box::pin(self.act_now(s, tap(ok))).await?);
@@ -4307,6 +4369,35 @@ impl Actor {
         Ok(Some(done))
     }
 
+    pub(super) async fn act_in_row(
+        &mut self,
+        s: &mut Session,
+        params: &ActParams,
+        named_repeat: bool,
+    ) -> Result<ActionResult, Error> {
+        if named_repeat
+            && let Action::Set { fields, .. } = &params.action
+            && let [one] = fields.as_slice()
+            && let Target::Ref { r#ref } = one.field
+            && !one.secret
+            && !one.rows
+            && let Some(names) = names_in(&one.value)
+            && names.iter().all(|n| WEEK.contains(&n.as_str()))
+            && let Some(now) = &s.last
+            && let Some(i) = now.index_of(r#ref)
+            && now.elements[i].role == Role::Checkbox
+            && folded(&now.elements[i]) == "repeat"
+            && !s.made.is_empty()
+        {
+            return Box::pin(self.set_boxes(s, params, &one.field, &names, false, Some(r#ref)))
+                .await?
+                .ok_or_else(|| Error::NotSet {
+                    detail: "could not find all choices in the added row".into(),
+                });
+        }
+        self.act(s, params.clone()).await
+    }
+
     /// A step of a `do`: as `act`, and a value of several names goes to the boxes of those names.
     async fn act_on(&mut self, s: &mut Session, params: ActParams) -> Result<ActionResult, Error> {
         if let Action::Set { fields, .. } = &params.action
@@ -4336,16 +4427,17 @@ impl Actor {
             && let [one] = fields.as_slice()
             && let Some(names) = names_in(&one.value)
         {
-            let boxed = Box::pin(self.set_boxes(s, &params, &one.field, &names, false)).await?;
+            let boxed =
+                Box::pin(self.set_boxes(s, &params, &one.field, &names, false, None)).await?;
             if let Some(done) = boxed {
                 return Ok(done);
             }
             let done = self.act(s, params.clone()).await;
             // A list further down the page is only opened once the `set` has scrolled to it.
             if done.as_ref().is_ok_and(|r| !r.ok)
-                && boxes(&self.fresh(s).await?, &names).is_some()
+                && boxes(&self.fresh(s).await?, &names, None).is_some()
                 && let Some(boxed) =
-                    Box::pin(self.set_boxes(s, &params, &one.field, &names, true)).await?
+                    Box::pin(self.set_boxes(s, &params, &one.field, &names, true, None)).await?
             {
                 return Ok(boxed);
             }

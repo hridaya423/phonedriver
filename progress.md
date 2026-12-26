@@ -16778,3 +16778,11 @@ Compared release builds based on cc4b23f92 in one Android 14 container with anim
 Median and maximum milliseconds include failures. Direct 18:45 went from 4020.5 / 7017 to 5287 / 7244. Explicit 07:15 with OK went from 3706 / 6799 to 8941.5 / 9724. With no keyboard, 7291.5 / 8712 became 9430.5 / 10282. WebView's change callback, Clock's running timer and a Notally database entry were correct 10/10 each on both. The explicit OK step searches the new row after the picker has already confirmed. It expanded the alarm ten times and scrolled six times. No second save. See round19/alarmfocus/verified.txt and steps.txt.
 
 On the measured Linux tree, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` passed with 490 tests passed and 34 ignored. The two edited Rust files have the same hashes after applying the change on bab1d21e0 with PR 139. The device comparison used the earlier base.
+
+## D1801. Keep Repeat in the alarm the job added
+
+On Android 14, ran `Alarm`, `Add alarm`, `Time = 07:15` and `Repeat = weekdays` with and without an explicit `OK` after the time. The runner alternated ten release pairs per case with all animation scales at 1. After the session closed, SQLite showed the two unchanged defaults and one enabled 07:15 alarm. Without OK, 3 of 10 baseline alarms had the weekday mask 31 and seven stopped at Repeat with mask 0. The revision saved weekdays 10 of 10 times. With OK both saved weekdays 10 of 10 times. The runner verified both restores.
+
+Median and worst milliseconds include failures. Without OK they rose from 6276 and 7236 to 7340 and 9030. With OK they rose from 6978 and 8662 to 7072 and 10529. The baseline uses the time picker change from D1670. The trial ends before setting a label.
+
+Ran `cargo fmt -p phonedriver --check`, `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` on Linux. All passed. A temporary probe also rejected tied or missing rows, duplicate or incomplete day controls, a shared Tuesday and Thursday reference, an unchecked Repeat with days visible, Vibrate and a menu. These were synthetic checks. The app trials used full day names.

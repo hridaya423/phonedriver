@@ -14019,3 +14019,9 @@ After switching to text entry, wait 400 ms before checking the window. Checking 
 Clock can also save the alarm and then show a confirmation message beside Add alarm. Discard the nearest neighbour if its resource ID ends in `/snackbar_text`. Filtering it out before choosing a neighbour made an unrelated time farther away look like the field's value.
 
 The delay applies to other typed time pickers too. Two matching reads cannot rule out a later resize. A missing keyboard can add 1.5 seconds per attempt plus polling and read time. No change to dial gestures or the confirmation tap.
+
+## D1801. Keep weekday taps in the newly added alarm (2026-12-26)
+
+Expanding a row or scrolling can turn a named Repeat step into a reference. Preserve the original name so the step can still choose days. A reference supplied by the caller keeps its usual meaning.
+
+Only a unique Repeat checkbox in the uniquely matched row qualifies. If days are visible, require Repeat on and seven distinct day controls before choosing any. Check the row, field and choices again after each tap. Stop on a lost match. Trying the ordinary set again could undo the first tap or change a different row.
