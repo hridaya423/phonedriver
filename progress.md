@@ -16827,3 +16827,17 @@ The native fixture accepted all ten colon labels and all ten changed hints. A ro
 In `python3 verify_controls.py positive7.log`, the single button saved 10/10 on each build, median and worst 2482.5 and 2543 ms on D1670 against 4124 and 4591 ms after. The list selected 10/10 on each with no filter edits, 2694 and 2955 ms against 2699 and 2883 ms.
 
 The final release without D1801 saved all ten full Clock jobs with OK, median 9132.8 ms and worst 10806 ms. Without OK it saved six and stopped at Repeat four times, median 8254 ms and worst 11678.7 ms. Those four left an enabled one-time 07:15 alarm. `python3 verify_dialog.py ./dialog1790v7/ok ./dialog1790v7/omit` verified the reply against the immediate and delayed database reads. No false successes or Label errors. Clock was restored.
+
+## D1801. Keep Repeat in the alarm the job added
+
+On Android 14, ran `Alarm`, `Add alarm`, `Time = 07:15` and `Repeat = weekdays` with and without an explicit `OK` after the time. The runner alternated ten release pairs per case with all animation scales at 1. After the session closed, SQLite showed the two unchanged defaults and one enabled 07:15 alarm. Without OK, 3 of 10 baseline alarms had the weekday mask 31 and seven stopped at Repeat with mask 0. The revision saved weekdays 10 of 10 times. With OK both saved weekdays 10 of 10 times. The runner verified both restores.
+
+Median and worst milliseconds include failures. Without OK they rose from 6276 and 7236 to 7340 and 9030. With OK they rose from 6978 and 8662 to 7072 and 10529. The baseline uses the time picker change from D1670. The trial ends before setting a label.
+
+Ran `cargo fmt -p phonedriver --check`, `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` on Linux. All passed. A temporary probe also rejected tied or missing rows, duplicate or incomplete day controls, a shared Tuesday and Thursday reference, an unchecked Repeat with days visible, Vibrate and a menu. These were synthetic checks. The app trials used full day names.
+
+### D1801 review, keep Repeat in saved jobs
+
+Reproduced the missing step with `do` in Clock, followed by `replay` with `save: true`. On cf9809464 the live job returned five successful steps and the database showed 07:15 with weekday mask 31. The saved file had four steps and ended at Time. The new recording keeps one manual Repeat step after a successful choice. Automatic replay of weekday selection remains unsupported.
+
+Ran the release on Android 14 ten times with OK and ten without. `python3 summary.py journal/green.log` verified 20 exact saves and 20 saved files with one Repeat instruction apiece. Each job sent ten taps. Starting replay at the final step in the first job of each variant stopped at step five with the requested schedule. Median and worst milliseconds were 7135.9 and 7582.2 without OK, 7103.8 and 9984.2 with OK. The original database rows matched after restore. Linux `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` passed. The formatted source hash matched the release build.

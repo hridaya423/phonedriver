@@ -14050,3 +14050,11 @@ The receipt proves what the app shows. A slow update, a changed layout or a miss
 A new Android activity can occupy another window without covering the page as a dialog. Wait while the front screen is unclear. If the editor is on a page, type and leave Save to the job. The strict confirmation checks apply only to dialogs. A dialog in the original window, including an iOS alert in the app tree, still needs separate actions. The error describes them. The daemon cannot prove from a window change that such an alert closed.
 
 Accept a changed hint on the named row and a value following the name with a space, colon and space, or comma and space. Compare the remaining text literally. The general check reader strips punctuation and can read a nearby control. Either could certify a different value, such as `-Run` for `Run`. A summary displayed only on another element can still leave a save unverified.
+
+## D1801. Keep weekday taps in the newly added alarm (2026-12-26)
+
+Expanding a row or scrolling can turn a named Repeat step into a reference. Preserve the original name so the step can still choose days. A reference supplied by the caller keeps its usual meaning.
+
+Only a unique Repeat checkbox in the uniquely matched row qualifies. If days are visible, require Repeat on and seven distinct day controls before choosing any. Check the row, field and choices again after each tap. Stop on a lost match. Trying the ordinary set again could undo the first tap or change a different row.
+
+Choosing several days goes through the `do` helper. A saved `act` can set a checkbox on or off, but it cannot reconstruct the row that `do` added and pick its days. Save one manual Repeat step after a successful choice. Replay must stop there and name the schedule. Recording the individual taps could toggle days on the wrong alarm.

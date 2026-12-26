@@ -518,7 +518,7 @@ impl Actor {
                     && matches!(p.action, Action::Tap { .. })
                 {
                     let way = *scroll_hint;
-                    if let Ok(done) = Box::pin(self.out_from_under(s, &p, way)).await {
+                    if let Ok(done) = Box::pin(self.out_from_under(s, &p, way, false)).await {
                         acted = Ok(done);
                     }
                 }
