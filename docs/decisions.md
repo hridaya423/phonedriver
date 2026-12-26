@@ -14000,6 +14000,16 @@ A field that rejects its value (a date given letters), first in the run: the fir
 
 **Limits.** A round chat button, a floating card with a margin, a bar under 80% of the web view, and a bar with a name of its own are not bars here: a tap on a control under one still presses it and says `ok`. An unnamed block of one control that the screen's edge cuts now counts as a bar for anything drawn over it. It takes a ref, so later refs are one higher. iOS Safari shares the pruning and was not run.
 
+## D1680. A sliding activity can have a clipped root (amends D1362)
+
+**Found.** Android 14 listed Display at x 70 on a 360 pt screen but clipped the root to the visible part. D1362 missed the offset. The tap for Dark theme went to x 379. A tap on the same switch after the page landed worked.
+
+**Choice.** Count an application window as moving if its size matches the screen within a point and either coordinate is more than a point from zero. On Android this keeps the content path from handing the page to the next step while it moves. A reply without a next step can still go out early. The next read then looks for two matching trees at rest until 600 ms from that reply. It uses the last read even if the page still moves.
+
+**Shown by.** Ten alternating runs per build on Android 14, animations at 1. With `Display` then `Dark theme = on`, Android reported night mode on 4 times on main and 10 with this change. With a tall cutout, main reported success 6 times and left night mode off all 10 times. The change turned it on all 10 times. The testbed logged 7 taps on button b2 instead of the switch on main and none with the change.
+
+**Limits.** A stationary dialog over a displaced screen-sized application still counts as moving if Android lists both. This can raise the ordinary hold from 50 to 100 ms. A chained action can wait until the content path falls back to frames, normally after 1,500 ms from the first change or an earlier timeout. These are separate from the 600 ms check. Auto-rotate worked 20 times on each build but its median rose from 3,624.5 to 3,804 ms.
+
 ## D1700. A phone's side gesture windows cover nothing, and a strip is looked along with its own drags (Android, 2026-12-25, amends D140)
 
 **Found.** On an Honor X8 (Android 13, MagicOS), `scroll` until `Row 150` of a numbered list failed 5 of 5 with `scroll target changed: covered` on `main`, and worked 5 of 5 on the build before the row jump. MagicOS keeps two system windows, 45 px wide, down the left and right edges for the back swipe (`GestureNavLeft`, `GestureNavRight`). `covered` left out bars along the top and bottom only, so every node as wide as the screen counted as covered. No emulator has these windows. On the same phone, `tap List` from a tab far along the testbed's row of tabs answered `no element matches "List"`, 5 of 5, on `main` and on 0.2.1: the six drags of a look were one sum for all ways, and the way right had spent them.

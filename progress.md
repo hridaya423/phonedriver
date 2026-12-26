@@ -16767,6 +16767,16 @@ Android 14 in a Linux container, Chromium WebView 125, animations on and read ba
 
 A page of rows that each sit alone in a block, with no bar: the same 7 of 10 taps landed on both builds, in 2 runs of 2 pages each. The three others are one row the foot of the screen cuts and one the head cuts, where Chromium gives the touch to the page and not to the button, and a `Row 29` that is refused because `Row 7` is on screen. `cargo fmt --check`, clippy with `-D warnings` and `cargo test --locked --workspace` pass on Linux.
 
+## D1680. Wait for the Settings window when Android clips its root
+
+A full-screen application window away from the origin now counts as moving even if Android clips the root to the screen. This keeps a following tap from using the switch position while Display slides in.
+
+Compared release builds of cc4b23f92 with and without the window check on the same Android 14 container. The runner alternated builds and set and checked all three animation scales at 1 before every run. For the Settings check, run `do ["Display", "Dark theme = on"]` from Settings with night mode off, then read `cmd uimode night`. With the patch, Android confirmed 10 of 10 changes at each inset. Main changed 4 of 10 with the standard inset and none with a tall cutout, reporting six false successes with the cutout. In the testbed, main pressed b2 seven times and the switch three times. The patch pressed the switch all ten times.
+
+Screen timeout, Display, Auto-rotate, a smaller freeform Settings window and dialog cancellation worked on both builds. Auto-rotate took 179.5 ms longer at the median over 20 runs per build. A synthetic tree with a displaced full-screen window behind a stationary dialog counts as moving. All 40 offset dialog runs logged Cancel. The window manager showed the offset after cancellation. Whether accessibility listed both windows during the dialog remains unknown.
+
+On macOS, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` exited 0.
+
 ## 2026-12-25: two faults only a real phone showed (D1700)
 
 An Honor X8 failed `scroll` until `Row 150` 5 of 5 on `main`, since its side gesture windows counted as covering the list, and every build said a tab off to the left was not there. `covered` now leaves out the system's own side strips, a row jump refused for anything but a cover falls back to a drag, and each way along a strip has six drags to itself. A loop of 5 runs per build on the phone: `Row 150` 0 of 5 on `main`, 5 of 5 now (569 to 744 ms); `List` 0 of 5 on `main`, 5 of 5 now (3.6 to 4.3 s). A draft that took only `android` and System UI as the strips' owner failed 0 of 5: `uiautomator dump --windows` shows theirs is `gesture`. `cargo test --locked -p phonedriver` on macOS: 57 and 284 passed, 0 failed. Not run: other phones with side windows, and the cost of the extra drags for a name that is nowhere.
