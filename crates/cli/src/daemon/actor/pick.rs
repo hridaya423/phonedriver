@@ -6,7 +6,7 @@
 
 use phonedriver_core::calendar::{CalendarNames, digit, fold};
 
-use super::observe::screen_against_last;
+use super::observe::{field_focused, keyboard_up, screen_against_last};
 use super::*;
 use crate::wire::PathPoint;
 
@@ -2210,6 +2210,10 @@ impl Actor {
         };
         if let (true, Some(mode)) = (fields(&now).is_empty(), mode(&now)) {
             Box::pin(self.act_now(s, sub(tap(mode)))).await?;
+            // Clock can list both fields in the old dial window for two reads, even 400 ms
+            // after the mode tap. Its resize then moves the hour away from the tap (API 34).
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            self.picker_rests(false).await?;
             now = self.fresh(s).await?;
         }
         if mode(&now).is_none() || fields(&now).is_empty() {
@@ -2259,6 +2263,7 @@ impl Actor {
                 };
                 let digits = names.map_or(digits.clone(), |names| names.written(&digits));
                 Box::pin(self.act_now(s, sub(typing_plain(field, digits)))).await?;
+                self.picker_rests(part == 0).await?;
             }
             if halves {
                 self.pick_half(s, hour >= 12, names, sub).await?;
@@ -2274,6 +2279,35 @@ impl Actor {
             part(shows.0),
             part(shows.1),
         )))
+    }
+
+    /// Waits for a picker to stop moving for the keyboard that typing into it brings up. While the keyboard slides
+    /// in, the tree can hold it partly below the screen and the dialog where it was, for two reads alike; the dialog
+    /// then goes 90 points up (API 34), and a tap aimed before that misses.
+    async fn picker_rests(&mut self, hour: bool) -> Result<(), Error> {
+        let bottom = self.screen_size().h + 1.0;
+        let expect_keyboard = hour && !self.keyboard_hidden;
+        let device = self.device()?;
+        let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+        let mut tree = device.tree().await?;
+        loop {
+            tokio::time::sleep(TREE_STEP).await;
+            let again = device.tree().await?;
+            let expired = Instant::now() >= until;
+            let due = expect_keyboard && field_focused(&again) && !keyboard_up(&again);
+            let still = again.agrees(&tree)
+                && again.windows.iter().zip(&tree.windows).all(|(a, b)| {
+                    a.bounds == b.bounds
+                        && (a.kind != "input_method" || a.bounds.y + a.bounds.h <= bottom)
+                });
+            if still && (!due || expired) {
+                return Ok(());
+            }
+            if expired {
+                return Err(not_picked("the time picker is still moving"));
+            }
+            tree = again;
+        }
     }
 
     /// The hour and the minute a time picker in its text input shows. Material Components shows one of the two as

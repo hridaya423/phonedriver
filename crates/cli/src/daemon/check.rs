@@ -211,7 +211,13 @@ fn neighbour(now: &Rendered, i: usize) -> Option<&str> {
             && n.role != Role::SecureField
     };
     beside_of(now, i, says, |n| says(n) && n.actions.is_empty())
-        .and_then(|j| text(&now.elements[j]))
+        .map(|j| &now.elements[j])
+        .filter(|n| {
+            !n.id
+                .as_deref()
+                .is_some_and(|id| id.ends_with("/snackbar_text"))
+        })
+        .and_then(text)
 }
 
 /// What is beside element `i` (D113): of the elements with its parent, the nearest one on its row and to its right

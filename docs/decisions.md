@@ -14009,3 +14009,13 @@ A field that rejects its value (a date given letters), first in the run: the fir
 **Shown by.** The Honor X8, the testbed's own list and tabs, 5 runs per build, turn about with an app restart before each. `Row 150`: 0.2.1 5 of 5 at 8.1 s, before the jump 5 of 5 at 4.5 s, `main` 0 of 5, this 5 of 5 at 0.64 s. `List`: 0 of 5, 0 of 5, 0 of 5, this 5 of 5 at 4.0 s.
 
 **Limits.** A tap on a name that is nowhere can now drag a strip up to 12 times where it stopped at 6 in all. The long press by name and the direct fill of a field use the same `covered` and were not run on this phone.
+
+## D1670. Let the time picker finish moving before the next input (2026-12-26)
+
+Android 14 Clock exposed the hour and minute fields while the window still had the dial's bounds. A tap aimed at the old hour position missed after a 34-point shift. The recovery swipe began outside the dialog and dismissed it. Later, the keyboard moved the dialog up another 90 points. Two reads could agree while the keyboard still extended to y 791 on a 640-point display.
+
+After switching to text entry, wait 400 ms before checking the window. Checking immediately still missed once in four attempts. Before touching the hour, and after typing each part, require two agreeing trees with the same window bounds and the keyboard bottom within one point of the screen. Stop if the picker still moves at the deadline. Only the hour waits for a focused field's keyboard to appear. A stable screen without a keyboard can proceed at the deadline.
+
+Clock can also save the alarm and then show a confirmation message beside Add alarm. Discard the nearest neighbour if its resource ID ends in `/snackbar_text`. Filtering it out before choosing a neighbour made an unrelated time farther away look like the field's value.
+
+The delay applies to other typed time pickers too. Two matching reads cannot rule out a later resize. A missing keyboard can add 1.5 seconds per attempt plus polling and read time. No change to dial gestures or the confirmation tap.
