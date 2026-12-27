@@ -127,6 +127,7 @@ impl Actor {
 
     /// Keeps the newest tree any read made, with the event count it is good for.
     pub(super) fn see(&self, tree: &RawTree, heard: u64) {
+        self.note_banner(tree);
         let mut seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
         let serial = seen.as_ref().map_or(0, |s| s.serial) + 1;
         *seen = Some(Seen {
@@ -575,7 +576,15 @@ impl Actor {
     /// The refusal of a touch because the system drew over the app: a notification that came down on its own.
     pub(super) fn under_a_banner(&self, e: &Error) -> bool {
         let over = self.took_words(Took::App, Some("com.android.systemui"));
-        matches!(e, Error::Refused { detail } if detail.starts_with(&over))
+        match e {
+            Error::Refused { detail } => {
+                detail.starts_with(&over)
+                    || detail.starts_with(phonedriver_core::device::AIM_CHANGED)
+            }
+            // As it comes down its window covers the whole app for a moment, and nothing is touched under it.
+            Error::OffScreen { covered_by, .. } => covered_by.is_some() && self.banner_over(),
+            _ => false,
+        }
     }
 
     /// Whether a notification lies over the app on the newest tree read.
@@ -590,6 +599,7 @@ impl Actor {
     /// Waits for a notification that covers the app to go up again.
     pub(super) async fn banner_gone(&mut self, s: &mut Session) -> Result<(), Error> {
         let until = Instant::now() + BANNER_WAIT;
+        let mut clear = 0;
         while Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let device = self.device()?;
@@ -597,7 +607,9 @@ impl Actor {
             let tree = device.tree().await?;
             let over = taken::over_front(&tree, self.screen_size()).is_some();
             self.aim_read(&tree, heard);
-            if !over {
+            // Clock's comes back about 0.45 s after it went (Android 14).
+            clear = if over { 0 } else { clear + 1 };
+            if clear == 2 {
                 break;
             }
         }
@@ -623,7 +635,7 @@ impl Actor {
         }
     }
 
-    fn app_called(&self, package: &str) -> String {
+    pub(super) fn app_called(&self, package: &str) -> String {
         if package == "com.apple.springboard" {
             return "the home screen".to_string();
         }

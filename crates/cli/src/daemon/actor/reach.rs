@@ -30,6 +30,18 @@ const DECLINES: &[&str] = &[
 /// How many of `DECLINES` a page that an app opens on is answered with; the rest close what may be the app's own.
 const FIRST: usize = 6;
 
+/// The answers that turn an offer down and are no control of an app's own. On a page with no dialog in front only
+/// these are pressed: the row of an alarm due soon in Clock has a `Dismiss` that turns the alarm off (Android 14).
+const OFFERS: &[&str] = &[
+    "Not now",
+    "No thanks",
+    "No, thanks",
+    "Maybe later",
+    "Remind me later",
+    "Stay signed out",
+    "Use without an account",
+];
+
 /// How many screens back a form that was typed in may be.
 const FORM_PAGES: usize = 4;
 
@@ -1755,6 +1767,8 @@ const TITLE_PART: f32 = 0.25;
 const PAGE_WAIT: Duration = Duration::from_secs(2);
 // WebView 125 can list a part of a page, or nothing, for as long as the page is open.
 pub(super) const PAGE_LISTS: Duration = Duration::from_secs(3);
+/// A box refused because of a notification was not touched, and each change to an alarm due soon brings another one.
+const BANNERS_PER_BOX: usize = 3;
 /// The most drags one `move` takes.
 const HOPS: usize = 12;
 
@@ -2341,26 +2355,33 @@ impl Actor {
             .chain(&passed)
             .chain(s.pages.iter().rev().take(FORM_PAGES))
             .any(|page| page.header.app == here.header.app && editing(page));
-        let mut declined = unasked(params, params.action.clone());
-        declined.expect.clone_from(&params.expect);
-        declined.expect.extend(
-            DECLINES
-                .iter()
-                .filter(|d| !typed || !matches!(**d, "Close" | "Dismiss"))
-                .map(|d| Order::Dismiss((*d).into()).to_string()),
-        );
-        if !params.expect.iter().any(|o| o.starts_with("alerts:")) {
-            declined.expect.push("alerts:deny".into());
+        self.cleared = None;
+        for (answers, page) in [(DECLINES, false), (OFFERS, true)] {
+            let mut declined = unasked(params, params.action.clone());
+            declined.expect.clone_from(&params.expect);
+            declined.expect.extend(
+                answers
+                    .iter()
+                    .filter(|d| !typed || !matches!(**d, "Close" | "Dismiss"))
+                    .map(|d| Order::Dismiss((*d).into()).to_string()),
+            );
+            if !params.expect.iter().any(|o| o.starts_with("alerts:")) {
+                declined.expect.push("alerts:deny".into());
+            }
+            let note = self.clear_way(s, &declined, target.clone(), page).await?;
+            self.cleared = match (self.cleared.take(), note) {
+                (Some(had), Some(note)) => Some(format!("{had} · {note}")),
+                (had, note) => had.or(note),
+            };
         }
-        let cleared = self.clear_way(s, &declined, target.clone()).await?;
         let said = |r: ActionResult, how: &str| ActionResult {
             summary: format!("{}{how}", r.summary),
             ..r
         };
-        if let Some(note) = &cleared {
+        if self.cleared.is_some() {
             let done = self.act_on(s, params.clone()).await;
             if !lost(&done, &target) {
-                return done.map(|r| Some(said(r, &format!(" · first {note}"))));
+                return done.map(Some);
             }
         }
         let now = self.fresh(s).await?;
@@ -2648,7 +2669,7 @@ impl Actor {
         );
         let next = next.unwrap_or(nothing);
         let mut notes: Vec<String> = Vec::new();
-        notes.extend(self.clear_way(s, &declined, next.clone()).await?);
+        notes.extend(self.clear_way(s, &declined, next.clone(), true).await?);
         let mut turned = Vec::new();
         for _ in 0..WELCOME_PAGES {
             let now = self.fresh(s).await?;
@@ -2675,7 +2696,7 @@ impl Actor {
                 "went through its welcome with {}",
                 turned.join(", ")
             ));
-            notes.extend(self.clear_way(s, &declined, next).await?);
+            notes.extend(self.clear_way(s, &declined, next, true).await?);
         }
         Ok((!notes.is_empty()).then(|| notes.join(" · ")))
     }
@@ -2715,7 +2736,7 @@ impl Actor {
                 text: "\u{1}".into(),
                 role: None,
             };
-            let note = self.clear_way(s, &allows, nothing).await?;
+            let note = self.clear_way(s, &allows, nothing, true).await?;
             return Ok(note.map(|_| format!("allowed {asked}, which this needs to tell the user")));
         }
         // Told no, an app may keep nothing, and a second no is for good: it opens the system's settings from then on.
@@ -2733,7 +2754,7 @@ impl Actor {
             text: "\u{1}".into(),
             role: None,
         };
-        let note = self.clear_way(s, &denies, nothing).await?;
+        let note = self.clear_way(s, &denies, nothing, true).await?;
         // An app told no says why it asked, and offers the system's page or a way past.
         let now = self.fresh(s).await?;
         // Observed with Fossify Music Player: told no it closes, and the steps after it went on in the app behind.
@@ -3991,7 +4012,19 @@ impl Actor {
         for &(at, ref label, want) in &all {
             let is = |now: &Rendered| now.index_of(at).map(|i| on(&now.elements[i]));
             if is(&now) == Some(!want) {
-                let tapped = Box::pin(self.act_now(s, tap(at))).await;
+                self.setting_boxes = true;
+                let mut tapped = Box::pin(self.act_now(s, tap(at))).await;
+                for _ in 0..BANNERS_PER_BOX {
+                    if !matches!(&tapped, Err(e) if self.under_a_banner(e)) {
+                        break;
+                    }
+                    if let Err(e) = self.banner_gone(s).await {
+                        tapped = Err(e);
+                        break;
+                    }
+                    tapped = Box::pin(self.act_now(s, tap(at))).await;
+                }
+                self.setting_boxes = false;
                 last = Some(tapped.map_err(|e| {
                     if required.is_some() && last.is_some() {
                         Error::NotSet {

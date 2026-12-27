@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
+    App, AppId, AppOp, Button, Capabilities, Click, ClipboardOp, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
     DeviceScreen, DisplayMode, FieldWindow, FillField, Filled, FrameRef, Gesture, Image,
     ImageFormat, Installed, Key, LogReply, LogRequest, PageSpot, Profile, Quality, Recorded,
@@ -280,16 +280,20 @@ fn long_click_request(
     if covered(fresh, window.id, node.bounds) {
         return Err(Refusal::Covered);
     }
+    Ok(named_request("long_click", app, id, node))
+}
+
+/// A request that asks the platform's own action of one node, by the identity, window, class and area it was read with.
+fn named_request(op: &str, app: &AppId, id: &str, node: &RawNode) -> Value {
     let b = node.bounds;
-    let package = app.0.as_str();
-    Ok(json!({
-        "op": "long_click",
+    json!({
+        "op": op,
         "node": id,
-        "window": window.id,
-        "package": package,
+        "window": node.window,
+        "package": app.0,
         "class": &node.class,
         "area": [b.x, b.y, b.x + b.w, b.y + b.h],
-    }))
+    })
 }
 
 /// Whether a window of the read is drawn over `bounds` of window `id`: one with a higher layer that meets it. The
@@ -1233,6 +1237,41 @@ impl DeviceInput for AndroidDevice {
             .timed(Op::Gesture, request, std::time::Duration::ZERO)
             .await?;
         long_click_reply(app, target, &reply)
+    }
+    async fn click(&self, app: &AppId, target: &RawNode) -> Result<bool> {
+        let Some(id) = target.source_id.as_deref() else {
+            return Ok(false);
+        };
+        let mut request = named_request("click", app, id, target);
+        let aimed = self
+            .aim
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| at.elapsed() < AIM_LIFE);
+        if let Some((windows, _)) = aimed {
+            request["aim"] = windows.into();
+        }
+        let reply = self
+            .timed(Op::Gesture, request, std::time::Duration::ZERO)
+            .await?;
+        if reply["aim_changed"].as_bool() == Some(true) || reply["refused"] == "covered" {
+            return Err(Error::Refused {
+                detail: phonedriver_core::device::AIM_CHANGED.into(),
+            });
+        }
+        if reply["refused"].is_string() {
+            return Ok(false);
+        }
+        match reply["dispatched"].as_bool() {
+            Some(true) => Ok(true),
+            _ => Err(Error::Refused {
+                detail: "Android was asked to press the control and did not confirm it, so it may or may not have been pressed".into(),
+            }),
+        }
+    }
+    fn take_clicks(&self) -> Vec<Click> {
+        self.control.take_clicks()
     }
     /// Sets the text of each of `fields`, in one request, with `ACTION_SET_TEXT`: the agent refreshes each node on a
     /// walk taken for it and asks the platform once per field, without focusing any of them and without a touch

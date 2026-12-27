@@ -1476,8 +1476,24 @@ impl Actor {
                     m.yield_around(at, TOUCH_RADIUS);
                 }
                 let t = Instant::now();
+                let meant = found
+                    .as_ref()
+                    .filter(|_| {
+                        device.info().id.starts_with("android:")
+                            && semantic.is_none()
+                            && long.is_none()
+                            && count.unwrap_or(1) == 1
+                            && !matches!(target, Target::Point { .. })
+                    })
+                    .and_then(|e| self.meant(s, e.r#ref));
+                device.take_clicks();
+                let itself = match &meant {
+                    Some(meant) => self.pressed_itself(&*device, meant).await?,
+                    None => false,
+                };
                 let sent = match &semantic {
                     Some((app, node)) => self.watching(device.long_click(app, node)).await,
+                    None if itself => Ok(()),
                     None => {
                         self.watching(device.gesture(gesture::tap(at, count.unwrap_or(1), long)))
                             .await
@@ -1524,6 +1540,9 @@ impl Actor {
                     && r.observation.kind == Kind::Diff
                     && r.observation.text.is_empty();
                 let target = found.as_ref().map(|e| e.r#ref);
+                if let (Some(meant), Some(line), true) = (meant, &element, p.settle) {
+                    self.landed(&*device, meant, &short(line)).await?;
+                }
                 if !p.settle || unanswering(&r) {
                     return Ok(landed(r));
                 }

@@ -14058,3 +14058,22 @@ Expanding a row or scrolling can turn a named Repeat step into a reference. Pres
 Only a unique Repeat checkbox in the uniquely matched row qualifies. If days are visible, require Repeat on and seven distinct day controls before choosing any. Check the row, field and choices again after each tap. Stop on a lost match. Trying the ordinary set again could undo the first tap or change a different row.
 
 Choosing several days goes through the `do` helper. A saved `act` can set a checkbox on or off, but it cannot reconstruct the row that `do` added and pick its days. Save one manual Repeat step after a successful choice. Replay must stop there and name the schedule. Recording the individual taps could toggle days on the wrong alarm.
+
+## D1830. Press the control itself where something else may take the finger (2026-12-27, amends D150, D1396, D1421)
+
+**Found.** Two jobs could report a success that did not happen, both on Android 14.
+
+An alarm due within about half an hour was saved switched off, with `do` answering ok. Clock gives the row of such an alarm its own `Dismiss`. When `Repeat` was out of sight, `reach` pressed any of its `DECLINES` it found on the page, `Dismiss` among them, and dropped the note of what it had pressed. Clock logged `Disabling parent alarm`. This happened in 6 of 6 runs.
+
+A tap on a link or button under a web page's floating card pressed the card. The accessibility tree lists what lies on a page and not what is painted on top.
+
+**Choice.**
+
+- With no dialog in front, `reach` presses only `OFFERS`: words that turn an offer down and are no control of an app's own. The full `DECLINES` list is kept for dialogs and alerts. What was pressed is added to the summary of the step, or of the step before when the step failed.
+- The agent has an op `click` beside `long_click`. It checks the same identity, window, class and area, and then asks the platform's own click of that node, once. The daemon uses it where the point is in doubt: the named control is in a web page, the control is in a dialog that shares the screen with the keyboard, a system window lay over the app in the last 30 s, or the box is one of a set that is being ticked. Everywhere else a finger is sent as before. The approval guard looks first in both cases.
+- The agent tells of each `TYPE_VIEW_CLICKED` by window, app and node identity, never by text. When a click went to another app and none to the control, the tap fails and names that app.
+- Clock takes its notification down and puts it up again about 0.45 s later, so a banner counts as gone after two clear looks 500 ms apart. A tap refused because of one was not sent, and is tried again.
+
+**Why not press the node every time.** A finger exercises what a person would use, and some controls answer a touch and offer no click. Chromium sends no click event (WebView 125), so on a page the receipt proves nothing and the press is all there is.
+
+**Hidden overlays.** Detecting overlap in the tree missed a banner marked `aria-hidden`. The page logged `covered` when the reply said it tapped Newsletter. The button itself still had an identity and offered a click. Use that click for named web controls even when nothing else is listed at the point. If Android refuses the node, stop without falling back to a touch. Explicit coordinates, text fields, menus and controls without a click action still use touch. iOS has no such op and keeps its existing tap path.

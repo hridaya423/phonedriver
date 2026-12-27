@@ -145,14 +145,16 @@ impl Actor {
         Ok(Some(r))
     }
 
-    /// Answers what is in front of `target` as `params` orders, with the page rule on, and says what was done.
+    /// Answers what is in front of `target` as `params` orders, with the page rule as `page` says, and says what was
+    /// done.
     pub(super) async fn clear_way(
         &mut self,
         s: &mut Session,
         params: &ActParams,
         target: Target,
+        page: bool,
     ) -> Result<Option<String>, Error> {
-        let mut st = Standing::of(params, true, s.last.clone())?;
+        let mut st = Standing::of(params, page, s.last.clone())?;
         st.next = Some(target);
         let Dismissals {
             done,

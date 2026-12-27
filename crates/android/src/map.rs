@@ -1,6 +1,6 @@
 //! Translation between the `Device` port's types and the agent's wire format.
 
-use phonedriver_core::device::{Button, DeviceEvent, Gesture, Key, TextInput};
+use phonedriver_core::device::{Button, Click, DeviceEvent, Gesture, Key, TextInput};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::{Scale, Size};
 use phonedriver_core::raw::RawTree;
@@ -112,6 +112,15 @@ pub fn text_request(t: &TextInput) -> Value {
         request["sensitive"] = true.into();
     }
     request
+}
+
+/// The view an event of the agent says took a click.
+pub fn click(v: &Value) -> Option<Click> {
+    (v["ev"] == "clicked").then(|| Click {
+        window: v["w"].as_i64().unwrap_or(-1) as i32,
+        package: v["pkg"].as_str().map(str::to_string),
+        node: v["n"].as_str().map(str::to_string),
+    })
 }
 
 /// Maps an event the agent pushed on the control stream; unknown events are ignored.

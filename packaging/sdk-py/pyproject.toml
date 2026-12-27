@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phonedriver-sdk"
-version = "0.2.1"
+version = "0.2.5"
 description = "Write a mobile test in Python: a direct client of phonedriver's daemon, with no model in the loop."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -16841,3 +16841,29 @@ Ran `cargo fmt -p phonedriver --check`, `cargo clippy --locked -p phonedriver --
 Reproduced the missing step with `do` in Clock, followed by `replay` with `save: true`. On cf9809464 the live job returned five successful steps and the database showed 07:15 with weekday mask 31. The saved file had four steps and ended at Time. The new recording keeps one manual Repeat step after a successful choice. Automatic replay of weekday selection remains unsupported.
 
 Ran the release on Android 14 ten times with OK and ten without. `python3 summary.py journal/green.log` verified 20 exact saves and 20 saved files with one Repeat instruction apiece. Each job sent ten taps. Starting replay at the final step in the first job of each variant stopped at step five with the requested schedule. Median and worst milliseconds were 7135.9 and 7582.2 without OK, 7103.8 and 9984.2 with OK. The original database rows matched after restore. Linux `cargo clippy --locked -p phonedriver --lib -- -D warnings` and `cargo test --lib --locked -p phonedriver -- actor::reach::` passed. The formatted source hash matched the release build.
+
+## Release 0.2.5 (2026-12-26)
+
+Every version string moved from 0.2.1 to 0.2.5, except the site's, which says what npm serves and follows the npm publish. `CHANGELOG.md` gained the changes merged on 25 and 26 December. The two problems it listed as known at first are fixed, see D1830 below.
+
+Speed against 0.2.1 is in `docs/bench/speed.md`, raw samples in `docs/bench/data/speed-2026-12-26`. The Honor X8 and the iOS Simulator were not timed on this build.
+
+### D1830, the two false successes
+
+Android 14, release build. `Alarm`, `Add alarm`, `Time`, `OK`, `Repeat = weekdays`, `Label` was checked in Clock's database after every run. Before: 6 of 6 alarms due in 20 minutes were wrong and reported ok. After: 29 of 29 finished jobs were right and reported ok (8 with `OK` and 13 without it due soon, 8 three hours ahead). One earlier batch hit the runner's time limit and gave no result.
+
+The first fix passed 10 of 10 runs on each of ten Chromium WebView fixtures. The page logged the click on a button under a card in either document order, above a card, inside a card, under a label, far down the page, in plain view, at an edge and under a moving card. The payment case held for approval without a click. A separate fixture hid its banner with `aria-hidden` and still caught the tap.
+
+An ordinary visible tap took as long as before: medians of five were 1402, 1396 and 1409 ms on the build before, 1448, 1387 and 1381 ms on this one, alternating.
+
+Linux: `cargo clippy --all-targets -- -D warnings` was clean and every test suite passed. `guard_property::` and `secret_property::` passed. Guard breaks B1 and B11 and secrets break B1 failed them as they should. Break B1 of the guard had stopped matching its line and was repaired.
+
+On resuming the release, checked the saved source and Android jar against the Linux build box with SHA-256. The repaired B1 mutation caused three guard failures. With the original code restored, `cargo test --locked -p phonedriver --test all -- guard_property:: guard::two_guarded_taps secret_property::` passed all 11 tests. Rechecked the Clock database records from the archived run. The earlier build returned ok with the alarm disabled. The last three jobs without OK all saved the requested time, weekdays, enabled flag and label.
+
+`webrun.py land12 hiddenax,cover,visible,pay 1` reproduced a false success on the hidden banner. The page logged `covered` for Newsletter. The other three cases passed. Changed named web taps to use the control even when Android reports no overlap. A refused direct click on a web control now stops the tap. Click reports match node IDs within their window.
+
+On the final Android 14 build, `webrun.py land13 hiddenax,cover,visible,pay 1` passed all four cases and the three rounds of eleven fixtures passed all 33. The page logged the correct button in all four hidden-banner trials and no click in all four payment trials, which asked for approval. The direct click does not apply to coordinate taps, text fields, menus or elements without a click action.
+
+Nine distinct Clock jobs passed on the same binary. Ran `alarm.sh land13` with OK at 20 and 180 minutes and without OK at 20 minutes. Checked the raw database rows immediately and after three seconds against each requested time, weekday mask 31, enabled flag 1 and label Run. The second archive included one duplicate from the first run, excluded from the count. The runner restored the original database.
+
+`cargo test --locked --workspace` on Linux passed 491 tests with 34 ignored. `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` and `git diff --check` passed. The npm launcher passed four tests and `mcp-publisher validate` accepted server.json. Release pending the updated checks on #145, merge, v0.2.5 tag and installation check. npm still serves 0.2.1.

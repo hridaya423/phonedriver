@@ -14,6 +14,7 @@ import android.view.Display;
 import android.view.FrameStats;
 import android.view.WindowContentFrameStats;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityRecord;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -56,6 +57,7 @@ final class Accessibility {
 
     private static UiAutomation automation;
     private static Method sourceNodeId;
+    private static Method eventNodeId;
     private static boolean kicked;
     private static volatile boolean afterWake;
     private static volatile boolean sawWindows;
@@ -100,6 +102,8 @@ final class Accessibility {
         try {
             sourceNodeId = AccessibilityNodeInfo.class.getDeclaredMethod("getSourceNodeId");
             sourceNodeId.setAccessible(true);
+            eventNodeId = AccessibilityRecord.class.getDeclaredMethod("getSourceNodeId");
+            eventNodeId.setAccessible(true);
         } catch (NoSuchMethodException e) {
             System.err.println("getSourceNodeId unavailable, refs will not survive recycling");
         }
@@ -144,6 +148,9 @@ final class Accessibility {
                 lane.stir();
             }
             Control c = lane.control;
+            if (c != null && type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                c.event(clicked(event));
+            }
             if (!windows || c == null) {
                 continue;
             }
@@ -157,6 +164,23 @@ final class Accessibility {
             }
             c.event(e);
         }
+    }
+
+    /** Which view the platform says took a click: its window, app and identity, never its text (decision D1830). */
+    private static JSONObject clicked(AccessibilityEvent event) {
+        JSONObject e = Json.put(new JSONObject(), "ev", "clicked");
+        Json.put(e, "w", event.getWindowId());
+        if (event.getPackageName() != null) {
+            Json.put(e, "pkg", event.getPackageName().toString());
+        }
+        try {
+            if (eventNodeId != null) {
+                Json.put(e, "n", String.valueOf(eventNodeId.invoke(event)));
+            }
+        } catch (ReflectiveOperationException unnamed) {
+            return e;
+        }
+        return e;
     }
 
     private static void clearCache() throws Exception {
@@ -523,12 +547,21 @@ final class Accessibility {
      * sent for each check that failed first.
      */
     static JSONObject longClick(JSONObject q) throws Exception {
+        return act(q, AccessibilityNodeInfo.ACTION_LONG_CLICK);
+    }
+
+    /** As {@link #longClick}, for {@code ACTION_CLICK} (decision D1830). */
+    static JSONObject click(JSONObject q) throws Exception {
+        return act(q, AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    private static JSONObject act(JSONObject q, int action) throws Exception {
         JSONObject r = new JSONObject();
-        Named n = named(q, displayWindows(), AccessibilityNodeInfo.ACTION_LONG_CLICK);
+        Named n = named(q, displayWindows(), action);
         if (n.refused != null) {
             return r.put("refused", n.refused);
         }
-        return r.put("dispatched", n.node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK));
+        return r.put("dispatched", n.node.performAction(action));
     }
 
     /**

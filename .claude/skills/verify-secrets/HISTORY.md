@@ -211,3 +211,5 @@ One paragraph per run, oldest first, moved out of `SKILL.md` unchanged. Add a ne
 2026-12-24, D1421, Linux: `do` on iOS no longer closes a form that holds typed text, and a text that differs from what was asked in sentence capitals only counts as set. `_property::` passed in the full run, and break B1 failed it as it should. Sync commit not moved.
 
 2026-12-25, D1495, Linux: `do` writes field lines that follow each other in one request; a step with a secret is never merged. `_property::` passed in the full run, and break B1 failed it as it should. Sync commit not moved.
+
+2026-12-27, D1830, Linux: the agent tells which view took a click by window, app and identity, never its text. `secret_property::` passed, and break B1 failed it as it should. Sync commit not moved.

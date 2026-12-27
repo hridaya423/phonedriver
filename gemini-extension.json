@@ -1,11 +1,11 @@
 {
   "name": "phonedriver",
-  "version": "0.2.1",
+  "version": "0.2.5",
   "description": "Let Gemini CLI see and control Android phones and iPhones: it reads the screen as text and taps, types and swipes.",
   "mcpServers": {
     "phonedriver": {
       "command": "npx",
-      "args": ["-y", "phonedriver@0.2.1", "mcp"]
+      "args": ["-y", "phonedriver@0.2.5", "mcp"]
     }
   }
 }

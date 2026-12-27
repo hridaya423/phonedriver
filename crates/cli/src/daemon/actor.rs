@@ -395,6 +395,8 @@ pub fn spawn(
         claims: Mutex::new(Vec::new()),
         guard_view: None,
         front_seen: Mutex::new(None),
+        banner_at: Mutex::new(None),
+        tapped_before: None,
         aimed: None,
         aimed_panels: None,
         pictures: Vec::new(),
@@ -409,6 +411,8 @@ pub fn spawn(
         asked: Vec::new(),
         owed: None,
         passed: Vec::new(),
+        cleared: None,
+        setting_boxes: false,
         hunted: Vec::new(),
         stuck: None,
         once_spent: false,
@@ -557,6 +561,10 @@ struct Actor {
     guard_view: Option<(Duration, Rendered)>,
     /// The front window and call banner of the newest tree read, and how many window events had arrived when it began.
     front_seen: Mutex<Option<aim::Seen>>,
+    /// When a system window was last seen over the app (decision D1830).
+    banner_at: Mutex<Option<Duration>>,
+    /// The identities of the last tapped control and all in it: a click on it may be told of after the next tap.
+    tapped_before: Option<(i32, HashSet<String>)>,
     /// The front application window the call in hand was aimed at, from its first read (decision D362).
     aimed: Option<phonedriver_core::taken::Front>,
     /// The System UI panels over the app at the aimed call's first read, which a touch with no element may go into
@@ -586,6 +594,11 @@ struct Actor {
     owed: Option<Crashed>,
     /// The screens the last look for a text passed without finding it.
     passed: Vec<Rendered>,
+    /// What was dismissed on the way to the control of this step, until its reply says it.
+    cleared: Option<String>,
+    /// The tap is for a box of a row that may still be unfolding: Clock's weekdays took no finger for 0.4 s after the
+    /// tap on Repeat in 6 of 9 runs (Android 14).
+    setting_boxes: bool,
     /// The controls a `do` opened, and left again, looking for a step's own.
     hunted: Vec<String>,
     /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
@@ -661,6 +674,7 @@ pub mod env;
 mod faults;
 mod finding;
 mod jumps;
+mod landed;
 mod layout;
 mod linked;
 mod live;

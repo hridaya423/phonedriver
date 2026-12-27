@@ -1,11 +1,11 @@
 //! The control stream: requests with ids, replies matched by id, pushed events.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use phonedriver_core::device::DeviceEvent;
+use phonedriver_core::device::{Click, DeviceEvent};
 use phonedriver_core::error::{DeviceId, Error, Op};
 use phonedriver_core::fault::Faults;
 use serde_json::Value;
@@ -25,6 +25,8 @@ type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 /// until the kernel gave up on the connection, and every other call on the device queued behind it.
 const NO_REPLY_MARGIN: Duration = Duration::from_secs(30);
 
+const CLICKS_KEPT: usize = 64;
+
 pub struct Control {
     device: DeviceId,
     writer: tokio::sync::Mutex<OwnedWriteHalf>,
@@ -33,6 +35,7 @@ pub struct Control {
     reader: JoinHandle<()>,
     faults: watch::Receiver<Faults>,
     events: broadcast::Sender<DeviceEvent>,
+    clicks: Arc<Mutex<VecDeque<Click>>>,
 }
 
 struct Answering<'a> {
@@ -76,6 +79,8 @@ impl Control {
         let waiting = pending.clone();
         let (heard, faults) = watch::channel(Faults::default());
         let told = events.clone();
+        let clicks = Arc::new(Mutex::new(VecDeque::new()));
+        let clicked = clicks.clone();
         let reader = tokio::spawn(async move {
             while let Ok(frame) = read_frame(&mut read).await {
                 if let Some(id) = frame["id"].as_u64() {
@@ -87,6 +92,12 @@ impl Control {
                     if let Some(tx) = sender {
                         let _ = tx.send(frame);
                     }
+                } else if let Some(click) = map::click(&frame) {
+                    let mut all = clicked.lock().unwrap_or_else(|e| e.into_inner());
+                    if all.len() == CLICKS_KEPT {
+                        all.pop_front();
+                    }
+                    all.push_back(click);
                 } else if !faults::hear(&heard, &frame)
                     && let Some(event) = map::event(&frame, density)
                 {
@@ -105,7 +116,14 @@ impl Control {
             reader,
             faults,
             events: told,
+            clicks,
         }
+    }
+
+    /// The clicks the platform told of since this was last asked, oldest first.
+    pub fn take_clicks(&self) -> Vec<Click> {
+        let mut all = self.clicks.lock().unwrap_or_else(|e| e.into_inner());
+        all.drain(..).collect()
     }
 
     /// Whether the stream from the agent has ended or was given up.
