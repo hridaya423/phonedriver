@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceApps, DeviceCore,
+    App, AppExit, AppId, AppOp, Button, Click, ClipboardOp, Device, DeviceApps, DeviceCore,
     DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
     DeviceScreen, FieldWindow, FillField, Filled, FrameRef, Gesture, Image, Installed, Key,
     LogReply, LogRequest, PageSpot, Quality, Recorded, Result, ScreenState, ShellReply,
@@ -499,6 +499,13 @@ impl DeviceInput for Stoppable {
     async fn long_click(&self, app: &AppId, target: &RawNode) -> Result<()> {
         self.gate()?;
         self.inner.long_click(app, target).await
+    }
+    async fn click(&self, app: &AppId, target: &RawNode) -> Result<bool> {
+        self.gate()?;
+        self.inner.click(app, target).await
+    }
+    fn take_clicks(&self) -> Vec<Click> {
+        self.inner.take_clicks()
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.gate()?;

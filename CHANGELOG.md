@@ -4,12 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## 0.2.5
 
-The biggest change is `do`, which takes a whole job in one call. Replies come sooner on every platform. Two known problems are listed first, because each can report a success that did not happen.
-
-### Known problems
-
-- **On Android, an alarm set to ring within about half an hour can be saved switched off** while the reply says it worked. It happened in 2 of 5 runs of `Alarm`, `Add alarm`, `Time = …`, `Repeat = weekdays`, `Label = …` with the time 20 minutes ahead, on Android 14's Clock. The build before the last fixes did it too. With a time hours ahead, 20 of 20 were right. Check an alarm for the next half hour by hand.
-- **A tap on something under a web page's banner can press the banner** and be reported as the thing you named. A bar that phonedriver recognises is refused; a floating card or a round button is not.
+The biggest change is `do`, which takes a whole job in one call. Replies come sooner on every platform.
 
 ### `do`: a whole job in one call
 
@@ -62,6 +57,10 @@ The biggest change is `do`, which takes a whole job in one call. Replies come so
 
 ### Fixes
 
+- **`do` leaves new alarms enabled in Android Clock** (D1830). When looking for Repeat, it used to press the alarm’s own Dismiss button. It now reserves automatic dismissal of Close and Dismiss for dialogs.
+- **Named taps on Android web buttons and links go directly to the control** (D1830). A floating card could intercept a touch, even when the page hid the card from screen readers. If Android rejects the direct click, phonedriver stops without tapping the old coordinates.
+- **`do` waits for notifications to clear** on Android (D1830). When Android reports that another app took the tap and the target received no click, the step fails and names the app.
+- **Clock handles moving controls more reliably** (D1830). phonedriver presses weekday checkboxes as the row unfolds and waits for the time picker to clear the keyboard.
 - **A button is never pressed twice when a sheet rises over it** (D1540, D1541). `do` took the sheet for what had stopped its tap and tapped again, so a button that adds or sends could have done so twice.
 - **A search no longer changes other settings on its way** (D1520). In an app's own settings, looking for a control could turn a switch on or off without saying so.
 - **`set` gives each field the focus before it writes it** on Android (D1542), so a form that formats or checks a field when it is left does so.

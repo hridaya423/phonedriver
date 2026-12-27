@@ -591,7 +591,10 @@ impl Actor {
                         && self.under_a_banner(e)
                     {
                         self.banner_gone(s).await?;
-                        acted = self.act_in_row(s, &params, named_repeat).await;
+                        acted = match Box::pin(self.reach_at_once(s, &params)).await? {
+                            Some(done) => done,
+                            None => self.act_in_row(s, &params, named_repeat).await,
+                        };
                     }
                     if matches!(&acted, Err(Error::Refused { detail }) if detail.contains(reach::ANOTHER_ROW))
                     {
@@ -929,6 +932,17 @@ impl Actor {
                 (Ok(()), Step::LongPress(_) | Step::Open { .. }) => Err(unreachable_state()),
             };
             let mut result = result;
+            // What was pressed to get to a control is told whether or not the step then worked.
+            if let Some(note) = self.cleared.take() {
+                match &mut result {
+                    Ok(r) if r.stopped.is_none() => r.summary.push_str(&format!(" · first {note}")),
+                    _ => {
+                        if let Some(before) = done.last_mut() {
+                            before.summary.push_str(&format!(" · then {note}"));
+                        }
+                    }
+                }
+            }
             let ask = (std::mem::take(&mut self.asked), step_began);
             if end > i + 1
                 && let Ok(r) = &mut result

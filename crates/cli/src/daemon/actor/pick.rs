@@ -1086,7 +1086,9 @@ fn slots<'a>(
         .filter(|e| {
             let on_face = face.is_some_and(|f| f.marks.iter().any(|(m, _)| m.r#ref == e.r#ref));
             let field = e.role == Role::TextField && id(e) != "numberpicker_input";
-            let chip = e.state.contains(ElementState::CHECKABLE) && half(e, names).is_none();
+            let chip = e.state.contains(ElementState::CHECKABLE)
+                && e.role != Role::Switch
+                && half(e, names).is_none();
             !on_face && (field || chip)
         })
         .collect();
@@ -1150,6 +1152,16 @@ fn below_the_fold(now: &Rendered, e: &Element) -> Option<Ref> {
                 && e.bounds.center().y > h.bounds.y + h.bounds.h - 1.0
         })
         .map(|h| h.r#ref)
+}
+
+/// The dialog in front and the keyboard, when both are up. The dialog moves up from the keyboard as it comes.
+pub(super) fn dialog_and_keyboard(tree: &RawTree) -> Option<(Rect, Rect)> {
+    let of = |kind: &str| {
+        let windows = tree.windows.iter().filter(|w| w.kind == kind);
+        windows.max_by_key(|w| w.layer).map(|w| w.bounds)
+    };
+    let (dialog, keys) = (of("application")?, of("input_method")?);
+    (dialog.w < keys.w).then_some((dialog, keys))
 }
 
 impl Actor {
@@ -2283,7 +2295,8 @@ impl Actor {
 
     /// Waits for a picker to stop moving for the keyboard that typing into it brings up. While the keyboard slides
     /// in, the tree can hold it partly below the screen and the dialog where it was, for two reads alike; the dialog
-    /// then goes 90 points up (API 34), and a tap aimed before that misses.
+    /// then goes 90 points up (API 34), and a tap aimed before that misses. The keyboard can also hold whole on the
+    /// screen for two reads, 48 points below where it ends, with the dialog still partly under it.
     async fn picker_rests(&mut self, hour: bool) -> Result<(), Error> {
         if self.dialog_rests(hour).await? {
             Ok(())
@@ -2302,7 +2315,10 @@ impl Actor {
             tokio::time::sleep(TREE_STEP).await;
             let again = device.tree().await?;
             let expired = Instant::now() >= until;
-            let due = expect_keyboard && field_focused(&again) && !keyboard_up(&again);
+            let due = expect_keyboard
+                && field_focused(&again)
+                && (!keyboard_up(&again)
+                    || dialog_and_keyboard(&again).is_some_and(|(d, k)| d.y + d.h > k.y));
             let still = again.agrees(&tree)
                 && again.windows.iter().zip(&tree.windows).all(|(a, b)| {
                     a.bounds == b.bounds

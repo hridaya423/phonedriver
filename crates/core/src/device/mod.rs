@@ -173,6 +173,14 @@ pub enum DeviceEvent {
     },
 }
 
+/// A view the platform said took a click: its window, its app and its own identity (`RawNode::source_id`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Click {
+    pub window: i32,
+    pub package: Option<String>,
+    pub node: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimedPoint {
     pub at: Point,

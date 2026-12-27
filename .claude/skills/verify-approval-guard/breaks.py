@@ -6,7 +6,7 @@ import limit
 OUT = "target/verify-approval-guard"
 os.makedirs(OUT, exist_ok=True)
 BREAKS = {
- "B1-approval-on-every-batch-step": ("crates/cli/src/daemon/actor/wait.rs", "approval: p.approval.filter(|a| *a == Approval::Autonomous || i == 0),", "approval: p.approval,"),
+ "B1-approval-on-every-batch-step": ("crates/cli/src/daemon/actor/wait.rs", "                        action,\n                        approval: p.approval.filter(|a| *a == Approval::Autonomous || i == 0),", "                        action,\n                        approval: p.approval,"),
  "B2-resume-from-step-zero": ("crates/cli/src/mcp.rs", "            from = held;\n        }\n    }", "            from = 0;\n        }\n    }"),
  "B2b-mrtr-retry-resumes-from-step-zero": ("crates/cli/src/mcp.rs", "            from = held.step;\n            earlier = held.earlier;", "            from = 0;\n            earlier = held.earlier;"),
  "B6b-mrtr-decline-taps": ("crates/cli/src/mcp.rs", "        Decision::Declined if on_page => Err(declined_on_the_page(asked, ran)),", "        Decision::Declined if on_page => Ok(Approval::Once),"),
