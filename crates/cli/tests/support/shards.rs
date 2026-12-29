@@ -26,3 +26,12 @@ pub fn in_shards<S: Strategy>(
         }
     });
 }
+
+pub fn run_paused<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(f)
+}
