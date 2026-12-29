@@ -137,6 +137,7 @@ jobs:
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 0
       - name: Boot the kept Simulator
+        timeout-minutes: 10
         if: steps.simulator.outputs.cache-hit == 'true'
         run: |
           bash .github/scripts/boot-simulator.sh > "$RUNNER_TEMP/boot.log" 2>&1 || { cat "$RUNNER_TEMP/boot.log"; exit 1; }
