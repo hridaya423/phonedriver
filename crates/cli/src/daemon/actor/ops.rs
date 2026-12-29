@@ -1719,12 +1719,7 @@ impl Actor {
             explained.iter().map(|r| (r.x, r.y, r.w, r.h)).collect();
         let png = image.bytes;
         let cut = tokio::task::spawn_blocking(move || {
-            phonedriver_video::marks::unexplained(&png, &rects)?
-                .into_iter()
-                .map(|(x, y, w, h)| {
-                    phonedriver_video::marks::crop(&png, x, y, w, h).map(|c| ((x, y), c))
-                })
-                .collect::<Result<Vec<_>, String>>()
+            phonedriver_video::marks::unexplained_crops(&png, &rects)
         })
         .await
         .map_err(|e| Error::Transport {
@@ -1734,7 +1729,7 @@ impl Actor {
             detail: format!("cannot cut the picture: {detail}"),
         })?;
         let mut parts = Vec::new();
-        for ((x, y), (width, height, bytes)) in cut {
+        for (x, y, crop) in cut {
             let path = match keep {
                 false => String::new(),
                 true => {
@@ -1742,7 +1737,7 @@ impl Actor {
                     let _opening = crate::daemon::trace::opening(&path);
                     path.parent()
                         .map_or(Ok(()), crate::private::dir)
-                        .and_then(|()| crate::private::write(&path, &bytes))
+                        .and_then(|()| crate::private::write(&path, &crop.bytes))
                         .map_err(|e| Error::Transport {
                             detail: format!("cannot write {}: {e}", path.display()),
                         })?;
@@ -1754,10 +1749,11 @@ impl Actor {
                     x: x as f32,
                     y: y as f32,
                 },
-                width,
-                height,
+                width: crop.width,
+                height: crop.height,
                 path,
-                data_b64: inline.then(|| base64::engine::general_purpose::STANDARD.encode(&bytes)),
+                data_b64: inline
+                    .then(|| base64::engine::general_purpose::STANDARD.encode(&crop.bytes)),
             });
         }
         let first = parts.first();

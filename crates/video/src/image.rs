@@ -1,5 +1,7 @@
 //! Screenshots: the latest frame, scaled and encoded on the host.
 
+use std::borrow::Cow;
+
 use crate::frame_store::Frame;
 
 #[derive(Debug, thiserror::Error)]
@@ -17,9 +19,22 @@ fn spans(src: usize, out: usize) -> Vec<(usize, usize)> {
 }
 
 /// Box-filters one plane from `sw` by `sh` down (or nearest up) to `ow` by `oh`.
-fn resample(src: &[u8], sw: usize, sh: usize, ow: usize, oh: usize) -> Vec<u8> {
-    let columns = spans(sw, ow);
+fn resample(src: &[u8], sw: usize, sh: usize, ow: usize, oh: usize) -> Cow<'_, [u8]> {
+    if (sw, sh) == (ow, oh) {
+        return Cow::Borrowed(src);
+    }
     let mut out = Vec::with_capacity(ow * oh);
+    if (sw * 2, sh * 2) == (ow, oh) {
+        for row in src.chunks_exact(sw) {
+            let start = out.len();
+            for &p in row {
+                out.extend([p, p]);
+            }
+            out.extend_from_within(start..);
+        }
+        return Cow::Owned(out);
+    }
+    let columns = spans(sw, ow);
     let mut rows = vec![0u32; sw];
     for (y0, y1) in spans(sh, oh) {
         rows.fill(0);
@@ -34,7 +49,7 @@ fn resample(src: &[u8], sw: usize, sh: usize, ow: usize, oh: usize) -> Vec<u8> {
             (sum / (height * (x1 - x0)) as u32) as u8
         }));
     }
-    out
+    Cow::Owned(out)
 }
 
 /// The size in pixels of a `width` by `height` image scaled by `scale`.
@@ -113,6 +128,7 @@ mod tests {
             (541, 1212, 206, 462),
             (7, 5, 3, 2),
             (4, 4, 4, 4),
+            (5, 3, 10, 6),
             (3, 3, 10, 9),
             (100, 1, 7, 1),
             (1, 100, 1, 7),

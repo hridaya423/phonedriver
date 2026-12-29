@@ -8,20 +8,28 @@ on:
         default: false
   push:
     branches: [main]
-    paths-ignore: &notes
-      - "site/**"
-      - "design/**"
-      - ".github/assets/**"
-      - "docs/**"
-      - "!docs/reference.md"
-      - "progress.md"
-      - "CHANGELOG.md"
-      - "README*.md"
-      - "SECURITY.md"
-      - "LICENSE"
-      - "NOTICE"
+    paths: &inputs
+      - "**"
+      - "!site/**"
+      - "!design/**"
+      - "!.github/assets/**"
+      - "!.github/ISSUE_TEMPLATE/**"
+      - "!.github/pull_request_template.md"
+      - "!docs/**"
+      - "docs/reference.md"
+      - "!progress.md"
+      - "!AGENTS.md"
+      - "!CLAUDE.md"
+      - "!CODE_OF_CONDUCT.md"
+      - "!CONTRIBUTING.md"
+      - "!CHANGELOG.md"
+      - "!README*.md"
+      - "!packaging/npm/README.md"
+      - "!SECURITY.md"
+      - "!LICENSE"
+      - "!NOTICE"
   pull_request:
-    paths-ignore: *notes
+    paths: *inputs
 permissions:
   contents: read
 concurrency:

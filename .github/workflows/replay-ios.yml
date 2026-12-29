@@ -59,6 +59,7 @@ jobs:
           echo $! > "$RUNNER_TEMP/boot.pid"
       - run: cargo build --locked -p phonedriver --config .github/unoptimized.toml --config 'profile.dev.package."*".opt-level=3'
       - name: Boot the kept Simulator
+        timeout-minutes: 10
         if: steps.simulator.outputs.cache-hit == 'true'
         run: |
           bash .github/scripts/boot-simulator.sh > "$RUNNER_TEMP/boot.log" 2>&1 || { cat "$RUNNER_TEMP/boot.log"; exit 1; }
