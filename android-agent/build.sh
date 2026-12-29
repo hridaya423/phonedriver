@@ -16,6 +16,10 @@ case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1; EXE
 NDK_VERSION=27.1.12297006
 NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}
 if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then NDK=$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1); fi
+if [ "${1:-}" = --print-ndk ]; then
+  printf '%s\n' "$NDK"
+  exit 0
+fi
 # GitHub's Windows images set ANDROID_NDK_HOME as C:\Android\...; Git Bash globs only a Unix-style path.
 if [ -n "$WINDOWS" ] && [ -n "$NDK" ]; then NDK=$(cygpath -u "$NDK"); fi
 CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang"$EXE" 2>/dev/null | head -1 || true)
