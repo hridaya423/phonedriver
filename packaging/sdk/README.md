@@ -17,7 +17,7 @@ A verb has a `name`, the MCP `tool` that has the same arguments or, for a verb w
 
 - `daemon::the_daemon_takes_every_request_the_sdks_send` (`crates/cli/tests/daemon.rs`) sends every request of `wire.json` to the daemon on a fake phone and fails on an unknown method or parameter. Both SDKs' tests fail when a verb sends anything else than `wire.json` says.
 - `mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` (`crates/cli/tests/mcp.rs`) calls every verb that has a `tool` through the MCP server's rig and fails on an argument it does not take, and when the server lists a tool or an argument the file neither wraps nor sets aside.
-- The Linux `test` job in `.github/workflows/ci.yml` reuses the CLI built for integration tests to run `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver`. It fails when a generated file is stale, and when `verbs.json` differs from what `phonedriver mcp` serves in `tools/list`. `node --test packaging/sdk/test` tests that comparison against lists built to differ.
+- The Linux `test` job in `.github/workflows/ci.yml` reuses the CLI built for integration tests to run `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver`. It fails when a generated file is stale, and when `verbs.json` differs from what `phonedriver mcp` serves in `tools/list`. The `sdk` job runs the Python and TypeScript suites in parallel.
 - The error kinds in `errors.json` are checked by a core test, `error::tests::the_sdks_error_list_names_every_error_kind_with_its_code`.
 
 ## Live checks
