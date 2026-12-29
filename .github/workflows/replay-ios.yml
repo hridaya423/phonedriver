@@ -43,9 +43,10 @@ jobs:
       - name: Name the runner image
         id: image
         run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: products
         with:
-          path: ~/.phonedriver/runner/*/dd/Build/Products
+          path: &products ~/.phonedriver/runner/*/dd/Build/Products
           key: ios-runner-${{ steps.image.outputs.image }}-${{ hashFiles('ios-runner/**') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: simulator
@@ -101,3 +102,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/simulator
           key: simulator-v2-${{ steps.image.outputs.image }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.products.outputs.cache-hit != 'true'
+        with:
+          path: *products
+          key: ${{ steps.products.outputs.cache-primary-key }}
