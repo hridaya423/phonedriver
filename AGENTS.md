@@ -21,6 +21,7 @@ phonedriver lets AI agents see and operate Android and iOS devices. The design i
 - **Evidence.** After each task, append to `progress.md`: what changed, the command you ran, and the output that proved it. Look at every screenshot and rendered snapshot you claim is right.
 - **Build with cargo** (`blaze` where it is installed). While you work, run what your change can affect: `cargo test --locked -p <crate> -- <module>::`. CI runs the whole suite on three OSes, so test on a second machine only for platform code.
 - For a single CLI integration check in a disposable checkout, use the [one-off test command](CONTRIBUTING.md#one-off-cli-tests). Keep the normal build for edit loops, stack and timing checks.
+- For a fresh build on a busy Windows hard drive, [put the Cargo target on an SSD](CONTRIBUTING.md#windows-builds-on-a-busy-disk) if space permits.
 - **Keep `target/` small.** When you finish and no other build is using the folder, `rm -rf target/debug/incremental`: it is most of the folder, and the dependency builds that `cargo clean` would also drop stay. For a build you will not edit after, set `CARGO_INCREMENTAL=0`; never in an edit loop, where one edit then costs 3 to 30 times the CPU.
 - **No comments** except license headers, public API docs, and external constraints the code cannot express (for example "dtuhidd drops HID events unless a media stream is active").
 - **No speculative code.** No traits with one implementation (the `Device` trait has two plus a fake), no retries or fallbacks without an observed failure written next to them.
