@@ -2,9 +2,20 @@ name: replay action
 on:
   push:
     branches: [main]
-    paths: [action.yml, "action/**", .github/workflows/replay-action.yml, .github/unoptimized.toml, "testbeds/**", "crates/**", "android-agent/**", "ios-runner/**", Cargo.toml, Cargo.lock]
+    paths: &inputs
+      - action.yml
+      - "action/**"
+      - .github/workflows/replay-action.yml
+      - .github/unoptimized.toml
+      - "testbeds/**"
+      - "!testbeds/ios/**"
+      - "crates/**"
+      - "!crates/*/tests/**"
+      - "android-agent/**"
+      - Cargo.toml
+      - Cargo.lock
   pull_request:
-    paths: [action.yml, "action/**", .github/workflows/replay-action.yml, .github/unoptimized.toml, "testbeds/**", "crates/**", "android-agent/**", "ios-runner/**", Cargo.toml, Cargo.lock]
+    paths: *inputs
   workflow_dispatch:
 permissions:
   contents: read
@@ -108,74 +119,6 @@ jobs:
         with:
           path: *apk
           key: ${{ steps.apk.outputs.cache-primary-key }}
-  ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Name the runner image
-        id: image
-        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.phonedriver/runner/*/dd/Build/Products
-          key: ios-runner-${{ steps.image.outputs.image }}-${{ hashFiles('ios-runner/**') }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: simulator
-        with:
-          path: ${{ runner.temp }}/simulator
-          key: simulator-v2-${{ steps.image.outputs.image }}
-      - name: Boot a Simulator while phonedriver builds
-        if: steps.simulator.outputs.cache-hit != 'true'
-        run: |
-          nohup bash .github/scripts/boot-simulator.sh < /dev/null > "$RUNNER_TEMP/boot.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/boot.pid"
-      - run: cargo build --locked -p phonedriver --config .github/unoptimized.toml --config 'profile.dev.package."*".opt-level=3'
-      - name: Boot the kept Simulator
-        if: steps.simulator.outputs.cache-hit == 'true'
-        run: |
-          bash .github/scripts/boot-simulator.sh > "$RUNNER_TEMP/boot.log" 2>&1 || { cat "$RUNNER_TEMP/boot.log"; exit 1; }
-      - name: Wait for the Simulator to finish booting
-        id: booted
-        run: |
-          while [ ! -f "$RUNNER_TEMP/booted" ] && [ -f "$RUNNER_TEMP/boot.pid" ] && kill -0 "$(cat "$RUNNER_TEMP/boot.pid")" 2> /dev/null; do
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/boot.log"
-          if [ ! -f "$RUNNER_TEMP/booted" ]; then
-            echo "::error::the Simulator did not boot"
-            exit 1
-          fi
-          echo "udid=$(cat "$RUNNER_TEMP/udid")" >> "$GITHUB_OUTPUT"
-      - uses: ./
-        env: *replay-stack
-        with:
-          platform: ios
-          device: ${{ steps.booted.outputs.udid }}
-          binary: target/debug/phonedriver
-          runs: testbeds/ios/runs/*.steps
-          artifact: replay-ios
-      - name: The runner's log
-        if: always()
-        run: tail -n 60 ~/.phonedriver/runner/*.log 2>/dev/null || echo "the XCTest runner was not started in this run, so it left no log"
-      - name: Keep the Simulator's data for later boots
-        if: github.ref == 'refs/heads/main' && steps.simulator.outputs.cache-hit != 'true'
-        env:
-          UDID: ${{ steps.booted.outputs.udid }}
-        run: |
-          xcrun simctl shutdown "$UDID"
-          mkdir -p "$RUNNER_TEMP/simulator/$UDID"
-          cp -c -R "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data" "$RUNNER_TEMP/simulator/$UDID/data"
-          echo "kept the device's data: $(du -sh "$RUNNER_TEMP/simulator/$UDID/data" | cut -f1)"
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.simulator.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/simulator
-          key: simulator-v2-${{ steps.image.outputs.image }}
+  manual-ios:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/replay-ios.yml
