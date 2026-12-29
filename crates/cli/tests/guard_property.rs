@@ -5,10 +5,10 @@
 use crate::guard_rig;
 #[cfg(feature = "android")]
 use crate::roaming::{TwoWays, button, daemon, dropped};
-use crate::shards::in_shards;
+use crate::shards::{in_shards, run_paused};
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 use guard_rig::{PLACE_ORDER, rig};
 use phonedriver_core::error::Category;
@@ -22,14 +22,6 @@ use rmcp::service::ClientLifecycleMode;
 use rmcp::service::{RequestContext, RunningService};
 use rmcp::{ClientHandler, ClientServiceExt, RoleClient, ServiceExt};
 use serde_json::{Value, json};
-
-static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .unwrap()
-});
 
 static SESSIONS: [std::sync::atomic::AtomicUsize; 4] =
     [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
@@ -729,29 +721,35 @@ fn scenario() -> impl Strategy<Value = Scenario> {
     )
 }
 
-async fn all_at_once(scenarios: Vec<Scenario>) -> Result<(), String> {
-    let mut running = tokio::task::JoinSet::new();
+fn sessions(scenarios: Vec<Scenario>) -> Result<(), String> {
     for (mrtr, can_ask, page, ask, answers, calls) in scenarios {
-        running.spawn(async move {
-            the_session_of_calls(mrtr, can_ask, page, ask.clone(), answers.clone(), calls.clone())
-                .await
-                .map_err(|why| {
-                    format!(
-                        "protocol {}, client {}, ask {ask:?}, answers {answers:?}\ncalls {calls:?}\n{why}",
-                        if mrtr { "2026-07-28" } else { "2025-11-25" },
-                        if can_ask { "answers prompts" } else if page { "cannot ask, a page answers" } else { "cannot ask" },
-                    )
-                })
-        });
-    }
-    while let Some(done) = running.join_next().await {
-        done.map_err(|e| e.to_string())??;
+        run_paused(the_session_of_calls(
+            mrtr,
+            can_ask,
+            page,
+            ask.clone(),
+            answers.clone(),
+            calls.clone(),
+        ))
+        .map_err(|why| {
+            format!(
+                "protocol {}, client {}, ask {ask:?}, answers {answers:?}\ncalls {calls:?}\n{why}",
+                if mrtr { "2026-07-28" } else { "2025-11-25" },
+                if can_ask {
+                    "answers prompts"
+                } else if page {
+                    "cannot ask, a page answers"
+                } else {
+                    "cannot ask"
+                },
+            )
+        })?;
     }
     Ok(())
 }
 
 fn guarded(scenarios: Vec<Scenario>) -> Result<(), TestCaseError> {
-    let outcome = RT.block_on(all_at_once(scenarios));
+    let outcome = sessions(scenarios);
     report(
         &SESSIONS,
         &["scenarios", "calls", "prompts", "device inputs"],
@@ -763,7 +761,7 @@ fn guarded(scenarios: Vec<Scenario>) -> Result<(), TestCaseError> {
 #[test]
 fn a_guarded_step_reaches_the_device_only_after_the_humans_answer_1() {
     in_shards(
-        12,
+        3,
         config(12),
         || proptest::collection::vec(scenario(), 1..=8),
         guarded,
@@ -1039,23 +1037,16 @@ fn every_answer_to_every_kind_of_held_input_on_both_protocols() {
             ));
         }
     }
-    let outcome = RT.block_on(all_at_once(scenarios));
+    let outcome = sessions(scenarios);
     assert!(outcome.is_ok(), "{}", outcome.unwrap_err());
 }
 
 type Retries = (Vec<Category>, Vec<Item>, Vec<Op>);
 
-async fn all_retries_at_once(scenarios: Vec<Retries>) -> Result<(), String> {
-    let mut running = tokio::task::JoinSet::new();
+fn retries(scenarios: Vec<Retries>) -> Result<(), String> {
     for (ask, pool, ops) in scenarios {
-        running.spawn(async move {
-            the_retries(ask.clone(), pool.clone(), ops.clone())
-                .await
-                .map_err(|why| format!("ask {ask:?}\npool {pool:?}\nops {ops:?}\n{why}"))
-        });
-    }
-    while let Some(done) = running.join_next().await {
-        done.map_err(|e| e.to_string())??;
+        run_paused(the_retries(ask.clone(), pool.clone(), ops.clone()))
+            .map_err(|why| format!("ask {ask:?}\npool {pool:?}\nops {ops:?}\n{why}"))?;
     }
     Ok(())
 }
@@ -1064,7 +1055,7 @@ fn retried(
     scenarios: Vec<(Vec<Category>, Vec<Item>, Vec<Op>)>,
     counted: bool,
 ) -> Result<(), TestCaseError> {
-    let outcome = RT.block_on(all_retries_at_once(scenarios));
+    let outcome = retries(scenarios);
     if counted {
         report(
             &RETRIES,
@@ -1086,13 +1077,13 @@ fn retried(
 #[test]
 fn a_stale_or_mismatched_retry_of_a_batch_never_taps_a_guarded_step_1() {
     let pools = || proptest::collection::vec(pool_and_ops(true), 1..=8);
-    in_shards(10, config(10), pools, |s| retried(s, true));
+    in_shards(2, config(10), pools, |s| retried(s, true));
 }
 
 #[test]
 fn a_stale_or_mismatched_retry_of_a_tap_or_type_never_taps_a_guarded_step_1() {
     let pools = || proptest::collection::vec(pool_and_ops(false), 1..=8);
-    in_shards(10, config(10), pools, |s| retried(s, false));
+    in_shards(2, config(10), pools, |s| retried(s, false));
 }
 
 #[cfg(feature = "android")]

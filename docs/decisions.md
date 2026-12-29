@@ -6365,7 +6365,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Limits.** The test sees the arguments the server takes, not what they mean: an argument whose meaning changes is a live-test failure, not this one.
 
-**Amended 2026-12-02 (CI).** The `sdk` job of the `ci` workflow (Linux) builds `phonedriver`, runs `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver`, the SDKs' unit tests and `node --test packaging/sdk/test`. `--check` fails on a stale generated file and, with `--bin` (or `--tools <a saved tools/list result>`), on any difference between `verbs.json` and the `tools/list` the binary serves: a tool the file neither wraps nor sets aside, a tool it uses that is gone, an argument the server takes that the file does not have, an argument whose type or enum differs, and an argument the server requires that the file has as an option. The error kinds are checked by `error::tests::the_sdks_error_list_names_every_error_kind_with_its_code`, which compares `errors.json` with the exhaustive `code_of` list of the daemon's error variants and the three codes the daemon and MCP server add (`version_mismatch`, `scope_mismatch`, `invalid_params`); a new variant is red until `errors.json` has it. Not derivable from the binary: the lean `tools/list` hides arguments (`device`, `autonomous`, `expect`, `keep`, `then` among them), so the Rust test above, which sends each one, stays the check for those.
+**Amended 2026-12-29 (CI).** The Linux `test` job reuses its integration test binary for `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver`. The `sdk` job runs the Python and TypeScript suites in parallel with the offline benchmark harness and action tests. `--check` fails on a stale generated file and, with `--bin` (or `--tools <a saved tools/list result>`), on any difference between `verbs.json` and the `tools/list` the binary serves: a tool the file neither wraps nor sets aside, a tool it uses that is gone, an argument the server takes that the file does not have, an argument whose type or enum differs, and an argument the server requires that the file has as an option. The error kinds are checked by `error::tests::the_sdks_error_list_names_every_error_kind_with_its_code`, which compares `errors.json` with the exhaustive `code_of` list of the daemon's error variants and the three codes the daemon and MCP server add (`version_mismatch`, `scope_mismatch`, `invalid_params`); a new variant is red until `errors.json` has it. Not derivable from the binary: the lean `tools/list` hides arguments (`device`, `autonomous`, `expect`, `keep`, `then` among them), so the Rust test above, which sends each one, stays the check for those.
 
 
 ## D398. Results are text, with a few parsers (2026-12-02)
@@ -13295,13 +13295,17 @@ The drags that look for a row further down started in the same strip, so the lis
 
 **Limits.** That a banner caused the 9.4 s is inferred from the wait's length; the phone was not looked at. A page that turns the edge swipe off stays where it is, and the reply says so. On a physical iPhone the swipe did not go back as first built (D1390).
 
-## D1386. Releases are built as one unit with full link-time optimisation (2026-12-23)
+## D1386. How release builds balance time and size (2026-12-23, amended 2026-12-29)
 
 **Found.** Asked whether the Rust is as fast as it can be, it was measured. On an iPhone 17 Simulator the daemon uses 0.8 ms of CPU in a `snapshot` of 23 ms and 6 to 7.5 in a tap or `back` of 380; the rest is the phone, its reader and the screen coming to rest. Eleven seconds of taps sampled at 1 ms show about 0.1 s of our code, the allocator nowhere in it, and as its warmest functions two that compare frames, at under 0.5 ms an action each. No change to the Rust can shorten a call by more than about 2%.
 
-**Choice.** The `dist` profile uses `lto = "fat"` and `codegen-units = 1`. The macOS binary goes from 34.2 to 22.1 MB. It is not faster: three rounds turn about gave the same CPU per call. The build takes 4 m 44 s where it took 2 m 01 s on the Mac mini.
+**Original choice.** The `dist` profile used `lto = "fat"` and `codegen-units = 1`. The macOS binary goes from 34.2 to 22.1 MB. It is not faster: three rounds turn about gave the same CPU per call. The build takes 4 m 44 s where it took 2 m 01 s on the Mac mini.
 
 **Rejected.** Another allocator, and rewriting the two frame functions: neither can be felt in a call.
+
+**Amended 2026-12-29.** Use ThinLTO with four code generation units and optimise for size. Keep the video crate in one unit and compile it, H.264 and PNG at level 3. Applying the size setting to everything raised encoding time for the 1080×2424 Settings frame from 22 to 71 ms.
+
+On four Linux CPUs at `dd5f09512`, a clean `cargo build --locked --profile dist -p phonedriver` took 143 s instead of 355 s. The binary grew from 30.1 to 31.2 MB and shrank from 13.5 to 12.8 MB with gzip. The same frame encoded in 21.7 ms against 21.5 ms. Peak compiler memory rose from 3.1 to 4.1 GiB. The macOS size budget in D1210 still applies.
 
 ## D1387. A drag on an iPhone rests 100 ms before it lifts (2026-12-23, amends D1369 and D1374)
 
@@ -13769,6 +13773,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Measured** (2026-12-24, Linux, 4 cores, dependencies built, only the workspace's crates rebuilt, two builds each): 147 s and 146 s at level 1, 55 s and 54 s at level 0. 481 of 481 tests pass both ways.
 
 **What it costs.** Level 1 is what keeps stack frames small (D1114). A frame that outgrows its stack only on macOS or Windows is no longer caught by CI; one that does so everywhere still fails on Linux.
+
+**Replay builds (2026-12-29).** Android and iOS replay use the same four package overrides and 32 MiB worker stacks. The iOS job previously set the profile's optimization level to zero, but the package settings in `Cargo.toml` took precedence. With dependencies warm on four Linux cores, rebuilding the workspace for replay took 89.6 s and 88.1 s at level 1 and 35.4 s and 37.6 s at level 0. Dependencies and video keep their optimizations. The Linux test job still exercises default stacks.
+
 ## D1431. A release builds its archives while CI runs (2026-12-24)
 
 **What.** The agent jar is its own reusable workflow. `release.yml` calls it first, then `ci` (told the jar exists) and the dist builds side by side. `host`, the only job that publishes, still needs `ci`, so a red `ci` publishes nothing. The shipped jar is still the one the tests ran with.

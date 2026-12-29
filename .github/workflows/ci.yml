@@ -15,6 +15,9 @@ on:
       - "!.github/assets/**"
       - "!.github/ISSUE_TEMPLATE/**"
       - "!.github/pull_request_template.md"
+      - "!.github/scripts/stats.py"
+      - "!.github/workflows/stats.yml"
+      - "!.github/workflows/release.yml"
       - "!docs/**"
       - "docs/reference.md"
       - "!progress.md"
@@ -153,19 +156,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check benchmark setup offline
-        run: |
-          bash bench/agent-eval/test-run-harness.sh
-      - name: The action's pull request comment
-        run: python3 -m unittest discover -s action
+      - name: Test the SDKs, offline benchmark harness and action
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-      - name: TypeScript SDK
-        working-directory: packaging/sdk-ts
         run: |
-          npm ci
-          npm test
-      - name: Python SDK
-        run: |
-          python -m pip install pytest ./packaging/sdk-py
-          python -m pytest packaging/sdk-py/tests
+          (cd packaging/sdk-ts && npm ci && npm test) > "$RUNNER_TEMP/typescript.log" 2>&1 &
+          typescript=$!
+          (python -m pip install pytest ./packaging/sdk-py && python -m pytest packaging/sdk-py/tests) > "$RUNNER_TEMP/python.log" 2>&1 &
+          python_sdk=$!
+          failed=0
+          bash bench/agent-eval/test-run-harness.sh || failed=1
+          python3 -m unittest discover -s action || failed=1
+          wait "$typescript" || failed=1
+          echo "::group::TypeScript SDK"
+          cat "$RUNNER_TEMP/typescript.log"
+          echo "::endgroup::"
+          wait "$python_sdk" || failed=1
+          echo "::group::Python SDK"
+          cat "$RUNNER_TEMP/python.log"
+          echo "::endgroup::"
+          exit "$failed"

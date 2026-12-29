@@ -1,5 +1,6 @@
 //! Set-of-marks screenshots: boxes and `eN` labels drawn on a PNG.
 
+use phonedriver_core::device::{Image, ImageFormat};
 use phonedriver_core::element::{Element, Ref};
 use phonedriver_core::geometry::Rect;
 
@@ -110,7 +111,16 @@ pub fn draw_marks(png: &[u8], marks: &[Mark]) -> Result<Vec<u8>, String> {
 /// The part of the PNG `png` that is `w` by `h` pixels from `x`,`y`, as a new PNG with its size. The part is cut to
 /// the image.
 pub fn crop(png: &[u8], x: u32, y: u32, w: u32, h: u32) -> Result<(u32, u32, Vec<u8>), String> {
-    let canvas = decode(png)?;
+    crop_from(&decode(png)?, x, y, w, h)
+}
+
+fn crop_from(
+    canvas: &Canvas,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> Result<(u32, u32, Vec<u8>), String> {
     let (x, y) = (x as usize, y as usize);
     if x >= canvas.w || y >= canvas.h || w == 0 || h == 0 {
         return Err("none of it is in the picture".into());
@@ -319,11 +329,38 @@ pub fn unexplained(
     png: &[u8],
     explained: &[(f32, f32, f32, f32)],
 ) -> Result<Vec<(u32, u32, u32, u32)>, String> {
+    Ok(detail_rects(&decode(png)?, explained))
+}
+
+/// The regions from [`unexplained`] as (x, y, PNG) triples, decoded from one screenshot.
+pub fn unexplained_crops(
+    png: &[u8],
+    explained: &[(f32, f32, f32, f32)],
+) -> Result<Vec<(u32, u32, Image)>, String> {
     let canvas = decode(png)?;
+    detail_rects(&canvas, explained)
+        .into_iter()
+        .map(|(x, y, w, h)| {
+            let (width, height, bytes) = crop_from(&canvas, x, y, w, h)?;
+            Ok((
+                x,
+                y,
+                Image {
+                    width,
+                    height,
+                    format: ImageFormat::Png,
+                    bytes,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn detail_rects(canvas: &Canvas, explained: &[(f32, f32, f32, f32)]) -> Vec<(u32, u32, u32, u32)> {
     let s = DETAIL_SAMPLE;
     let (cols, rows) = (canvas.w / s, canvas.h / s);
     if cols < 2 || rows < 2 {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut mean = vec![0u8; cols * rows];
     for r in 0..rows {
@@ -394,7 +431,7 @@ pub fn unexplained(
         .collect();
     out.sort_by_key(|&(_, _, pw, ph)| std::cmp::Reverse(pw * ph));
     out.truncate(PARTS_MAX);
-    Ok(out)
+    out
 }
 
 pub(crate) fn decode(png: &[u8]) -> Result<Canvas, String> {
@@ -406,14 +443,17 @@ pub(crate) fn decode(png: &[u8]) -> Result<Canvas, String> {
     if info.bit_depth != png::BitDepth::Eight {
         return Err("only 8-bit PNGs can be marked".into());
     }
+    let (w, h) = (info.width as usize, info.height as usize);
     let channels = match info.color_type {
-        png::ColorType::Rgb => 3,
+        png::ColorType::Rgb => {
+            buf.truncate(info.buffer_size());
+            return Ok(Canvas { w, h, rgb: buf });
+        }
         png::ColorType::Rgba => 4,
         png::ColorType::Grayscale => 1,
         png::ColorType::GrayscaleAlpha => 2,
         png::ColorType::Indexed => return Err("indexed PNGs cannot be marked".into()),
     };
-    let (w, h) = (info.width as usize, info.height as usize);
     let mut rgb = Vec::with_capacity(w * h * 3);
     for px in buf[..w * h * channels].chunks(channels) {
         match channels {
@@ -444,7 +484,9 @@ pub fn side_by_side(old: &[u8], new: &[u8], bar: u32, regions: &[Rect]) -> Resul
     let by = old.w.max(new.w).div_ceil(SIDE_MOST).max(1);
     for screen in [&mut old, &mut new] {
         screen.fill(0, 0, screen.w, bar as usize, SIDE_BAR);
-        *screen = shrunk(screen, by);
+        if by > 1 {
+            *screen = shrunk(screen, by);
+        }
         for r in regions {
             let to = |v: f32| (v / by as f32).round() as i64;
             let (w, h) = (to(r.w) as usize + 4, to(r.h) as usize + 4);
