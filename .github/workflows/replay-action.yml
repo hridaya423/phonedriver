@@ -31,8 +31,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Identify the Android testbed and runner image
+        id: testbed
+        run: echo "key=$ImageOS-$ImageVersion-$(git rev-parse HEAD:testbeds/android)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apk
+        with:
+          path: &apk testbeds/android/app/build/outputs/apk/debug/app-debug.apk
+          key: testbed-apk-${{ steps.testbed.outputs.key }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gradle
+        if: steps.apk.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.gradle/caches
@@ -47,10 +56,11 @@ jobs:
       - name: Build phonedriver
         run: PHONEDRIVER_AGENT_JAR="$GITHUB_WORKSPACE/android-agent/build/phonedriver-agent.jar" cargo build --locked -p phonedriver --config 'profile.dev.package."*".opt-level=3'
       - name: Build the Android testbed
+        if: steps.apk.outputs.cache-hit != 'true'
         working-directory: testbeds/android
         run: ./gradlew --no-daemon -q assembleDebug
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.apk.outputs.cache-hit != 'true' && steps.gradle.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.gradle/caches
@@ -59,7 +69,7 @@ jobs:
       - uses: ./
         with:
           binary: target/debug/phonedriver
-          app: testbeds/android/app/build/outputs/apk/debug/app-debug.apk
+          app: *apk
           runs: testbeds/android/runs/*.steps
           record: true
           screens: testbeds/android/screens
@@ -89,6 +99,11 @@ jobs:
         run: |
           echo "failed=$FAILED outcome=$OUTCOME"
           [ "$FAILED" = 1 ] && [ "$OUTCOME" = failure ]
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: *apk
+          key: ${{ steps.apk.outputs.cache-primary-key }}
   ios:
     runs-on: macos-latest
     steps:
