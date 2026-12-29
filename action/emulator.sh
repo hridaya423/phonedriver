@@ -38,6 +38,11 @@ case "${1:-}" in
       touch "$failed"
       exit 1
     fi
+    if [ "${2:-}" = --testbed ]; then
+      config="$ANDROID_AVD_HOME/phonedriver.avd/config.ini"
+      sed -i -E '/^(hw\.lcd\.(height|width|density)|skin\.name)[[:space:]]*=/d' "$config"
+      printf '%s\n' hw.lcd.width=720 hw.lcd.height=1600 hw.lcd.density=280 skin.name=720x1600 >> "$config"
+    fi
     nohup "$ANDROID_HOME/emulator/emulator" -avd phonedriver -port 5554 -no-window -no-audio -no-boot-anim \
       -no-snapshot -gpu swiftshader_indirect < /dev/null > "$log" 2>&1 &
     echo $! > "$pid"
