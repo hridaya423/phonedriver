@@ -15,9 +15,15 @@ echo "$udid" > "$RUNNER_TEMP/udid"
 device="$HOME/Library/Developer/CoreSimulator/Devices/$udid"
 
 if [ -d "$kept/$udid/data" ]; then
-  rm -rf "$device/data"
-  cp -c -R "$kept/$udid/data" "$device/data"
-  echo "restored the device's data: $(du -sh "$device/data" | cut -f1)"
+  mkdir -p "$device/data"
+  time swift - "$kept/$udid/data" "$device/data" <<'SWIFT'
+import Darwin
+if renamex_np(CommandLine.arguments[1], CommandLine.arguments[2], UInt32(RENAME_SWAP)) != 0 {
+    perror("restore Simulator data")
+    exit(1)
+}
+SWIFT
+  echo "restored the cached Simulator data"
 fi
 xcrun simctl bootstatus "$udid" -b
 touch "$RUNNER_TEMP/booted"
