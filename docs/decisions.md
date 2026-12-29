@@ -13295,13 +13295,17 @@ The drags that look for a row further down started in the same strip, so the lis
 
 **Limits.** That a banner caused the 9.4 s is inferred from the wait's length; the phone was not looked at. A page that turns the edge swipe off stays where it is, and the reply says so. On a physical iPhone the swipe did not go back as first built (D1390).
 
-## D1386. Releases are built as one unit with full link-time optimisation (2026-12-23)
+## D1386. How release builds balance time and size (2026-12-23, amended 2026-12-29)
 
 **Found.** Asked whether the Rust is as fast as it can be, it was measured. On an iPhone 17 Simulator the daemon uses 0.8 ms of CPU in a `snapshot` of 23 ms and 6 to 7.5 in a tap or `back` of 380; the rest is the phone, its reader and the screen coming to rest. Eleven seconds of taps sampled at 1 ms show about 0.1 s of our code, the allocator nowhere in it, and as its warmest functions two that compare frames, at under 0.5 ms an action each. No change to the Rust can shorten a call by more than about 2%.
 
-**Choice.** The `dist` profile uses `lto = "fat"` and `codegen-units = 1`. The macOS binary goes from 34.2 to 22.1 MB. It is not faster: three rounds turn about gave the same CPU per call. The build takes 4 m 44 s where it took 2 m 01 s on the Mac mini.
+**Original choice.** The `dist` profile used `lto = "fat"` and `codegen-units = 1`. The macOS binary goes from 34.2 to 22.1 MB. It is not faster: three rounds turn about gave the same CPU per call. The build takes 4 m 44 s where it took 2 m 01 s on the Mac mini.
 
 **Rejected.** Another allocator, and rewriting the two frame functions: neither can be felt in a call.
+
+**Amended 2026-12-29.** Use ThinLTO with four code generation units and optimise for size. Keep the video crate in one unit and compile it, H.264 and PNG at level 3. Applying the size setting to everything raised encoding time for the 1080×2424 Settings frame from 22 to 71 ms.
+
+On four Linux CPUs at `dd5f09512`, a clean `cargo build --locked --profile dist -p phonedriver` took 143 s instead of 355 s. The binary grew from 30.1 to 31.2 MB and shrank from 13.5 to 12.8 MB with gzip. The same frame encoded in 21.7 ms against 21.5 ms. Peak compiler memory rose from 3.1 to 4.1 GiB. The macOS size budget in D1210 still applies.
 
 ## D1387. A drag on an iPhone rests 100 ms before it lifts (2026-12-23, amends D1369 and D1374)
 

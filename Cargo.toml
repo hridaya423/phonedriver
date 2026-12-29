@@ -24,9 +24,20 @@ unsandboxed-build-scripts = ["phonedriver-android"]
 
 [profile.dist]
 inherits = "release"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 4
+opt-level = "s"
 strip = "symbols"
+
+[profile.dist.package]
+phonedriver-video = { opt-level = 3, codegen-units = 1 }
+openh264-sys2 = { opt-level = 3 }
+openh264 = { opt-level = 3 }
+png = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
 
 [profile.dev]
 debug = "line-tables-only"
