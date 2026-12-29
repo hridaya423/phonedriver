@@ -5,7 +5,7 @@ emulator-ports = { max-threads = 1 }
 [profile.ci]
 fail-fast = false
 failure-output = "immediate-final"
-test-threads = 48
+test-threads = 28
 # Every run prints which tests took longer than this and lists them again at its end, so a new wait is seen.
 slow-timeout = "20s"
 final-status-level = "slow"
@@ -16,7 +16,10 @@ test-group = "video"
 priority = 100
 
 [[profile.ci.overrides]]
-filter = 'test(/^(pickers|guard_property|dx)::/)'
+filter = '''
+test(/^(pickers|guard_property|dx|dev)::/) |
+test(/^(replay::the_markdown_report|roaming::a_connection|set::repeated_search|secret_property::an_exposed)/)
+'''
 priority = 100
 
 [[profile.ci.overrides]]
