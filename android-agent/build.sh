@@ -16,6 +16,10 @@ case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1; EXE
 NDK_VERSION=27.1.12297006
 NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}
 if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then NDK=$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1); fi
+if [ "${1:-}" = --print-ndk ]; then
+  printf '%s\n' "$NDK"
+  exit 0
+fi
 # GitHub's Windows images set ANDROID_NDK_HOME as C:\Android\...; Git Bash globs only a Unix-style path.
 if [ -n "$WINDOWS" ] && [ -n "$NDK" ]; then NDK=$(cygpath -u "$NDK"); fi
 CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang"$EXE" 2>/dev/null | head -1 || true)
@@ -56,22 +60,25 @@ if [ ${#problems[@]} -gt 0 ]; then
 fi
 
 OUT=${OUT:-build}
+if [ -n "$WINDOWS" ]; then OUT=$(cygpath -u "$OUT"); fi
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/gen/com/genymobile/scrcpy"
 cat > "$OUT/gen/com/genymobile/scrcpy/BuildConfig.java" <<JAVA
 package com.genymobile.scrcpy;
 public final class BuildConfig { public static final boolean DEBUG = false; public static final String VERSION_NAME = "phonedriver"; }
 JAVA
 # aidl on Windows joins the import path with a backslash and rejects a source file whose directory has forward slashes.
+GEN=$(cd "$OUT/gen" && pwd)
+if [ -n "$WINDOWS" ]; then GEN=$(cygpath -m "$GEN"); fi
 for name in android/view/IDisplayWindowListener android/app/IActivityController; do
   if [ -n "$WINDOWS" ]; then
     AIDL_ROOT=$(cygpath -w "$PWD/aidl")
-    (cd aidl && "$BT/aidl" -o"../$OUT/gen" "-I$AIDL_ROOT" -p "$PLATFORM/framework.aidl" "$AIDL_ROOT\\${name//\//\\}.aidl")
+    (cd aidl && "$BT/aidl" -o"$GEN" "-I$AIDL_ROOT" -p "$PLATFORM/framework.aidl" "$AIDL_ROOT\\${name//\//\\}.aidl")
   else
-    (cd aidl && "$BT/aidl" -o"../$OUT/gen" -I. -p "$PLATFORM/framework.aidl" "$name.aidl")
+    (cd aidl && "$BT/aidl" -o"$GEN" -I. -p "$PLATFORM/framework.aidl" "$name.aidl")
   fi
 done
 javac -encoding UTF-8 -bootclasspath "$AJ" -cp "$BT/core-lambda-stubs.jar" -d "$OUT/classes" -source 1.8 -target 1.8 -Xlint:-options \
-  -sourcepath "src$SEP$OUT/gen" src/dev/phonedriver/agent/*.java
+  -sourcepath "src$SEP$GEN" src/dev/phonedriver/agent/*.java
 (cd "$OUT/classes" && "$D8" --min-api 26 --release --classpath "$AJ" --output ../agent.zip $(find . -name '*.class'))
 mv "$OUT/agent.zip" "$OUT/phonedriver-agent.jar"
 if [ -z "$CLANG" ]; then

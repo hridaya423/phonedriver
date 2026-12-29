@@ -19,7 +19,7 @@ sdkmanager "build-tools;37.0.0" "platforms;android-37.0"
 cargo build -p phonedriver
 ```
 
-A build without the Android NDK (`sdkmanager "ndk;27.1.12297006"`, or `ANDROID_NDK_HOME`) still succeeds, but its jar has no Compose reader, so `launch --source` refuses; cargo hides the script's note about it. Install the NDK if you touch Compose reading.
+A build without the Android NDK (`sdkmanager "ndk;27.1.12297006"`, or `ANDROID_NDK_HOME`) still succeeds, but its jar has no Compose reader, so `launch --source` refuses; cargo hides the script's note about it. Install the NDK if you touch Compose reading. If you install it after your first build, set `ANDROID_NDK_HOME` to the installed version’s directory before rebuilding so Cargo sees the change.
 
 When a tool is missing the build stops and lists what it looked for. Two ways around the SDK:
 

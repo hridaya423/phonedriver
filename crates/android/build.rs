@@ -1,37 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
-
-fn newest(root: &Path) -> Option<SystemTime> {
-    let mut newest: Option<SystemTime> = None;
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(path) = pending.pop() {
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if meta.is_dir() {
-            let Ok(entries) = std::fs::read_dir(&path) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                pending.push(entry.path());
-            }
-        } else if let Ok(t) = meta.modified()
-            && newest.is_none_or(|n| t > n)
-        {
-            newest = Some(t);
-        }
-    }
-    newest
-}
 
 fn main() {
     println!("cargo:rerun-if-env-changed=PHONEDRIVER_AGENT_JAR");
-    println!("cargo:rerun-if-env-changed=ANDROID_HOME");
-    println!("cargo:rerun-if-changed=../../android-agent/src");
-    println!("cargo:rerun-if-changed=../../android-agent/aidl");
-    println!("cargo:rerun-if-changed=../../android-agent/build.sh");
-
     if let Ok(jar) = std::env::var("PHONEDRIVER_AGENT_JAR") {
         assert!(
             Path::new(&jar).is_file(),
@@ -41,28 +12,36 @@ fn main() {
         return;
     }
 
-    let agent =
-        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../android-agent");
-    let jar = agent.join("build/phonedriver-agent.jar");
-    let jar_time = newest(&jar);
-    let mut stale = jar_time.is_none();
-    for dir in ["src", "aidl", "build.sh"] {
-        if let (Some(source), Some(built)) = (newest(&agent.join(dir)), jar_time)
-            && source > built
-        {
-            stale = true;
-        }
+    for key in [
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "ANDROID_BUILD_TOOLS",
+        "ANDROID_PLATFORM",
+        "ANDROID_NDK_HOME",
+        "ANDROID_NDK_ROOT",
+        "ANDROID_NDK_LATEST_HOME",
+        "JAVA_HOME",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
     }
-    if stale {
-        let status = Command::new("bash")
-            .arg(agent.join("build.sh"))
-            .status()
-            .expect("run android-agent/build.sh");
-        assert!(
-            status.success(),
-            "android-agent/build.sh failed (its message is above). For a build without Android: cargo build --release -p phonedriver --no-default-features"
-        );
+
+    let agent = Path::new("../../android-agent");
+    for source in ["src", "aidl", "jvmti", "build.sh"] {
+        println!("cargo:rerun-if-changed={}", agent.join(source).display());
     }
-    let jar = jar.canonicalize().expect("agent jar after build");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("agent");
+    let jar = out.join("phonedriver-agent.jar");
+    let status = Command::new("bash")
+        .current_dir(agent)
+        .arg("build.sh")
+        // On Windows an implicit PATH finds the WSL launcher in System32 before Git Bash.
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("OUT", out)
+        .status()
+        .expect("run android-agent/build.sh");
+    assert!(
+        status.success(),
+        "android-agent/build.sh failed (its message is above). For a build without Android: cargo build --release -p phonedriver --no-default-features"
+    );
     println!("cargo:rustc-env=PHONEDRIVER_AGENT_JAR={}", jar.display());
 }
