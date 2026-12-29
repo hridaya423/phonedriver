@@ -27,7 +27,9 @@ case "${1:-}" in
     sudo udevadm control --reload-rules
     sudo udevadm trigger --name-match=kvm
     tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-    image="system-images;android-$API;google_apis;x86_64"
+    flavor=google_apis
+    if [ "${2:-}" = --testbed ]; then flavor=default; fi
+    image="system-images;android-$API;$flavor;x86_64"
     export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
     mkdir -p "$ANDROID_AVD_HOME"
     yes 2> /dev/null | "$tools/sdkmanager" --licenses > /dev/null || true
