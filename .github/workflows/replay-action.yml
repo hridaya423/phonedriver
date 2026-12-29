@@ -64,8 +64,17 @@ jobs:
           key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
       - name: Build the Android agent
         run: "[ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh"
-      - name: Build phonedriver
-        run: PHONEDRIVER_AGENT_JAR="$GITHUB_WORKSPACE/android-agent/build/phonedriver-agent.jar" cargo build --locked -p phonedriver --config .github/unoptimized.toml --config 'profile.dev.package."*".opt-level=3'
+      - name: Build phonedriver and install OCR in parallel
+        env:
+          PHONEDRIVER_AGENT_JAR: ${{ github.workspace }}/android-agent/build/phonedriver-agent.jar
+        run: |
+          cargo build --locked -p phonedriver --config .github/unoptimized.toml --config 'profile.dev.package."*".opt-level=3' &
+          build=$!
+          if ! command -v tesseract > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq tesseract-ocr > /dev/null
+          fi
+          wait "$build"
       - name: Build the Android testbed
         if: steps.apk.outputs.cache-hit != 'true'
         working-directory: testbeds/android
