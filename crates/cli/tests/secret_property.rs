@@ -1600,7 +1600,7 @@ fn an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_passw
     in_shards(16, config, drawn, |(steps, from, screen_too)| {
         let from = from.min(steps.len());
         let dir = tempfile::tempdir().unwrap();
-        let (leaks, typed) = tokio::runtime::Runtime::new()
+        let (leaks, typed) = phonedriver::mcp::server_runtime()
             .unwrap()
             .block_on(exposed_session(&steps, from, screen_too, dir.path()));
         {
