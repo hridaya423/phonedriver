@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  RUST_MIN_STACK: 33554432
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
   CARGO_PROFILE_DEV_DEBUG: 0
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -67,6 +67,8 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('testbeds/android/**/*.gradle.kts', 'testbeds/android/gradle/**', 'testbeds/android/gradle.properties') }}
       - uses: ./
+        env: &replay-stack
+          RUST_MIN_STACK: 33554432
         with:
           binary: target/debug/phonedriver
           app: *apk
@@ -76,6 +78,7 @@ jobs:
           artifact: replay-android
       - name: A second replay compares each step's screen with the one the first kept
         uses: ./
+        env: *replay-stack
         with:
           binary: target/debug/phonedriver
           runs: testbeds/android/runs/taps.steps
@@ -85,6 +88,7 @@ jobs:
         id: missed
         continue-on-error: true
         uses: ./
+        env: *replay-stack
         with:
           binary: target/debug/phonedriver
           runs: testbeds/android/runs/missing/*.steps
@@ -151,6 +155,7 @@ jobs:
           fi
           echo "udid=$(cat "$RUNNER_TEMP/udid")" >> "$GITHUB_OUTPUT"
       - uses: ./
+        env: *replay-stack
         with:
           platform: ios
           device: ${{ steps.booted.outputs.udid }}
