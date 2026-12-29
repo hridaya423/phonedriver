@@ -32,7 +32,7 @@ The iOS runner (`ios-runner/`) is built by Xcode on a Mac the first time phonedr
 
 ## Check it
 
-These are the commands CI runs:
+To check the workspace locally, run these commands.
 
 ```sh
 cargo fmt --all --check
@@ -41,6 +41,17 @@ cargo test --locked --workspace --no-fail-fast
 ```
 
 The tests need no phone: they run the real daemon against a fake device (`crates/core/src/testing.rs`). Tests that need an emulator or a Simulator are marked `#[ignore]` and say which device they want.
+
+### One-off CLI tests
+
+For a single integration check in a fresh checkout, you can use the same unoptimized workspace settings as the macOS and Windows CI jobs. Replace `secret_property::` with the module you changed.
+
+```sh
+CARGO_INCREMENTAL=0 RUST_MIN_STACK=33554432 \
+  cargo test --locked -p phonedriver --test all --config .github/unoptimized.toml -- secret_property::
+```
+
+This skips incremental compilation and gives worker threads 32 MiB of stack. Use the normal build when you plan to edit and retest, measure performance or check for stack overflows.
 
 ## What a pull request needs
 
