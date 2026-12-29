@@ -13769,6 +13769,9 @@ Found by reading a blind set of ten jobs (twenty runs, all right) and by filling
 **Measured** (2026-12-24, Linux, 4 cores, dependencies built, only the workspace's crates rebuilt, two builds each): 147 s and 146 s at level 1, 55 s and 54 s at level 0. 481 of 481 tests pass both ways.
 
 **What it costs.** Level 1 is what keeps stack frames small (D1114). A frame that outgrows its stack only on macOS or Windows is no longer caught by CI; one that does so everywhere still fails on Linux.
+
+**Replay builds (2026-12-29).** Android and iOS replay use the same four package overrides and 32 MiB worker stacks. The iOS job previously set the profile's optimization level to zero, but the package settings in `Cargo.toml` took precedence. With dependencies warm on four Linux cores, rebuilding the workspace for replay took 89.6 s and 88.1 s at level 1 and 35.4 s and 37.6 s at level 0. Dependencies and video keep their optimizations. The Linux test job still exercises default stacks.
+
 ## D1431. A release builds its archives while CI runs (2026-12-24)
 
 **What.** The agent jar is its own reusable workflow. `release.yml` calls it first, then `ci` (told the jar exists) and the dist builds side by side. `host`, the only job that publishes, still needs `ci`, so a red `ci` publishes nothing. The shipped jar is still the one the tests ran with.
