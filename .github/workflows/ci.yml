@@ -131,31 +131,20 @@ jobs:
           # Writing the workspace's PDBs doubled the Windows build. Set on the steps, so the dependency cache's key stays.
           CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Windows' && '0' || 'line-tables-only' }}
         run: cargo nextest run --locked --workspace --profile ci ${{ env.UNOPTIMIZED }}
+      - name: The SDKs' generated code and verbs match phonedriver mcp
+        if: runner.os == 'Linux'
+        run: node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver
       - name: Doc tests
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env: *test-debug
         run: cargo test --locked --workspace --doc ${{ env.UNOPTIMIZED }}
       - run: node --test packaging/npm/test/launcher.test.js
   sdk:
-    needs: agent-jar
-    if: ${{ !cancelled() && needs.agent-jar.result != 'failure' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - *download-agent
-      - *use-agent
-      - name: Build phonedriver
-        run: cargo build --locked -p phonedriver
-      - name: The SDKs' generated code and verbs match phonedriver mcp
-        run: node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver
       - name: Check benchmark setup offline
         run: |
           bash bench/agent-eval/test-run-harness.sh
