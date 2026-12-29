@@ -42,6 +42,17 @@ cargo test --locked --workspace --no-fail-fast
 
 The tests need no phone: they run the real daemon against a fake device (`crates/core/src/testing.rs`). Tests that need an emulator or a Simulator are marked `#[ignore]` and say which device they want.
 
+### Windows builds on a busy disk
+
+If your checkout is on a busy hard drive, put a fresh Cargo target on an SSD with room for the build. Check the actual volume with `Get-Volume -FilePath $env:TEMP` in PowerShell. A directory junction can redirect a path to another drive. If the temporary directory is on the SSD, try this for a core check.
+
+```powershell
+$target = Join-Path $env:TEMP "phonedriver-$([guid]::NewGuid())"
+cargo check --locked --lib -p phonedriver-core --target-dir $target
+```
+
+Keep using the same `--target-dir $target` for this checkout while you edit. Give concurrent checkouts separate directories. When this one is idle and you no longer need it, run `cargo clean --target-dir $target`.
+
 ### One-off CLI tests
 
 For a single integration check in a fresh checkout, you can use the same unoptimized workspace settings as the macOS and Windows CI jobs. Replace `secret_property::` with the module you changed.
