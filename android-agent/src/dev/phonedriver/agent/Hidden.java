@@ -75,7 +75,9 @@ final class Hidden {
         }
         if (streamed) {
             MediaCodec next = MediaCodec.createEncoderByType("video/avc");
-            next.configure(Video.format(width, height, fps), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            MediaCodecInfo.VideoCapabilities caps =
+                    next.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities();
+            next.configure(Video.format(caps, width, height, fps), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             Surface surface = next.createInputSurface();
             GlRelay through = relayFor(width, height, surface);
             next.start();
@@ -152,7 +154,7 @@ final class Hidden {
         for (int maxSize : SIZE_FALLBACK) {
             size = Video.fit(mainW, mainH, cap > 0 && (maxSize == 0 || maxSize > cap) ? cap : maxSize, align);
             try {
-                encoder.configure(Video.format(size[0], size[1], fps), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                encoder.configure(Video.format(caps, size[0], size[1], fps), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 surface = encoder.createInputSurface();
                 break;
             } catch (Exception e) {

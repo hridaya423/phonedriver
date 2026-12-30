@@ -31,6 +31,7 @@ final class Video {
 
     private static final int BIT_RATE = 8_000_000;
     static final int FPS = 30;
+    private static final int DECLARED_FPS = 60;
 
     private static final long REPEAT_US = 100_000L;
 
@@ -82,7 +83,7 @@ final class Video {
             while (true) {
                 int[] asked = fit(w, h, limit(max, capped), align);
                 try {
-                    codec.configure(format(asked[0], asked[1], FPS), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    codec.configure(format(caps, asked[0], asked[1], FPS), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                     size = asked;
                     maxSize = max;
                     return;
@@ -253,18 +254,25 @@ final class Video {
     }
 
     /** The format of a hidden display's stream: its encoder starts before the video connection that could ask for less. */
-    static MediaFormat format(int w, int h, int fps) {
-        return format(w, h, BIT_RATE, fps, false);
+    static MediaFormat format(MediaCodecInfo.VideoCapabilities caps, int w, int h, int fps) {
+        return format(caps, w, h, BIT_RATE, fps, false);
     }
 
-    private static MediaFormat format(int w, int h, int bitRate, int fps, boolean constantRate) {
+    // Told 60 frames a second at a size it takes only at fewer, the moto g57 power's encoder (c2.qti.avc.encoder,
+    // 491520 blocks a second; 1080x2400 at 60 is 612000) accepts the format and fails once it is started.
+    private static int declaredRate(MediaCodecInfo.VideoCapabilities caps, int w, int h) {
+        return caps.areSizeAndRateSupported(w, h, DECLARED_FPS) ? DECLARED_FPS : FPS;
+    }
+
+    private static MediaFormat format(MediaCodecInfo.VideoCapabilities caps, int w, int h, int bitRate, int fps,
+            boolean constantRate) {
         MediaFormat f = new MediaFormat();
         f.setString(MediaFormat.KEY_MIME, "video/avc");
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
         if (bitRate != BIT_RATE && constantRate) {
             f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
         }
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, declaredRate(caps, w, h));
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
@@ -327,8 +335,8 @@ final class Video {
                         if (made != null) {
                             codec.reset();
                         }
-                        codec.configure(format(size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate), null,
-                                null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                        codec.configure(format(caps, size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate),
+                                null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                     }
                     made = null;
                     surface = codec.createInputSurface();
