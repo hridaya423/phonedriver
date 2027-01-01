@@ -39,7 +39,7 @@ tempfile = "3.27.0"
 serde_ignored = "0.1.14"
 sha2 = "0.11.1"
 sha1 = "0.10"
-getrandom = "0.3"
+getrandom = "0.4"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
